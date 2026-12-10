@@ -8,6 +8,7 @@ const state = (global.__gochaKeychainMock = global.__gochaKeychainMock || {
   failWrites: false,
   failReads: false,
   hangReads: false,
+  readDelayMs: 0,
   writes: 0,
 });
 
@@ -30,6 +31,9 @@ module.exports = {
     if (state.hangReads) {
       return new Promise(() => undefined);
     }
+    if (state.readDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, state.readDelayMs));
+    }
     if (state.failReads) {
       throw new Error('keychain read failed');
     }
@@ -50,6 +54,7 @@ module.exports = {
       state.failWrites = false;
       state.failReads = false;
       state.hangReads = false;
+      state.readDelayMs = 0;
       state.writes = 0;
     },
     /** The plain value stored for a memoryKv key, without its envelope. */

@@ -11,6 +11,7 @@ const keychain = require('react-native-keychain').__mock as {
     failWrites: boolean;
     failReads: boolean;
     hangReads: boolean;
+    readDelayMs: number;
     writes: number;
     store: Map<string, unknown>;
   };
@@ -260,6 +261,93 @@ describe('a keychain that cannot be read is "unknown", not "signed out"', () => 
     expect(JSON.parse(keychain.valueFor(ACCOUNTS_KEY) ?? 'null')).toEqual([again, second]);
   });
 
+  test('a sign-in queued behind a retry is not lost when the retry recovers', async () => {
+    await saveTwoAccounts();
+
+    keychain.state.failReads = true;
+    await launch(async (store) => {
+      keychain.state.failReads = false;
+      const retry = store.retryStoredAccountsRead();
+      // Written after the retry started: its disk write is queued behind it.
+      store.writeStoredAccounts([again]);
+      await expect(retry).resolves.toBe(true);
+      await flush();
+
+      expect(store.readStoredAccounts()).toEqual([again, second]);
+    });
+    expect(JSON.parse(keychain.valueFor(ACCOUNTS_KEY) ?? 'null')).toEqual([again, second]);
+
+    await launch((store) => {
+      expect(store.readStoredAccounts()).toEqual([again, second]);
+    });
+  });
+
+  test('a sign-in during a slow retry read is merged, not replaced', async () => {
+    await saveTwoAccounts();
+
+    keychain.state.failReads = true;
+    await launch(async (store) => {
+      keychain.state.failReads = false;
+      keychain.state.readDelayMs = 50;
+      const retry = store.retryStoredAccountsRead();
+      await flush();
+      // The keychain read is in flight; the user signs in meanwhile.
+      store.writeStoredAccounts([again]);
+      await expect(retry).resolves.toBe(true);
+      keychain.state.readDelayMs = 0;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+
+      expect(store.readStoredAccounts()).toEqual([again, second]);
+    });
+    expect(JSON.parse(keychain.valueFor(ACCOUNTS_KEY) ?? 'null')).toEqual([again, second]);
+    expect(await AsyncStorage.getItem(FALLBACK_KEY)).toBeNull();
+  });
+
+  test('an account signed out while unread stays signed out after recovery', async () => {
+    await saveTwoAccounts();
+
+    keychain.state.failReads = true;
+    await launch(async (store) => {
+      store.writeStoredAccounts([again]);
+      store.clearAllStoredAccounts();
+      await flush();
+      // Nothing was destroyed while the keychain could not be read.
+      expect(JSON.parse(keychain.valueFor(ACCOUNTS_KEY) ?? 'null')).toEqual([account, second]);
+
+      keychain.state.failReads = false;
+      await expect(store.retryStoredAccountsRead()).resolves.toBe(true);
+      await flush();
+
+      // Account 7 was signed out and does not come back with its old token.
+      expect(store.readStoredAccounts()).toEqual([second]);
+    });
+    expect(JSON.parse(keychain.valueFor(ACCOUNTS_KEY) ?? 'null')).toEqual([second]);
+  });
+
+  test('a sign-out while unread is remembered across a restart', async () => {
+    await saveTwoAccounts();
+
+    keychain.state.failReads = true;
+    await launch((store) => {
+      store.writeStoredAccounts([again]);
+      store.clearAllStoredAccounts();
+    });
+    expect(JSON.parse(keychain.valueFor(ACCOUNTS_KEY) ?? 'null')).toEqual([account, second]);
+
+    // Still unreadable: signed out, nothing resurrected from plain storage.
+    await launch((store) => {
+      expect(store.readStoredAccounts()).toEqual([]);
+      expect(store.isStoredAccountsUnread()).toBe(true);
+    });
+
+    keychain.state.failReads = false;
+    await launch((store) => {
+      expect(store.readStoredAccounts()).toEqual([second]);
+    });
+    expect(JSON.parse(keychain.valueFor(ACCOUNTS_KEY) ?? 'null')).toEqual([second]);
+    expect(await AsyncStorage.getItem(FALLBACK_KEY)).toBeNull();
+  });
+
   test('a keychain that never answers is unread, and hydration still finishes', async () => {
     await saveTwoAccounts();
 
@@ -319,4 +407,24 @@ test('signing out removes the accounts from the keychain and from plain storage'
   await launch((store) => {
     expect(store.readStoredAccounts()).toEqual([]);
   });
+});
+
+test('a sign-out the keychain refuses is retried at the next launch', async () => {
+  await launch((store) => {
+    store.writeStoredAccounts([account]);
+  });
+
+  await launch((store) => {
+    keychain.state.failWrites = true;
+    store.clearAllStoredAccounts();
+  });
+  // The keychain kept the old value, but a newer empty copy overrides it.
+  expect(JSON.parse(keychain.valueFor(ACCOUNTS_KEY) ?? 'null')).toEqual([account]);
+
+  keychain.state.failWrites = false;
+  await launch((store) => {
+    expect(store.readStoredAccounts()).toEqual([]);
+  });
+  expect(keychain.valueFor(ACCOUNTS_KEY) || null).toBeNull();
+  expect(await AsyncStorage.getItem(FALLBACK_KEY)).toBeNull();
 });

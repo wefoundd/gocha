@@ -11,15 +11,14 @@ export function isPersistedKvUnread(_key: string): boolean {
   return false;
 }
 
-export async function retryPersistedKvRead(
-  _key: string,
-  _current: () => string | null,
-): Promise<boolean> {
+export async function retryPersistedKvRead(_key: string): Promise<boolean> {
   return true;
 }
 
 export function setPersistedKvRecoveryListener(
-  _listener: ((key: string, value: string | null) => void) | null,
+  _listener:
+    | ((key: string, merge: (current: string | null) => string | null) => string | null)
+    | null,
 ): void {}
 
 export function persistKvRemove(_key: string): void {}

@@ -13,14 +13,15 @@ import * as Keychain from 'react-native-keychain';
  * - A storage problem may cost security for a while, never the session. A
  *   value is only removed from one place after it was read back from the other.
  * - "Could not read" is not "empty". Until the secure store has answered, the
- *   key is unread: nothing is written over it, and what is written meanwhile
- *   is merged with what the secure store turns out to hold.
+ *   key is unread: nothing is written over it, and what the app does meanwhile
+ *   (sign-ins and sign-outs) is merged with what the secure store turns out
+ *   to hold.
  */
 
 const LOAD_TIMEOUT_MS = 3000;
-const SECURE_READ_TIMEOUT_MS = 1500;
-/** Waits between secure read attempts at launch, before giving up for now. */
-const SECURE_READ_RETRY_DELAYS_MS = [250, 750, 1500];
+const SECURE_READ_TIMEOUT_MS = 1200;
+/** Waits between secure read attempts at launch: at most about 4.6 s in all. */
+const SECURE_READ_RETRY_DELAYS_MS = [300, 700];
 
 /** The saved accounts, which include each account's device token. */
 const ACCOUNTS_KEY = 'gocha.accounts.v1';
@@ -38,11 +39,14 @@ function fallbackKey(key: string): string {
 
 /**
  * Secure values carry a sequence so that, when a plain fallback copy and a
- * secure copy both exist after a failure, the newer one is known. `u` marks a
- * fallback written while the secure copy was unread: it was built without
- * knowing what the secure copy holds, so the two are merged, not replaced.
+ * secure copy both exist after a failure, the newer one is known.
+ *
+ * `u` marks a fallback written while the secure copy was unread. It was built
+ * without knowing what the secure copy holds, so the two are merged rather
+ * than one replacing the other. `t` lists the accounts signed out in that
+ * state, which the merge must not bring back.
  */
-type Envelope = { s: number; v: string; u?: boolean };
+type Envelope = { s: number; v: string; u?: boolean; t?: number[] };
 
 let lastSequence = 0;
 
@@ -59,7 +63,12 @@ function parseEnvelope(raw: string | null | undefined): Envelope | null {
     const parsed = JSON.parse(raw) as Partial<Envelope> | null;
     if (parsed && typeof parsed.s === 'number' && typeof parsed.v === 'string') {
       lastSequence = Math.max(lastSequence, parsed.s);
-      return { s: parsed.s, v: parsed.v, u: parsed.u === true };
+      return {
+        s: parsed.s,
+        v: parsed.v,
+        u: parsed.u === true,
+        t: Array.isArray(parsed.t) ? parsed.t.filter((id) => typeof id === 'number') : [],
+      };
     }
   } catch {
     // Not an envelope.
@@ -67,27 +76,36 @@ function parseEnvelope(raw: string | null | undefined): Envelope | null {
   return null;
 }
 
-/**
- * Combines two saved-account lists that were written without knowledge of
- * each other: every account of either list is kept, and for an account in
- * both the newer list's entry (and token) wins.
- */
-function mergeAccountLists(older: string, newer: string): string {
+function parseAccountList(value: string | null): Array<{ userId: number }> {
   try {
-    const olderList = JSON.parse(older || '[]') as Array<{ userId: number }>;
-    const newerList = JSON.parse(newer || '[]') as Array<{ userId: number }>;
-    if (!Array.isArray(olderList) || !Array.isArray(newerList)) {
-      return newer;
-    }
-    const known = new Set(newerList.map((entry) => entry.userId));
-    return JSON.stringify([...newerList, ...olderList.filter((entry) => !known.has(entry.userId))]);
+    const parsed = JSON.parse(value || '[]');
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return newer;
+    return [];
   }
 }
 
-function mergeValues(key: string, older: string, newer: string): string {
-  return key === ACCOUNTS_KEY ? mergeAccountLists(older, newer) : newer;
+function accountIds(value: string | null): number[] {
+  return parseAccountList(value).map((entry) => entry.userId);
+}
+
+/**
+ * Combines two saved-account lists that were written without knowledge of
+ * each other: every account of either list is kept, except those signed out
+ * meanwhile, and for an account in both the newer list's entry (and token)
+ * wins.
+ */
+function mergeAccountLists(older: string, newer: string, signedOut: number[]): string {
+  const newerList = parseAccountList(newer);
+  const skip = new Set([...newerList.map((entry) => entry.userId), ...signedOut]);
+  return JSON.stringify([
+    ...newerList,
+    ...parseAccountList(older).filter((entry) => !skip.has(entry.userId)),
+  ]);
+}
+
+function mergeValues(key: string, older: string, newer: string, signedOut: number[] = []): string {
+  return key === ACCOUNTS_KEY ? mergeAccountLists(older, newer, signedOut) : newer;
 }
 
 function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
@@ -108,8 +126,8 @@ async function readSecure(key: string): Promise<Envelope | null> {
 }
 
 /** Throws unless the value can be read back exactly as written. */
-async function writeSecure(key: string, envelope: Envelope): Promise<void> {
-  const raw = JSON.stringify({ s: envelope.s, v: envelope.v });
+async function writeSecure(key: string, sequence: number, value: string): Promise<void> {
+  const raw = JSON.stringify({ s: sequence, v: value });
   const service = secureService(key);
   const result = await Keychain.setGenericPassword(SECURE_USERNAME, raw, {
     service,
@@ -136,15 +154,66 @@ async function removePlainCopies(key: string): Promise<void> {
 /** Secure keys whose secure copy has been read (or replaced) in this launch. */
 const secureRead = new Set<string>();
 
-let recoveryListener: ((key: string, value: string | null) => void) | null = null;
+/** What happened to a secure key while its secure copy was unread. */
+type UnreadState = {
+  /** Plain copies found at launch, for the case that nothing was written since. */
+  fallback: Envelope | null;
+  legacy: string | null;
+  /** True once the app wrote the key (in this launch or, flagged, an earlier one). */
+  dirty: boolean;
+  /** The value the app last had, to see which accounts a write drops. */
+  last: string | null;
+  /** Accounts signed out while unread. */
+  signedOut: Set<number>;
+};
+
+const unreadStates = new Map<string, UnreadState>();
+
+function unreadState(key: string): UnreadState {
+  let state = unreadStates.get(key);
+  if (!state) {
+    state = { fallback: null, legacy: null, dirty: false, last: null, signedOut: new Set() };
+    unreadStates.set(key, state);
+  }
+  return state;
+}
 
 /**
- * Called when a secure key that could not be read at launch becomes readable
- * and the value the app should now use differs from what it was given.
+ * Notes, at the moment the app writes, what the write means while the secure
+ * copy is unread: an account that disappears was signed out and must stay
+ * out; one that (re)appears is signed in. Returns the sign-outs so far.
  */
-export function setPersistedKvRecoveryListener(
-  listener: ((key: string, value: string | null) => void) | null,
-): void {
+function noteUnreadWrite(key: string, value: string): number[] {
+  const state = unreadState(key);
+  if (key === ACCOUNTS_KEY) {
+    const now = new Set(accountIds(value));
+    for (const id of accountIds(state.last)) {
+      if (!now.has(id)) {
+        state.signedOut.add(id);
+      }
+    }
+    for (const id of now) {
+      state.signedOut.delete(id);
+    }
+  }
+  state.last = value;
+  state.dirty = true;
+  return [...state.signedOut];
+}
+
+/**
+ * Called when an unread secure key was read after all. It receives a function
+ * that turns the value the app holds right now into the value it should hold,
+ * applies it, and returns the result (which is then written to disk).
+ */
+type RecoveryListener = (
+  key: string,
+  merge: (current: string | null) => string | null,
+) => string | null;
+
+let recoveryListener: RecoveryListener | null = null;
+
+export function setPersistedKvRecoveryListener(listener: RecoveryListener | null): void {
   recoveryListener = listener;
 }
 
@@ -155,11 +224,11 @@ export function isPersistedKvUnread(key: string): boolean {
 
 /** The secure store is known; rejects only if the value reached no storage at all. */
 async function storeKnown(key: string, value: string): Promise<void> {
-  const envelope: Envelope = { s: nextSequence(), v: value };
+  const sequence = nextSequence();
   try {
-    await writeSecure(key, envelope);
+    await writeSecure(key, sequence, value);
   } catch {
-    await AsyncStorage.setItem(fallbackKey(key), JSON.stringify(envelope));
+    await AsyncStorage.setItem(fallbackKey(key), JSON.stringify({ s: sequence, v: value }));
     return;
   }
   await removePlainCopies(key);
@@ -188,41 +257,55 @@ function resolveCopies(
     store = true;
   }
   if (fallback && (!secure || fallback.s > secure.s)) {
-    value = value === null || !fallback.u ? fallback.v : mergeValues(key, value, fallback.v);
+    value =
+      value === null || !fallback.u ? fallback.v : mergeValues(key, value, fallback.v, fallback.t);
     store = true;
   }
   return { value, store, cleanPlain: !store && (legacy !== null || fallback !== null) };
 }
 
+/**
+ * The secure copy of an unread key is now known. Works out what the app
+ * should hold, from what it holds at this moment (not from a value captured
+ * earlier: the app may have written since), and stores that.
+ */
+async function recover(key: string, secure: Envelope | null): Promise<void> {
+  const state = unreadStates.get(key);
+  unreadStates.delete(key);
+  secureRead.add(key);
+
+  const merge = (current: string | null): string | null => {
+    if (state?.dirty) {
+      return mergeValues(key, secure ? secure.v : '', current ?? '', [...state.signedOut]);
+    }
+    // Untouched since launch: the same choice a launch makes.
+    return resolveCopies(key, secure, state?.fallback ?? null, state?.legacy ?? null).value;
+  };
+  const value = recoveryListener ? recoveryListener(key, merge) : merge(null);
+
+  if (value === null) {
+    await removePlainCopies(key);
+  } else {
+    await storeKnown(key, value);
+  }
+}
+
 /** A write while the secure copy is unread must not destroy what it holds. */
-async function storeUnread(key: string, value: string): Promise<void> {
+async function storeUnread(key: string, value: string, signedOut: number[]): Promise<void> {
   let secure: Envelope | null;
   try {
     secure = await readSecure(key);
   } catch {
-    const envelope: Envelope = { s: nextSequence(), v: value, u: true };
+    const envelope: Envelope = { s: nextSequence(), v: value, u: true, t: signedOut };
     await AsyncStorage.setItem(fallbackKey(key), JSON.stringify(envelope));
     return;
   }
-  secureRead.add(key);
-  const merged = secure ? mergeValues(key, secure.v, value) : value;
-  await storeKnown(key, merged);
-  if (merged !== value) {
-    recoveryListener?.(key, merged);
-  }
+  await recover(key, secure);
 }
 
-function storeSecurely(key: string, value: string): Promise<void> {
-  return secureRead.has(key) ? storeKnown(key, value) : storeUnread(key, value);
-}
-
-async function removeSecurely(key: string): Promise<void> {
+async function removeKnown(key: string): Promise<void> {
   // Plain copies first: if the secure reset fails they must not resurrect the value.
   await removePlainCopies(key);
-  if (!secureRead.has(key)) {
-    // Unread: it may hold accounts this launch never showed. Leave it alone.
-    return;
-  }
   try {
     if (await Keychain.resetGenericPassword({ service: secureService(key) })) {
       return;
@@ -230,8 +313,17 @@ async function removeSecurely(key: string): Promise<void> {
   } catch {
     // Fall through to overwriting.
   }
-  // A signed-out session must not come back at the next launch.
-  await writeSecure(key, { s: nextSequence(), v: '' }).catch(() => undefined);
+  // A signed-out session must not come back at the next launch. If the secure
+  // store takes neither a reset nor an empty value, leave a newer empty copy
+  // in plain storage: it wins at the next launch, which tries again.
+  const sequence = nextSequence();
+  try {
+    await writeSecure(key, sequence, '');
+  } catch {
+    await AsyncStorage.setItem(fallbackKey(key), JSON.stringify({ s: sequence, v: '' })).catch(
+      () => undefined,
+    );
+  }
 }
 
 // Android runs each AsyncStorage call on its own IO coroutine, so two quick
@@ -280,7 +372,18 @@ async function loadSecureKey(
   try {
     secure = await readSecureWithRetries(key);
   } catch {
-    return fallback ? fallback.v : legacy;
+    const value = fallback ? fallback.v : legacy;
+    if (!secureRead.has(key) && !unreadStates.has(key)) {
+      const blind = fallback?.u === true;
+      unreadStates.set(key, {
+        fallback,
+        legacy,
+        dirty: blind,
+        last: value,
+        signedOut: new Set(blind ? fallback?.t : []),
+      });
+    }
+    return value;
   }
   secureRead.add(key);
 
@@ -304,7 +407,7 @@ async function readPlain(keys: string[]): Promise<Record<string, string | null>>
   }
 }
 
-/** Resolves with what is on disk. Keys that could not be read are left out as null. */
+/** Resolves with what is on disk. Keys that could not be read come back as null. */
 export async function loadPersistedKv(keys: string[]): Promise<Record<string, string | null>> {
   const secureKeys = keys.filter((key) => SECURE_KEYS.has(key));
   const plain = await readPlain([...keys, ...secureKeys.map(fallbackKey)]);
@@ -318,17 +421,12 @@ export async function loadPersistedKv(keys: string[]): Promise<Record<string, st
 
 /**
  * Tries again to read a secure key that was unread. Resolves true once the
- * key is read. If the value to use differs from what the app has, the
- * recovery listener is called with it.
+ * key is read; the recovery listener has then been given the merge to apply.
  */
-export function retryPersistedKvRead(
-  key: string,
-  current: () => string | null,
-): Promise<boolean> {
+export function retryPersistedKvRead(key: string): Promise<boolean> {
   if (!isPersistedKvUnread(key)) {
     return Promise.resolve(true);
   }
-  // Queued behind pending writes, so the fallback read below includes them.
   return enqueue(async () => {
     if (secureRead.has(key)) {
       return true;
@@ -339,18 +437,7 @@ export function retryPersistedKvRead(
     } catch {
       return false;
     }
-    const plain = await readPlain([key, fallbackKey(key)]);
-    secureRead.add(key);
-
-    const resolved = resolveCopies(key, secure, parseEnvelope(plain[fallbackKey(key)]), plain[key] ?? null);
-    if (resolved.store && resolved.value !== null) {
-      await storeKnown(key, resolved.value).catch(() => undefined);
-    } else if (resolved.cleanPlain) {
-      await removePlainCopies(key);
-    }
-    if (resolved.value !== current()) {
-      recoveryListener?.(key, resolved.value);
-    }
+    await recover(key, secure);
     return true;
   });
 }
@@ -361,8 +448,14 @@ export function retryPersistedKvRead(
  * would sign the user out at the next launch.
  */
 export function persistKvSetDurably(key: string, value: string): Promise<void> {
+  if (!SECURE_KEYS.has(key)) {
+    return enqueue(() => AsyncStorage.setItem(key, value));
+  }
+  // Noted now, in call order; whether the key is still unread is decided
+  // when the write runs.
+  const signedOut = secureRead.has(key) ? [] : noteUnreadWrite(key, value);
   return enqueue(() =>
-    SECURE_KEYS.has(key) ? storeSecurely(key, value) : AsyncStorage.setItem(key, value),
+    secureRead.has(key) ? storeKnown(key, value) : storeUnread(key, value, signedOut),
   );
 }
 
@@ -371,7 +464,19 @@ export function persistKvSet(key: string, value: string): void {
 }
 
 export function persistKvRemove(key: string): void {
-  enqueue(() =>
-    SECURE_KEYS.has(key) ? removeSecurely(key) : AsyncStorage.removeItem(key),
-  ).catch(() => undefined);
+  if (!SECURE_KEYS.has(key)) {
+    enqueue(() => AsyncStorage.removeItem(key)).catch(() => undefined);
+    return;
+  }
+  // Unread: the secure copy may hold accounts this launch never showed, so it
+  // is not reset. The accounts the app did hold are remembered as signed out.
+  const signedOut = secureRead.has(key) ? [] : noteUnreadWrite(key, '');
+  enqueue(async () => {
+    if (secureRead.has(key)) {
+      await removeKnown(key);
+      return;
+    }
+    await AsyncStorage.removeItem(key).catch(() => undefined);
+    await storeUnread(key, '', signedOut);
+  }).catch(() => undefined);
 }

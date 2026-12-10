@@ -11,17 +11,24 @@ import {
 const memory = new Map<string, string>();
 const recoveryListeners = new Set<(key: string) => void>();
 
-// A key whose disk read failed at launch was read after all (or a write found
-// more on disk than the app knew): take the value without writing it back.
-setPersistedKvRecoveryListener((key, value) => {
-  if (value === null) {
+// A key whose disk read failed at launch was read after all. What the app
+// holds right now is combined with what was on disk; the result is taken and
+// written once more behind any write still queued with an older value.
+setPersistedKvRecoveryListener((key, merge) => {
+  const current = memory.get(key) ?? null;
+  const next = merge(current);
+  if (next === null) {
     memory.delete(key);
   } else {
-    memory.set(key, value);
+    memory.set(key, next);
+    persistKvSet(key, next);
   }
-  for (const listener of recoveryListeners) {
-    listener(key);
+  if (next !== current) {
+    for (const listener of recoveryListeners) {
+      listener(key);
+    }
   }
+  return next;
 });
 
 /** Called with the key after its in-memory value was replaced from disk. */
@@ -45,7 +52,7 @@ export function memoryKvRetryRead(key: string): Promise<boolean> {
   if (hasLocalStorage()) {
     return Promise.resolve(true);
   }
-  return retryPersistedKvRead(key, () => memory.get(key) ?? null).catch(() => false);
+  return retryPersistedKvRead(key).catch(() => false);
 }
 
 function hasLocalStorage(): boolean {
