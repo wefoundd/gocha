@@ -40,6 +40,7 @@ import {
   createOrderAssistantChat,
   createOrderAssistantMessages,
 } from './seedData';
+import { toUploadFile } from './pickMedia';
 import {
   listPreviewForMessage,
   mergeMessages,
@@ -1341,7 +1342,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
       if (type === 'image' && media?.mediaUrl && /^\d+$/.test(chatId)) {
         deliverMessage(chatId, optimistic, async () => {
-          const blob = await fetch(media.mediaUrl!).then((response) => response.blob());
+          const blob = await toUploadFile({
+            uri: media.mediaUrl!,
+            fileName: media.fileName ?? 'image.jpg',
+            mimeType: media.mimeType ?? 'image/jpeg',
+          });
           return postImageMessage(
             chatId,
             blob,

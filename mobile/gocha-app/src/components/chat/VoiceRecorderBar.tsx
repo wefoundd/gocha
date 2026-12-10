@@ -66,6 +66,10 @@ export function VoiceRecorderBar({ onComplete, onCancel }: Props) {
   const [paused, setPaused] = useState(false);
   const [ready, setReady] = useState(false);
   const [sending, setSending] = useState(false);
+  // The parent passes a new onCancel on every render; reading it through a ref
+  // keeps a re-render from cancelling and restarting the recording.
+  const onCancelRef = useRef(onCancel);
+  onCancelRef.current = onCancel;
 
   useEffect(() => {
     let active = true;
@@ -78,7 +82,7 @@ export function VoiceRecorderBar({ onComplete, onCancel }: Props) {
           return;
         }
         if (!controls && Platform.OS === 'web') {
-          onCancel();
+          onCancelRef.current();
           return;
         }
         controlsRef.current = controls ?? createTimerFallback();
@@ -92,7 +96,7 @@ export function VoiceRecorderBar({ onComplete, onCancel }: Props) {
       })
       .catch(() => {
         if (active) {
-          onCancel();
+          onCancelRef.current();
         }
       });
 
@@ -102,7 +106,7 @@ export function VoiceRecorderBar({ onComplete, onCancel }: Props) {
       controlsRef.current?.cancel();
       controlsRef.current = null;
     };
-  }, [onCancel]);
+  }, []);
 
   function togglePause() {
     const session = controlsRef.current;

@@ -52,4 +52,10 @@ export async function pickVideo(): Promise<PickedMedia | null> {
   return pickFile('video/mp4,video/quicktime,video/webm,video/*');
 }
 
+/** The browser Blob behind a picked or recorded `blob:` URL, for multipart uploads. */
+export async function toUploadFile(media: { uri: string; fileName: string; mimeType: string }): Promise<Blob> {
+  const response = await fetch(media.uri);
+  return response.blob();
+}
+
 export type { PickedMedia };
