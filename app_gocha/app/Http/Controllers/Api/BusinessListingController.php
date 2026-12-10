@@ -208,6 +208,9 @@ class BusinessListingController extends Controller
 
         $industries = config('business.industries', []);
 
+        // logo_import_path / cover_import_path (Google Places photos) are no
+        // longer accepted. Older app builds may still send them; with no rule
+        // they are dropped from the validated data and never copied.
         $rules = [
             'name' => [$partial ? 'sometimes' : 'required', 'string', 'max:120'],
             'category' => ['nullable', 'string', 'max:80', Rule::in($industries)],
@@ -217,8 +220,6 @@ class BusinessListingController extends Controller
             'website' => ['nullable', 'string', 'max:255', 'url'],
             'google_business_url' => ['nullable', 'string', 'max:512', 'url'],
             'google_place_id' => ['nullable', 'string', 'max:128'],
-            'logo_import_path' => ['nullable', 'string', 'max:512'],
-            'cover_import_path' => ['nullable', 'string', 'max:512'],
             'submit' => ['nullable', 'boolean'],
         ];
 
@@ -264,19 +265,6 @@ class BusinessListingController extends Controller
         if ($request->has('category')) {
             $category = trim((string) $request->input('category'));
             $request->merge(['category' => $category === '' ? null : $category]);
-        }
-
-        foreach (['logo_import_path', 'cover_import_path'] as $field) {
-            if (! $request->has($field)) {
-                continue;
-            }
-
-            $value = ltrim((string) $request->input($field), '/');
-            if ($value === '' || ! str_starts_with($value, 'business-imports/')) {
-                $request->merge([$field => null]);
-            } else {
-                $request->merge([$field => $value]);
-            }
         }
     }
 }

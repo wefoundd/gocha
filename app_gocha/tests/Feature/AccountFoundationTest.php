@@ -194,55 +194,6 @@ class AccountFoundationTest extends TestCase
             ->assertJsonPath('import.category', 'restaurant');
     }
 
-    public function test_google_import_downloads_photos_as_logo_and_cover(): void
-    {
-        config(['gocha.google_places_api_key' => 'test-places-key']);
-        \Illuminate\Support\Facades\Storage::fake('public');
-
-        Http::fake([
-            'https://maps.googleapis.com/maps/api/place/findplacefromtext/json*' => Http::response([
-                'status' => 'OK',
-                'candidates' => [[
-                    'place_id' => 'ChIJphotos',
-                    'name' => 'Neon Pizza Shop',
-                    'formatted_address' => '142 Mulberry St, New York, NY',
-                    'types' => ['restaurant'],
-                ]],
-            ], 200),
-            'https://maps.googleapis.com/maps/api/place/details/json*' => Http::response([
-                'status' => 'OK',
-                'result' => [
-                    'name' => 'Neon Pizza Shop',
-                    'formatted_address' => '142 Mulberry St, New York, NY',
-                    'website' => 'https://neon.pizza',
-                    'types' => ['restaurant'],
-                    'photos' => [
-                        ['photo_reference' => 'logo-ref'],
-                        ['photo_reference' => 'cover-ref'],
-                    ],
-                ],
-            ], 200),
-            'https://maps.googleapis.com/maps/api/place/photo*' => Http::response('fake-image', 200, [
-                'Content-Type' => 'image/jpeg',
-            ]),
-        ]);
-
-        $user = User::factory()->create();
-
-        $payload = $this->actingAs($user)->postJson('/api/businesses/import-google', [
-            'url' => 'https://www.google.com/maps/place/Neon+Pizza/@40.7,-74.0,17z',
-        ])
-            ->assertOk()
-            ->assertJsonPath('import.source', 'places_api')
-            ->assertJsonPath('import.website', 'https://neon.pizza')
-            ->json('import');
-
-        $this->assertNotEmpty($payload['logoPhotoPath']);
-        $this->assertNotEmpty($payload['coverPhotoPath']);
-        $this->assertNotEmpty($payload['logoPhotoUrl']);
-        $this->assertStringStartsWith('business-imports/', $payload['logoPhotoPath']);
-    }
-
     public function test_owner_can_list_their_business_listings(): void
     {
         $user = User::factory()->create();
