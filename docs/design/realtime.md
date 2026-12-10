@@ -131,7 +131,9 @@ is only removed after the socket path is proven (1A-06).
   the `201` response or the `message.created` echo, whichever comes first.
 - Typing can keep using `POST typing`; the `GET typing` poll is dropped while the socket is up.
 
-## 7. Server runtime (1A-02, not done here)
+## 7. Server runtime (1A-02)
+
+Scripts and runbook: `scripts/server/` and `docs/ops/server-runtime.md`. Not applied to the server yet.
 
 Rydit already runs Reverb on this VPS. Gocha's instance must be separate:
 
