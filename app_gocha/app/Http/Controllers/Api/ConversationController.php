@@ -902,17 +902,20 @@ class ConversationController extends Controller
         $displayName = $conversation->displayNameFor($viewer);
         $preview = $conversation->last_message_body ?? 'No messages yet';
         if ($preview !== 'No messages yet' && $conversation->last_message_sender_user_id !== $viewer->id) {
-            // Never preview text from someone the viewer has blocked.
+            // Never preview text from someone the viewer has blocked, or a
+            // message its sender deleted for everyone.
             $blocked = $this->blockedUserIdsFor($viewer);
             $lastIncoming = $conversation->relationLoaded('messages')
                 ? $conversation->messages
                     ->where('sender_user_id', '!=', $viewer->id)
                     ->whereNotIn('sender_user_id', $blocked)
+                    ->whereNull('deleted_at')
                     ->sortByDesc('id')
                     ->first()
                 : $conversation->messages()
                     ->where('sender_user_id', '!=', $viewer->id)
                     ->when($blocked !== [], fn ($query) => $query->whereNotIn('sender_user_id', $blocked))
+                    ->whereNull('deleted_at')
                     ->orderByDesc('id')
                     ->first();
             if ($lastIncoming) {
