@@ -358,6 +358,8 @@ Do **not** write tests for screens, components, styling, layout, navigation, cop
 - Risky changes (migrations, token and media changes, payments) are rehearsed on a staging copy of production first. A staging environment is a prerequisite created in 1A-02.
 
 ### 7.2 Release and feedback loop
+**Branches.** Every merge into `main` auto-deploys the web app to production (`.github/workflows/deploy-web-contabo.yml`). Each phase therefore has an integration branch (`phase/1a`, `phase/1b`, …). Task PRs target it, and it merges into `main` only at release.
+
 Develop → test (gate above) → TestFlight + Play internal track + staging web for the client → fix → public release (staged rollout on Play, phased on iOS) → 1–2 weeks gathering feedback and crash data → improve → only then start the next phase. Each native release needs the version bump in all files listed in `PROJECT_KNOWLEDGE.md` section 5, and the API deploy always ends with the README smoke checks. API changes stay backward compatible with the previous store version, because users update late.
 
 ### 7.3 Protected behaviour (re-test every release)
