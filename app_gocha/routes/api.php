@@ -14,6 +14,7 @@ use App\Http\Controllers\Api\CatchUpController;
 use App\Http\Controllers\Api\GochaAiController;
 use App\Http\Controllers\Api\CommunityGroupController;
 use App\Http\Controllers\Api\ConversationController;
+use App\Http\Controllers\Api\ConversationPreferenceController;
 use App\Http\Controllers\Api\GlobalSearchController;
 use App\Http\Controllers\Api\HealthController;
 use App\Http\Controllers\Api\ProfileCardController;
@@ -126,6 +127,7 @@ Route::middleware('auth:sanctum')->group(function () {
         ->middleware('throttle:120,1');
     Route::get('/conversations/{conversation}/typing', [ConversationController::class, 'typing']);
     Route::post('/conversations/{conversation}/read', [ConversationController::class, 'markRead']);
+    Route::put('/conversations/{conversation}/preferences', [ConversationPreferenceController::class, 'update']);
     Route::post('/conversations/{conversation}/participants', [ConversationController::class, 'addParticipant']);
     Route::delete('/conversations/{conversation}/participants/{user}', [ConversationController::class, 'removeParticipant']);
     Route::get('/statuses', [StatusController::class, 'index']);

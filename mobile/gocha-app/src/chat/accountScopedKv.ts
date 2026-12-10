@@ -8,7 +8,8 @@ import {
 
 /**
  * Chat state kept on the device for each signed-in account (drafts, lists,
- * labels, disappearing-message overrides). Each value is stored under
+ * labels, disappearing-message overrides, chat settings with the lock PINs,
+ * and a copy of the server's per-chat flags). Each value is stored under
  * `<base key>:<userId>`, so several accounts on one device never see each
  * other's state. Values go through memoryKv: localStorage on web, memory
  * written through to AsyncStorage on native.
@@ -18,6 +19,8 @@ export const ACCOUNT_SCOPED_KEYS = {
   lists: 'gocha.chat.lists.v1',
   labels: 'gocha.chat.labels.v1',
   disappearing: 'gocha.chat.disappearing.v1',
+  preferences: 'gocha.chat.preferences.v1',
+  flags: 'gocha.chat.flags.v1',
 } as const;
 
 export type AccountScopedKey = (typeof ACCOUNT_SCOPED_KEYS)[keyof typeof ACCOUNT_SCOPED_KEYS];

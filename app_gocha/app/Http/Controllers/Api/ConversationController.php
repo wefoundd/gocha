@@ -860,6 +860,8 @@ class ConversationController extends Controller
             'preview' => $preview,
             'lastActivityAt' => $lastActivityAt,
             'unreadCount' => (int) ($participantRow?->unread_count ?? 0),
+            // The viewer's own flags (1A-09). Shipped builds ignore these keys.
+            ...($participantRow?->chatFlags() ?? ConversationParticipant::defaultChatFlags()),
             'isBusiness' => $other?->isBusinessProfileMode() ?? false,
             'isGroup' => $isGroup,
             'isBroadcast' => $isBroadcast,

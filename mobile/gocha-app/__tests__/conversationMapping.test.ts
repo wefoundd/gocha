@@ -92,6 +92,31 @@ function chatStub(id: string, extra: Partial<ChatRecord> = {}): ChatRecord {
   };
 }
 
+describe('chat flags', () => {
+  const lockedHere = { muted: false, muteUntil: null, hidden: false, locked: true };
+
+  it('takes mute, hidden and locked from the server over the local value', () => {
+    const existing = { ...mapConversationRecord(baseRecord), ...lockedHere };
+    const mapped = mapConversationRecord(
+      { ...baseRecord, muted: true, mutedUntil: '2026-12-11T12:00:00+00:00', hidden: true, locked: false },
+      existing,
+    );
+
+    expect(mapped.muted).toBe(true);
+    expect(mapped.muteUntil).toBe(Date.UTC(2026, 11, 11, 12));
+    expect(mapped.hidden).toBe(true);
+    expect(mapped.locked).toBe(false);
+  });
+
+  it('keeps the local or cached value when the server sends no flags', () => {
+    const existing = { ...mapConversationRecord(baseRecord), ...lockedHere };
+
+    expect(mapConversationRecord(baseRecord, existing).locked).toBe(true);
+    expect(mapConversationRecord(baseRecord, undefined, lockedHere).locked).toBe(true);
+    expect(mapConversationRecord(baseRecord).locked).toBe(false);
+  });
+});
+
 describe('mergeConversationLists', () => {
   const assistant = createOrderAssistantChat();
 

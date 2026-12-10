@@ -41,7 +41,7 @@ sent on user channels. A rolled-back transaction sends nothing.
 | `message.created` | `{conversationId, sequence, message}` | `Message` created hook (covers text, image, group post, broadcast copies, system DMs) |
 | `message.updated` | `{conversationId, sequence, reason: "post", message}` | `GroupPostService::act` |
 | `message.deleted` | `{conversationId, messageId, sequence, scope}` | `deleteMessage`. `everyone`: all members. `me`: the actor only |
-| `conversation.updated` | `{conversationId, reason}` | reasons: `created`, `participants`, `removed`, `message_deleted`, `read` |
+| `conversation.updated` | `{conversationId, reason}` | reasons: `created`, `participants`, `removed`, `message_deleted`, `read`, `preferences` |
 | `typing` | `{conversationId, userId, name, typing, ttlSeconds}` | `POST typing` |
 | `receipt` | `{conversationId, kind: "delivered"\|"read", byUserId, upToSequence, at}` | `GET conversations`, `GET messages`, `POST read`, only when rows changed |
 
@@ -58,6 +58,8 @@ sent on user channels. A rolled-back transaction sends nothing.
   text with `isTranslated: false`; the translated text arrives with the next REST fetch.
 - Reason `removed` is reserved for removing a member from a group (not built yet). Removing a recipient
   from a broadcast list sends them nothing: a recipient must never learn that a list exists.
+- Reason `preferences` (1A-09): the user changed their own mute, hidden or locked flag. It goes to that
+  user's channel only, and only when a flag really changed. The refetched row carries the new flags.
 - `conversation.updated` is thin on purpose: the list row is per viewer and costs several queries, so the
   client refetches `GET /conversations/{id}` (403, or reason `removed`, means drop the row). For
   `message.created` the client updates the row itself from the message.
