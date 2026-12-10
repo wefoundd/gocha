@@ -200,6 +200,10 @@ class ChatRealtime
         if ($upToSequenceByConversation === []) {
             return;
         }
+        // Read receipts off (1A-11): nobody is told that $by read anything.
+        if ($kind === 'read' && ! $by->sendsReadReceipts()) {
+            return;
+        }
 
         $this->afterCommit(function () use ($kind, $by, $upToSequenceByConversation) {
             $conversations = Conversation::query()
@@ -211,6 +215,10 @@ class ChatRealtime
 
             foreach ($conversations as $conversation) {
                 $userIds = $this->othersFor($conversation, $by, $hidden);
+                if ($kind === 'read') {
+                    // Members with read receipts off do not see other people's either.
+                    $userIds = $this->withReadReceipts($conversation, $userIds);
+                }
                 if ($userIds === []) {
                     continue;
                 }
@@ -339,6 +347,20 @@ class ChatRealtime
             ->reject(fn (int $id) => $id === (int) $actor->id || in_array($id, $hidden, true))
             ->values()
             ->all();
+    }
+
+    /**
+     * @param  list<int>  $userIds
+     * @return list<int>
+     */
+    private function withReadReceipts(Conversation $conversation, array $userIds): array
+    {
+        $optedOut = $conversation->participants
+            ->reject(fn (User $user) => $user->sendsReadReceipts())
+            ->map(fn (User $user) => (int) $user->id)
+            ->all();
+
+        return array_values(array_diff($userIds, $optedOut));
     }
 
     private function afterCommit(Closure $work): void
