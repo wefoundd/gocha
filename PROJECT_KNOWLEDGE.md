@@ -213,9 +213,10 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - disappearing-message overrides (30-second tick);
   - group and broadcast creation, `actOnMessage`, Gocha AI chat.
 - **Persistence:**
-  - Only accounts survive a restart on native: `accounts/accountStore.ts` → `memoryKv.ts`, which writes through to AsyncStorage on native (`persistentKv.ts`) and uses localStorage on web.
-  - These are localStorage-only, so on native they are **lost on restart**: chat preferences, drafts, disappearing settings, lists and labels, and the theme mode (`chat/*Store.ts`, `theme/themeStore.ts`).
-  - To persist something new, use memoryKv and add its key to `hydrateMemoryKv`.
+  - `memoryKv.ts` writes through to AsyncStorage on native (`persistentKv.ts`) and uses localStorage on web. `App.tsx` (`hydrateDeviceState`) loads it from disk before the first render.
+  - Through memoryKv, both platforms keep: accounts (`accounts/accountStore.ts`), the theme mode (`theme/themeStore.ts`, one per device), and per-account chat state: drafts, lists, labels and disappearing overrides (`chat/accountScopedKv.ts`, keys `<base>:<userId>`). Sign-out and account deletion call `clearAccountState(userId)`.
+  - Chat preferences (`chat/chatPreferencesStore.ts`: mute, hidden, locked chats, PINs) are still localStorage-only, so on native they are **lost on restart** (moving to the server in 1A-09).
+  - To persist something new, use memoryKv and add its key to a `hydrateMemoryKv` call that runs before it is read.
 
 ### API layer
 - **Paths:** `src/config/api.ts` holds `API_BASE_URL` (the web origin, or `https://app.gocha.ai` on native), `API_PATHS` (strings or functions) and `LEGAL_URLS`.

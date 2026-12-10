@@ -10,6 +10,7 @@ import {
 } from 'react';
 
 import { clearAllStoredAccounts, readStoredAccounts } from '../accounts/accountStore';
+import { clearAccountState } from '../chat/accountScopedKv';
 import {
   ApiError,
   acceptTerms as apiAcceptTerms,
@@ -435,6 +436,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await clearSession();
       }
 
+      // Drafts, lists, labels and disappearing settings saved on this device.
+      clearAccountState(signingOutUserId);
+
       if (hasOtherAccounts) {
         const switched = await switchAccount(remaining[0].userId);
         if (!switched) {
@@ -475,6 +479,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     try {
       const deletedUserId = user.id;
       const remaining = accounts.filter((entry) => entry.userId !== deletedUserId);
+      clearAccountState(deletedUserId);
 
       if (remaining.length > 0 && (await switchAccount(remaining[0].userId))) {
         // switchAccount already set the new active account and token; only drop
