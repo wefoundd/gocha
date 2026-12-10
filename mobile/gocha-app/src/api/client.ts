@@ -1022,6 +1022,10 @@ export type ConversationMessageRecord = {
   mediaUrl?: string | null;
   fileName?: string | null;
   mimeType?: string | null;
+  /** Bytes. Voice notes and files only. */
+  fileSize?: number | null;
+  /** Voice notes only. */
+  durationSec?: number | null;
   post?: {
     offer?: import('../chat/types').OfferPost;
     poll?: import('../chat/types').PollPost;
@@ -1146,6 +1150,104 @@ export async function sendConversationImageMessage(
       method: 'POST',
       body: form,
     },
+  );
+  return payload.message;
+}
+
+export type UploadProgressHandler = (fraction: number) => void;
+
+/** One multipart POST with upload progress. `fetch` cannot report it, so this uses XMLHttpRequest. */
+async function apiUploadOnce<T>(
+  path: string,
+  form: FormData,
+  onProgress: UploadProgressHandler,
+): Promise<T> {
+  await ensureCsrfCookie();
+
+  return new Promise<T>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `${API_BASE_URL}${path}`);
+    xhr.withCredentials = true;
+    // Same headers as apiRequestOnce.
+    xhr.setRequestHeader('Accept', 'application/json');
+    if (activeDeviceToken) {
+      xhr.setRequestHeader('Authorization', `Bearer ${activeDeviceToken}`);
+    }
+    const xsrf = readCookie('XSRF-TOKEN');
+    if (xsrf) {
+      xhr.setRequestHeader('X-XSRF-TOKEN', xsrf);
+    }
+
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable && event.total > 0) {
+        onProgress(Math.min(1, event.loaded / event.total));
+      }
+    };
+    xhr.onload = () => {
+      const response = {
+        ok: xhr.status >= 200 && xhr.status < 300,
+        status: xhr.status,
+        json: async () => JSON.parse(xhr.responseText),
+      } as Response;
+      parseResponse<T>(response).then(resolve, reject);
+    };
+    const fail = () => reject(new TypeError('Network request failed'));
+    xhr.onerror = fail;
+    xhr.ontimeout = fail;
+    xhr.onabort = fail;
+    xhr.send(form);
+  });
+}
+
+/**
+ * Multipart POST. With `onProgress` it reports how much has been uploaded;
+ * without it (or where XMLHttpRequest is missing) it is a plain apiRequest.
+ */
+export async function apiUpload<T>(
+  path: string,
+  form: FormData,
+  onProgress?: UploadProgressHandler,
+): Promise<T> {
+  if (!onProgress || typeof XMLHttpRequest === 'undefined') {
+    return apiRequest<T>(path, { method: 'POST', body: form });
+  }
+  try {
+    return await apiUploadOnce<T>(path, form, onProgress);
+  } catch (error) {
+    if (isCsrfMismatch(error)) {
+      await primeCsrfCookie();
+      return await apiUploadOnce<T>(path, form, onProgress);
+    }
+    throw error;
+  }
+}
+
+/** A voice note or a document. The server decides the real type from the file's content. */
+export async function sendConversationAttachmentMessage(
+  conversationId: number,
+  file: Blob,
+  options: {
+    type: 'voice' | 'file';
+    fileName: string;
+    text?: string;
+    durationSec?: number;
+    onProgress?: UploadProgressHandler;
+  },
+): Promise<ConversationMessageRecord> {
+  const form = new FormData();
+  form.append('type', options.type);
+  form.append('file', file, options.fileName);
+  if (options.type === 'voice') {
+    form.append('durationSec', String(Math.max(1, Math.round(options.durationSec ?? 1))));
+  }
+  if (options.text?.trim()) {
+    form.append('text', options.text.trim());
+  }
+
+  const payload = await apiUpload<{ message: ConversationMessageRecord }>(
+    `${API_PATHS.conversations}/${conversationId}/messages`,
+    form,
+    options.onProgress,
   );
   return payload.message;
 }

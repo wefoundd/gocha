@@ -4,6 +4,13 @@ export type { RecordedVoice, VoiceRecordingControls };
 
 export const VOICE_RECORDING_SUPPORTED = true;
 
+/** Frees the in-memory recording behind a `blob:` URL once it has been uploaded. */
+export function releaseVoiceRecording(uri: string | undefined): void {
+  if (uri && uri.startsWith('blob:') && typeof URL !== 'undefined') {
+    URL.revokeObjectURL(uri);
+  }
+}
+
 export async function createVoiceRecording(): Promise<VoiceRecordingControls | null> {
   if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
     return null;

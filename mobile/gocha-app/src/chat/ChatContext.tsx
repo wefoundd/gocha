@@ -42,6 +42,14 @@ import {
   createOrderAssistantMessages,
 } from './seedData';
 import { toUploadFile } from './pickMedia';
+import { releaseVoiceRecording } from './voiceRecording';
+import {
+  FILE_MAX_BYTES,
+  VOICE_MAX_BYTES,
+  baseMimeType,
+  describeSendFailure,
+  voiceUploadName,
+} from './attachments';
 import {
   listPreviewForMessage,
   mergeMessages,
@@ -62,13 +70,20 @@ import {
   openBroadcastConversation,
   addBroadcastMember as addBroadcastMemberOnServer,
   removeBroadcastMember as removeBroadcastMemberOnServer,
+  postAttachmentMessage,
   postEmojiMessage,
   postGroupPost,
   postImageMessage,
   postTextMessage,
   signalChatTyping,
 } from './conversationApi';
-import { ApiError, blockUser, unblockUser, type GroupPostInput } from '../api/client';
+import {
+  ApiError,
+  blockUser,
+  unblockUser,
+  type GroupPostInput,
+  type UploadProgressHandler,
+} from '../api/client';
 import { formatActivityLabel, formatClockTime } from '../utils/formatDateTime';
 import { sendGochaAiMessage } from './gochaAiApi';
 import { isOrderAssistantChat, ORDER_ASSISTANT_DEFAULT_NAME } from './orderAssistant';
@@ -168,8 +183,10 @@ type ChatContextValue = {
   sendStickerMessage: (chatId: string, stickerKey: string) => void;
   sendVoiceMessage: (
     chatId: string,
-    voice: { durationSec: number; mediaUrl?: string; mimeType?: string },
+    voice: { durationSec: number; uri?: string; mimeType?: string },
   ) => void;
+  /** Sends again a photo, voice note or file whose upload failed. */
+  retryMessage: (chatId: string, messageId: string) => void;
   sendMediaMessage: (
     chatId: string,
     type: 'image' | 'video' | 'file',
@@ -219,6 +236,16 @@ function muteUntilFor(duration: MuteDuration): number | null {
 
 function activityDateLabel(timestamp = Date.now()): string {
   return formatActivityLabel(timestamp);
+}
+
+/**
+ * Stops an upload the server would refuse for its size. Only browsers know the
+ * size before sending; on phones the server's answer is shown instead.
+ */
+function assertUploadSize(file: Blob, maxBytes: number, message: string): void {
+  if (typeof file.size === 'number' && file.size > maxBytes) {
+    throw new ApiError({ code: 'FILE_TOO_LARGE', message }, 413);
+  }
 }
 
 export function ChatProvider({ children }: { children: ReactNode }) {
@@ -1078,33 +1105,39 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   );
 
   /**
-   * Appends an optimistic message, then reconciles it with the saved server
-   * copy. If a background refresh replaced the message list while the POST
-   * was in flight, the saved message is appended instead of silently lost.
+   * Swaps an optimistic message for the saved server copy. If a background
+   * refresh replaced the message list while the POST was in flight, the saved
+   * message is appended instead of silently lost.
    */
+  const commitSavedMessage = useCallback(
+    (chatId: string, optimistic: ChatMessage, savedRecord: ChatMessage) => {
+      const saved: ChatMessage = {
+        ...savedRecord,
+        ...(optimistic.replyToId ? { replyToId: optimistic.replyToId } : {}),
+      };
+      setMessages((prev) => {
+        const current = (prev[chatId] ?? []).filter(
+          (message) => message.id !== optimistic.id && message.id !== saved.id,
+        );
+        return { ...prev, [chatId]: [...current, saved] };
+      });
+      updateChat(chatId, {
+        preview: listPreviewForMessage(saved),
+        dateLabel: activityDateLabel(saved.sentAtMs ?? Date.now()),
+        lastActivityAt: saved.sentAtMs ?? Date.now(),
+        unreadCount: 0,
+      });
+    },
+    [updateChat],
+  );
+
+  /** Appends an optimistic message, then reconciles it with the saved server copy. */
   const deliverMessage = useCallback(
     (chatId: string, optimistic: ChatMessage, send: () => Promise<ChatMessage>) => {
       appendMessage(chatId, optimistic);
 
       void send()
-        .then((savedRecord) => {
-          const saved: ChatMessage = {
-            ...savedRecord,
-            ...(optimistic.replyToId ? { replyToId: optimistic.replyToId } : {}),
-          };
-          setMessages((prev) => {
-            const current = (prev[chatId] ?? []).filter(
-              (message) => message.id !== optimistic.id && message.id !== saved.id,
-            );
-            return { ...prev, [chatId]: [...current, saved] };
-          });
-          updateChat(chatId, {
-            preview: listPreviewForMessage(saved),
-            dateLabel: activityDateLabel(saved.sentAtMs ?? Date.now()),
-            lastActivityAt: saved.sentAtMs ?? Date.now(),
-            unreadCount: 0,
-          });
-        })
+        .then((savedRecord) => commitSavedMessage(chatId, optimistic, savedRecord))
         .catch((error: unknown) => {
           setMessages((prev) => {
             const remaining = (prev[chatId] ?? []).filter(
@@ -1121,8 +1154,94 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           }
         });
     },
-    [appendMessage, updateChat],
+    [appendMessage, commitSavedMessage, updateChat],
   );
+
+  const patchMessage = useCallback(
+    (chatId: string, messageId: string, patch: Partial<ChatMessage>) => {
+      setMessages((prev) => {
+        const list = prev[chatId];
+        if (!list || !list.some((message) => message.id === messageId)) {
+          return prev;
+        }
+        return {
+          ...prev,
+          [chatId]: list.map((message) =>
+            message.id === messageId ? { ...message, ...patch } : message,
+          ),
+        };
+      });
+    },
+    [],
+  );
+
+  /** Uploads that failed and can be sent again, by the id of their unsent message. */
+  const retrySendsRef = useRef(new Map<string, () => void>());
+
+  /**
+   * Like deliverMessage, for photos, voice notes and files: the bubble shows
+   * upload progress, and a failed upload stays in the chat marked as not sent
+   * so the sender can retry it instead of recording or picking again.
+   */
+  const deliverUpload = useCallback(
+    (
+      chatId: string,
+      optimistic: ChatMessage,
+      send: (onProgress: UploadProgressHandler) => Promise<ChatMessage>,
+      onSent?: () => void,
+    ) => {
+      let shownProgress = 0;
+      const onProgress: UploadProgressHandler = (fraction) => {
+        // Progress events arrive many times a second; redraw the chat in 5% steps.
+        if (fraction < 1 && fraction - shownProgress < 0.05) {
+          return;
+        }
+        shownProgress = fraction;
+        patchMessage(chatId, optimistic.id, { uploadProgress: fraction });
+      };
+
+      const attempt = () => {
+        shownProgress = 0;
+        void send(onProgress)
+          .then((savedRecord) => {
+            retrySendsRef.current.delete(optimistic.id);
+            commitSavedMessage(chatId, optimistic, savedRecord);
+            onSent?.();
+          })
+          .catch((error: unknown) => {
+            const failure = describeSendFailure(error);
+            patchMessage(chatId, optimistic.id, {
+              sendState: 'failed',
+              uploadProgress: undefined,
+              ...failure,
+            });
+            if (failure.canRetry) {
+              retrySendsRef.current.set(optimistic.id, () => {
+                patchMessage(chatId, optimistic.id, {
+                  sendState: 'sending',
+                  uploadProgress: 0,
+                  sendError: undefined,
+                });
+                attempt();
+              });
+            } else {
+              retrySendsRef.current.delete(optimistic.id);
+            }
+            if (error instanceof ApiError && error.body.code === 'USER_BLOCKED') {
+              updateChat(chatId, { blocked: true });
+            }
+          });
+      };
+
+      appendMessage(chatId, { ...optimistic, sendState: 'sending', uploadProgress: 0 });
+      attempt();
+    },
+    [appendMessage, commitSavedMessage, patchMessage, updateChat],
+  );
+
+  const retryMessage = useCallback((_chatId: string, messageId: string) => {
+    retrySendsRef.current.get(messageId)?.();
+  }, []);
 
   const sendTextMessage = useCallback(
     (chatId: string, text: string, replyToId?: string) => {
@@ -1294,21 +1413,47 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const sendVoiceMessage = useCallback(
     (
       chatId: string,
-      voice: { durationSec: number; mediaUrl?: string; mimeType?: string },
+      voice: { durationSec: number; uri?: string; mimeType?: string },
     ) => {
-      appendMessage(chatId, {
-        id: `m-${Date.now()}`,
+      const localUri = voice.uri;
+      const optimistic: ChatMessage = {
+        id: `pending-${Date.now()}`,
         type: 'voice',
         durationSec: voice.durationSec,
-        mediaUrl: voice.mediaUrl,
+        mediaUrl: localUri || undefined,
         mimeType: voice.mimeType,
         sentAt: formatTimeLabel(),
         sentAtMs: Date.now(),
         isOutgoing: true,
         status: 'sent',
-      });
+      };
+
+      // No recording (microphone unavailable) or a chat that only exists on this device.
+      if (!localUri || !/^\d+$/.test(chatId)) {
+        appendMessage(chatId, { ...optimistic, id: `m-${Date.now()}` });
+        return;
+      }
+
+      const fileName = voiceUploadName(voice.mimeType);
+      const mimeType = baseMimeType(voice.mimeType, 'audio/mp4');
+      deliverUpload(
+        chatId,
+        optimistic,
+        async (onProgress) => {
+          const file = await toUploadFile({ uri: localUri, fileName, mimeType });
+          assertUploadSize(file, VOICE_MAX_BYTES, 'This voice message is too long to send.');
+          return postAttachmentMessage(
+            chatId,
+            file,
+            { type: 'voice', fileName, durationSec: voice.durationSec, onProgress },
+            user?.id,
+          );
+        },
+        // The server has it now: let go of the recording on this device.
+        () => releaseVoiceRecording(localUri),
+      );
     },
-    [appendMessage],
+    [appendMessage, deliverUpload, user?.id],
   );
 
   const sendGroupPost = useCallback(
@@ -1366,18 +1511,28 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         status: 'sent',
       };
 
-      if (type === 'image' && media?.mediaUrl && /^\d+$/.test(chatId)) {
-        deliverMessage(chatId, optimistic, async () => {
+      const localUri = media?.mediaUrl;
+      if (!localUri || !/^\d+$/.test(chatId)) {
+        appendMessage(chatId, {
+          ...optimistic,
+          id: `m-${Date.now()}`,
+        });
+        return;
+      }
+
+      if (type === 'image') {
+        const fileName = media.fileName ?? 'image.jpg';
+        deliverUpload(chatId, optimistic, async () => {
           const blob = await toUploadFile({
-            uri: media.mediaUrl!,
-            fileName: media.fileName ?? 'image.jpg',
+            uri: localUri,
+            fileName,
             mimeType: media.mimeType ?? 'image/jpeg',
           });
           return postImageMessage(
             chatId,
             blob,
             {
-              fileName: media.fileName ?? 'image.jpg',
+              fileName,
               mimeType: media.mimeType ?? blob.type ?? 'image/jpeg',
               text: media.text,
             },
@@ -1387,18 +1542,32 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      appendMessage(chatId, {
-        ...optimistic,
-        id: `m-${Date.now()}`,
+      // Documents, and videos picked as documents: the server has no video
+      // message type yet, so a video is delivered as a file to download.
+      const fileName = media.fileName ?? 'file';
+      deliverUpload(chatId, { ...optimistic, type: 'file' }, async (onProgress) => {
+        const file = await toUploadFile({
+          uri: localUri,
+          fileName,
+          mimeType: baseMimeType(media.mimeType, 'application/octet-stream'),
+        });
+        assertUploadSize(file, FILE_MAX_BYTES, 'This file is too large. The limit is 20 MB.');
+        return postAttachmentMessage(
+          chatId,
+          file,
+          { type: 'file', fileName, text: media.text, onProgress },
+          user?.id,
+        );
       });
     },
-    [appendMessage, deliverMessage, user?.id],
+    [appendMessage, deliverUpload, user?.id],
   );
 
   const deleteMessage = useCallback(
     (chatId: string, messageId: string, forEveryone?: boolean) => {
       const scope = forEveryone ? 'everyone' : 'me';
       deletedMessageIdsRef.current.add(messageId);
+      retrySendsRef.current.delete(messageId);
       setMessages((prev) => {
         const remaining = (prev[chatId] ?? []).filter((message) => message.id !== messageId);
         updateChat(chatId, { preview: previewFromMessages(remaining) });
@@ -1530,6 +1699,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       sendEmojiMessage,
       sendStickerMessage,
       sendVoiceMessage,
+      retryMessage,
       sendMediaMessage,
       sendGroupPost,
       actOnMessage,
@@ -1626,6 +1796,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       sendEmojiMessage,
       sendStickerMessage,
       sendVoiceMessage,
+      retryMessage,
       sendMediaMessage,
       sendGroupPost,
       actOnMessage,

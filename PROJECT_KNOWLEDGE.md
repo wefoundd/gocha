@@ -118,10 +118,17 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 - **Auth and safety:** `login_otps`, `personal_access_tokens`, `account_links`, `user_blocks`, `content_reports`.
 
 ### Message system
-- **Types** (`MessageType`): `text`, `emoji`, `image`, `offer`, `poll`, `rsvp`. The interactive ones are offer, poll and rsvp, and they are **group only** (`GROUP_ONLY` error in a DM).
+- **Types** (`MessageType`): `text`, `emoji`, `image`, `voice`, `file`, `offer`, `poll`, `rsvp`. The interactive ones are offer, poll and rsvp, and they are **group only** (`GROUP_ONLY` error in a DM).
 - **Sending** (`sendMessage`):
   - Interactive types go to `GroupPostService::create`.
   - Images go to `ChatMediaMessageService` (`metadata.mediaPath` on the public disk).
+  - Voice notes and files (`type=voice|file`, multipart field `file`) go to `storeAttachmentMessage`, then `ChatMediaMessageService::createVoice` / `createFile`.
+    - `ChatUploadInspector` decides the real type from the file's first bytes. The client's MIME type and extension are never trusted, and the stored extension is chosen by the server. A refused file answers 422 `UNSUPPORTED_FILE_TYPE`.
+    - Limits (`config/gocha.php` `chat_media`): voice 10 MB and 30 minutes, file 20 MB. Files: pdf, doc(x), xls(x), ppt(x), txt, zip, rar, jpg, png, gif, webp, mp4, m4v, mov, webm.
+    - Voice needs `durationSec`. Metadata holds `mediaPath`, `fileName`, `mimeType`, `fileSize`, and `durationSec` for voice.
+    - `VoiceTranscoder` converts browser recordings (WebM/Ogg Opus) to AAC `.m4a` with `ffmpeg`, because iPhones cannot play WebM. Without `ffmpeg` the original is kept (plays on Android and web only). Settings: `GOCHA_FFMPEG_PATH`, `GOCHA_VOICE_TRANSCODE`.
+  - **All chat media paths and URLs go through `ChatMediaStorage`** (disk, folder, `url()`). Change it there, not in callers.
+  - Text for a message with no body (chat list preview, Catch Up, broadcast copies) comes from `Support/MessagePreview` ("Photo", "Voice message", the file name).
   - Text and emoji are limited to 4000 characters.
   - One transaction updates the conversation's last message and bumps the other participants' `unread_count`. Blocked users and broadcasts are skipped.
   - Broadcast sends are owner only, and `BroadcastDeliveryService` copies each message into every recipient's DM.
@@ -131,7 +138,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - Offer status (`available|taken`) and quantity live in `metadata.offer`.
   - Polls support `vote|multi` and an anonymous option. RSVP choices are `going|maybe|cant`.
   - The payload exposes `message.post` with viewer flags (`canClaim`, `canClose`, `canUnclaim`).
-- **Message payload** (`toMessagePayload`): id (string), type, text, originalText, isTranslated, sourceLanguage, sentAt, senderUserId, senderName, isOutgoing, status (`sent|delivered|read`), post, plus mediaUrl, fileName and mimeType.
+- **Message payload** (`toMessagePayload`): id (string), type, text, originalText, isTranslated, sourceLanguage, sentAt, senderUserId, senderName, isOutgoing, status (`sent|delivered|read`), post, plus mediaUrl, fileName and mimeType for image, voice and file. Voice and file add `fileSize` (bytes) and voice adds `durationSec`. Built in `MessagePayloadFactory`.
 - **Receipts:**
   - `delivered_at` is set when messages are fetched; `POST /read` sets `read_at` and resets unread to zero.
   - There are no per-reader receipts in groups.
@@ -142,7 +149,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - Results are cached in `metadata.translations[lang]`.
   - Gated by consent, and limited to 8 remote calls per request (`TranslationBudget`).
 - **History:** `GET messages` returns the last 200 messages, unpaginated. The conversation list is also unpaginated.
-- **Not supported:** voice notes, video, files or documents, and reactions.
+- **Not supported:** a video message type (a video picked as a document is sent as a `file`) and reactions.
 - **No realtime:** no broadcasting events, no websockets, no push (FCM/APNs).
 
 ### AI
@@ -265,7 +272,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   2. Add it to `chat/types.ts`.
   3. Map it in `messageMapping.ts`.
   4. Add a case in `MessageBubble`.
-  5. Add the send path in `conversationApi.ts`, `ChatContext` and `client.ts`.
+  5. Add the send path in `conversationApi.ts`, `ChatContext` and `client.ts`. Uploads use `deliverUpload` (progress and retry) and `apiUpload`.
   6. Update the tests.
 
 ### Theme and i18n
@@ -286,7 +293,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 | Phone sign-in | Web only |
 | DM, group and broadcast text chat, receipts, typing, delete, translation | Real (polling) |
 | Images in chat | Web only |
-| Voice notes | **Local only.** `ChatContext.sendVoiceMessage` appends a local message and never uploads it, so it vanishes on reload |
+| Voice notes and files in chat | Real. Uploaded with progress; a failed upload stays in the chat with "Try again" (`ChatContext.deliverUpload`, `retryMessage`) |
 | Offer, poll and RSVP group posts | Real |
 | Catch Up | Real |
 | Gocha AI chat | Real, stateless |

@@ -585,6 +585,7 @@ export function ChatDetailScreen() {
               onAct={(action, choice) => {
                 void chatApi.actOnMessage(chatId, item.id, action, choice).catch(() => undefined);
               }}
+              onRetry={() => chatApi.retryMessage(chatId, item.id)}
               onLongPress={() => setMessageMenu(item)}
             />
           );

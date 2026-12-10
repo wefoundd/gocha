@@ -6,6 +6,7 @@ import type { ChatMessage } from '../../chat/types';
 import { receiptTicks } from '../../chat/receiptTicks';
 import { useChat } from '../../chat/ChatContext';
 import { useLanguage } from '../../i18n/LanguageContext';
+import { FileAttachment } from './FileAttachment';
 import { OfferCard, PollCard, RsvpCard } from './GroupPostCards';
 import { VoiceMessagePlayer } from './VoiceMessagePlayer';
 import { useGochaTheme } from '../../theme';
@@ -16,15 +17,19 @@ type Props = {
   onLongPress?: () => void;
   showSender?: boolean;
   onAct?: (action: 'claim' | 'unclaim' | 'taken' | 'release' | 'vote' | 'close', choice?: string) => void;
+  /** Sends again a photo, voice note or file whose upload failed. */
+  onRetry?: () => void;
 };
 
-export function MessageBubble({ message, replyPreview, onLongPress, showSender, onAct }: Props) {
+export function MessageBubble({ message, replyPreview, onLongPress, showSender, onAct, onRetry }: Props) {
   const { theme } = useGochaTheme();
   const { t } = useLanguage();
   const { stickerEmoji } = useChat();
   const [showOriginal, setShowOriginal] = useState(false);
   const outgoing = message.isOutgoing;
-  const ticks = outgoing ? receiptTicks(message.status) : null;
+  // An upload in progress or failed has not been sent, so it gets no receipt tick.
+  const ticks = outgoing && !message.sendState ? receiptTicks(message.status) : null;
+  const uploadPercent = Math.round((message.uploadProgress ?? 0) * 100);
   const canToggleOriginal =
     !outgoing &&
     Boolean(message.isTranslated) &&
@@ -121,19 +126,14 @@ export function MessageBubble({ message, replyPreview, onLongPress, showSender, 
       }
       case 'file':
         return (
-          <View style={styles.fileRow}>
-            <Ionicons name="document-outline" size={22} color={theme.colors.primary} />
-            <Text
-              style={{
-                color: outgoing
-                  ? theme.colors.primaryForeground
-                  : theme.colors.cardForeground,
-                fontFamily: theme.typography.sans,
-                fontSize: 15,
-              }}>
-              {message.fileName ?? 'File'}
-            </Text>
-          </View>
+          <FileAttachment
+            fileName={message.fileName}
+            mimeType={message.mimeType}
+            fileSize={message.fileSize}
+            mediaUrl={message.mediaUrl}
+            caption={displayText?.trim() || undefined}
+            outgoing={outgoing}
+          />
         );
       case 'sticker':
         return (
@@ -240,6 +240,45 @@ export function MessageBubble({ message, replyPreview, onLongPress, showSender, 
             {showOriginal ? t('chat.showTranslation') : t('chat.showOriginal')}
           </Text>
         </Pressable>
+      ) : null}
+      {message.sendState === 'sending' ? (
+        <Text
+          accessibilityLiveRegion="polite"
+          style={[
+            theme.text.caption,
+            styles.sendStatus,
+            { color: theme.colors.mutedForeground, fontFamily: theme.typography.sans },
+          ]}>
+          {uploadPercent > 0 ? `Sending… ${uploadPercent}%` : 'Sending…'}
+        </Text>
+      ) : null}
+      {message.sendState === 'failed' ? (
+        <View style={styles.sendStatus}>
+          <Text
+            style={[
+              theme.text.caption,
+              { color: theme.colors.destructive, fontFamily: theme.typography.sans },
+            ]}>
+            {message.sendError ?? 'Not sent.'}
+          </Text>
+          {message.canRetry !== false && onRetry ? (
+            <Pressable
+              onPress={onRetry}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Try sending again"
+              style={styles.retry}>
+              <Ionicons name="refresh" size={14} color={theme.colors.primaryText} />
+              <Text
+                style={[
+                  theme.text.caption,
+                  { color: theme.colors.primaryText, fontFamily: theme.typography.sans, fontWeight: '600' },
+                ]}>
+                Try again
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
       ) : null}
       <View style={styles.meta}>
         {message.starred ? (
@@ -356,9 +395,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
   },
-  fileRow: {
+  sendStatus: {
+    marginTop: 4,
+    paddingHorizontal: 4,
+    gap: 4,
+  },
+  retry: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    alignSelf: 'flex-start',
+    gap: 4,
   },
 });
