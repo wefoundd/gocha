@@ -19,9 +19,10 @@ import {
   type ConversationTypingUser,
   type GroupPostInput,
 } from '../api/client';
+import { chatFlagsFromRecord, chatFlagsOf, DEFAULT_CHAT_FLAGS } from './chatPreferencesStore';
 import { mapMessageRecord } from './messageMapping';
 import { isOrderAssistantChat } from './orderAssistant';
-import type { ChatRecord } from './types';
+import type { ChatFlags, ChatRecord } from './types';
 import { formatIsoNumericDate } from '../utils/formatDateTime';
 
 const RECENT_LOCAL_MS = 30_000;
@@ -30,10 +31,21 @@ function formatDateLabel(iso: string | null | undefined): string {
   return formatIsoNumericDate(iso);
 }
 
+/**
+ * `cachedFlags` is the device copy of this chat's mute/hidden/locked flags. It
+ * is only used when the server sent none (a server older than 1A-09) and the
+ * chat is not on screen yet.
+ */
 export function mapConversationRecord(
   record: ConversationRecord,
   existing?: ChatRecord,
+  cachedFlags?: ChatFlags,
 ): ChatRecord {
+  // The server owns these flags; what it sends replaces the local value.
+  const flags =
+    chatFlagsFromRecord(record) ??
+    (existing ? chatFlagsOf(existing) : (cachedFlags ?? DEFAULT_CHAT_FLAGS));
+
   const apiLastActivityAt = record.lastActivityAt
     ? new Date(record.lastActivityAt).getTime()
     : Date.now();
@@ -55,12 +67,12 @@ export function mapConversationRecord(
     unreadCount: record.unreadCount,
     pinned: existing?.pinned ?? false,
     archived: existing?.archived ?? false,
-    muted: existing?.muted ?? false,
-    muteUntil: existing?.muteUntil ?? null,
+    muted: flags.muted,
+    muteUntil: flags.muteUntil,
     // The server knows about blocks for direct chats; local state covers groups.
     blocked: record.isBlocked ?? existing?.blocked ?? false,
-    locked: existing?.locked ?? false,
-    hidden: existing?.hidden ?? false,
+    locked: flags.locked,
+    hidden: flags.hidden,
     favorite: existing?.favorite ?? false,
     markedUnread: existing?.markedUnread ?? false,
     isGroup: record.type === 'group' || record.isGroup === true,
@@ -78,12 +90,15 @@ export function mapConversationRecord(
   };
 }
 
-export async function loadConversations(existing: ChatRecord[]): Promise<ChatRecord[]> {
+export async function loadConversations(
+  existing: ChatRecord[],
+  cachedFlags: Record<string, ChatFlags> = {},
+): Promise<ChatRecord[]> {
   const records = await fetchConversations();
   const byId = new Map(existing.map((chat) => [chat.id, chat]));
 
   return records.map((record) =>
-    mapConversationRecord(record, byId.get(String(record.id))),
+    mapConversationRecord(record, byId.get(String(record.id)), cachedFlags[String(record.id)]),
   );
 }
 

@@ -41,7 +41,7 @@ sent on user channels. A rolled-back transaction sends nothing.
 | `message.created` | `{conversationId, sequence, message}` | `Message` created hook (covers text, image, group post, broadcast copies, system DMs) |
 | `message.updated` | `{conversationId, sequence, reason: "post", message}` | `GroupPostService::act` |
 | `message.deleted` | `{conversationId, messageId, sequence, scope}` | `deleteMessage`. `everyone`: all members. `me`: the actor only |
-| `conversation.updated` | `{conversationId, reason}` | reasons: `created`, `participants`, `removed`, `message_deleted`, `read` |
+| `conversation.updated` | `{conversationId, reason}` | reasons: `created`, `participants`, `removed`, `message_deleted`, `read`, `preferences` |
 | `typing` | `{conversationId, userId, name, typing, ttlSeconds}` | `POST typing` |
 | `receipt` | `{conversationId, kind: "delivered"\|"read", byUserId, upToSequence, at}` | `GET conversations`, `GET messages`, `POST read`, only when rows changed |
 
@@ -56,6 +56,10 @@ sent on user channels. A rolled-back transaction sends nothing.
   fixed part, down from 176 for 10.
 - Socket payloads never call OpenAI. They use a cached translation if one exists, otherwise the original
   text with `isTranslated: false`; the translated text arrives with the next REST fetch.
+- Reason `removed` is reserved for removing a member from a group (not built yet). Removing a recipient
+  from a broadcast list sends them nothing: a recipient must never learn that a list exists.
+- Reason `preferences` (1A-09): the user changed their own mute, hidden or locked flag. It goes to that
+  user's channel only, and only when a flag really changed. The refetched row carries the new flags.
 - `conversation.updated` is thin on purpose: the list row is per viewer and costs several queries, so the
   client refetches `GET /conversations/{id}` (403, or reason `removed`, means drop the row). For
   `message.created` the client updates the row itself from the message.
@@ -160,8 +164,10 @@ Order of work for 1A-02, and the gate:
 
 It is idempotent (safe to re-run after a partial failure). Rehearse on staging with a copy of production.
 
-Deploy window. `scripts/deploy-to-contabo.sh` puts the API in maintenance mode around `migrate` (503 with
-`Retry-After` for a few seconds; the static web shell stays up) and always brings it back. Independently,
+Deploy window. When `php artisan migrate:status` shows a pending migration, `scripts/deploy-to-contabo.sh`
+puts the API in maintenance mode around `migrate` (503 with `Retry-After` for a few seconds; the static
+web shell stays up) and always brings it back. A deploy with nothing to migrate has no 503 window, and a
+maintenance mode that was already on before the deploy is left on. Independently,
 the code works without the columns: sends are stored with no sequence, chat lists, message lists and
 read receipts behave as before, and only cursor requests answer 503. The migration then numbers those
 messages too.
@@ -177,3 +183,9 @@ php artisan gocha:messages-resequence             # number them; safe to repeat
 It renumbers from the first unnumbered message onwards in `id` order, so a message sent before the repair
 ran still ends up after the older ones. Earlier messages keep their sequence. `--conversation=<id>` limits
 it to one chat.
+
+After a repair, messages that already had a number can have moved up. A client that only asks for
+`after=<highest sequence held>` would miss a newly numbered message that landed below its cursor, and
+would keep the old number on its cached copy of a moved one. So the 1A-06 client must not rely on `after=` cursors alone:
+it reconciles the newest page (section 5, step 4) on every catch-up and takes each message's sequence from
+that response.

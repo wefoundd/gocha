@@ -284,7 +284,35 @@ class ConversationController extends Controller
             return response()->json(['messages' => $messages]);
         }
 
-        if (! app(MessageSequencer::class)->available()) {
+        $limit = (int) ($validated['limit'] ?? self::MESSAGES_DEFAULT_LIMIT);
+
+        // attempt() only looks at the schema after a query has failed, so a normal
+        // cursor request pays nothing to learn that the sequence columns exist.
+        $page = app(MessageSequencer::class)->attempt(function () use ($query, $validated, $limit) {
+            $query->whereNotNull('sequence');
+
+            if (array_key_exists('after', $validated)) {
+                // Catch-up: the oldest messages newer than the cursor.
+                $rows = $query
+                    ->where('sequence', '>', (int) $validated['after'])
+                    ->orderBy('sequence')
+                    ->limit($limit + 1)
+                    ->get();
+
+                return ['after', $rows->count() > $limit, $rows->take($limit)->values()];
+            }
+
+            // Newest page, or the page just older than the cursor.
+            $rows = $query
+                ->when(isset($validated['before']), fn ($inner) => $inner->where('sequence', '<', (int) $validated['before']))
+                ->orderByDesc('sequence')
+                ->limit($limit + 1)
+                ->get();
+
+            return ['before', $rows->count() > $limit, $rows->take($limit)->reverse()->values()];
+        });
+
+        if ($page === null) {
             // New code is live but the sequence migration has not run yet.
             return response()->json([
                 'code' => 'SYNC_UNAVAILABLE',
@@ -293,30 +321,7 @@ class ConversationController extends Controller
             ], 503);
         }
 
-        $limit = (int) ($validated['limit'] ?? self::MESSAGES_DEFAULT_LIMIT);
-        $query->whereNotNull('sequence');
-
-        if (array_key_exists('after', $validated)) {
-            // Catch-up: the oldest messages newer than the cursor.
-            $direction = 'after';
-            $rows = $query
-                ->where('sequence', '>', (int) $validated['after'])
-                ->orderBy('sequence')
-                ->limit($limit + 1)
-                ->get();
-            $hasMore = $rows->count() > $limit;
-            $rows = $rows->take($limit)->values();
-        } else {
-            // Newest page, or the page just older than the cursor.
-            $direction = 'before';
-            $rows = $query
-                ->when(isset($validated['before']), fn ($inner) => $inner->where('sequence', '<', (int) $validated['before']))
-                ->orderByDesc('sequence')
-                ->limit($limit + 1)
-                ->get();
-            $hasMore = $rows->count() > $limit;
-            $rows = $rows->take($limit)->reverse()->values();
-        }
+        [$direction, $hasMore, $rows] = $page;
 
         return response()->json([
             'messages' => $rows
@@ -643,8 +648,10 @@ class ConversationController extends Controller
 
         $conversation->load(['participants', 'participantRows']);
         $this->realtime->conversationChanged($conversation, 'participants');
-        // The removed person is no longer in the audience, so tell them directly.
-        $this->realtime->conversationChanged($conversation, 'removed', [$memberId]);
+        // Only broadcast lists reach this point, and a recipient must never learn that a
+        // list exists, so the removed person is told nothing. When group removal is
+        // built, tell the removed member with
+        // conversationChanged($conversation, 'removed', [$memberId]).
 
         return response()->json([
             'conversation' => $this->toConversationPayload($conversation, $actor),
@@ -853,6 +860,8 @@ class ConversationController extends Controller
             'preview' => $preview,
             'lastActivityAt' => $lastActivityAt,
             'unreadCount' => (int) ($participantRow?->unread_count ?? 0),
+            // The viewer's own flags (1A-09). Shipped builds ignore these keys.
+            ...($participantRow?->chatFlags() ?? ConversationParticipant::defaultChatFlags()),
             'isBusiness' => $other?->isBusinessProfileMode() ?? false,
             'isGroup' => $isGroup,
             'isBroadcast' => $isBroadcast,

@@ -74,6 +74,7 @@ The global `api` limiter allows 60 requests per minute per user or IP. Named lim
     - `GET|POST /{c}/messages`, `POST /{c}/messages/{m}/act`, `POST /{c}/messages/{m}/delete`
     - `GET|POST /{c}/typing` (POST is 120/min), `POST /{c}/read`
     - `POST /{c}/participants`, `DELETE /{c}/participants/{user}`
+    - `PUT /{c}/preferences` (`ConversationPreferenceController`): the caller's own `muted`, `mutedUntil`, `hidden`, `locked`. Idempotent; refuses any PIN field.
   - **Statuses:**
     - `GET|POST /statuses`, `POST /statuses/media`
     - `GET /statuses/users/{user}`
@@ -214,8 +215,9 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - group and broadcast creation, `actOnMessage`, Gocha AI chat.
 - **Persistence:**
   - `memoryKv.ts` writes through to AsyncStorage on native (`persistentKv.ts`) and uses localStorage on web. `App.tsx` (`hydrateDeviceState`) loads it from disk before the first render.
-  - Through memoryKv, both platforms keep: accounts (`accounts/accountStore.ts`), the theme mode (`theme/themeStore.ts`, one per device), and per-account chat state: drafts, lists, labels and disappearing overrides (`chat/accountScopedKv.ts`, keys `<base>:<userId>`). Sign-out and account deletion call `clearAccountState(userId)`.
-  - Chat preferences (`chat/chatPreferencesStore.ts`: mute, hidden, locked chats, PINs) are still localStorage-only, so on native they are **lost on restart** (moving to the server in 1A-09).
+  - Through memoryKv, both platforms keep: accounts (`accounts/accountStore.ts`), the theme mode (`theme/themeStore.ts`, one per device), and per-account chat state: drafts, lists, labels, disappearing overrides, chat settings with the lock PINs, and a copy of the chat flags (`chat/accountScopedKv.ts`, keys `<base>:<userId>`). Sign-out and account deletion call `clearAccountState(userId)`.
+  - Mute, hidden and locked chat flags are **owned by the server** (1A-09): columns on `conversation_participants`, returned on every conversation row (`muted`, `mutedUntil`, `hidden`, `locked`) and set with `PUT /conversations/{c}/preferences`. `chat/chatPreferencesStore.ts` applies a change at once, rolls it back if the save fails, and keeps a per-account device copy (`gocha.chat.flags.v1:<userId>`).
+  - The hidden-chats PIN and the chat lock PIN are **device-only** (`gocha.chat.preferences.v1:<userId>`, with the swipe settings). They are never sent to or stored on the server, and sign-out clears them: a chat that is still locked then asks for a new PIN on that device.
   - To persist something new, use memoryKv and add its key to a `hydrateMemoryKv` call that runs before it is read.
 
 ### API layer
