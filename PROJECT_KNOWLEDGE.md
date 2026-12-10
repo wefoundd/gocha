@@ -148,14 +148,14 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - Read receipts off (`users.read_receipts_enabled`, 1A-11): `POST /read` still clears the reader's unread count but leaves `read_at` empty and tells senders only `delivered`. That user also sees `delivered` instead of `read` on their own messages and gets no `read` receipt events. Messages read while it was off show as read the next time the chat is opened with it on.
 - **Account settings** (`GET|PUT /api/me/settings`, `AccountSettingsController`, 1A-11): `{settings: {privacy: {readReceipts, discoverable}, notifications: {messages, previews, sound}}}`. PUT takes any part; unknown keys are refused. `discoverable` is the same column `POST /profile/update` writes. The notification preferences are stored on `users.notify_messages|notify_previews|notify_sound` (default on) and read with `User::notificationPreferences()`; nothing sends pushes yet (1A-08). The app loads them in `context/AccountSettingsContext.tsx` and caches a copy per account in `accountScopedKv`.
 - **Deleting** (`MessageDeletionService`): `scope=me` hides the message for the viewer; `scope=everyone` is allowed for the sender only.
-- **Typing:** a cache key with a 6-second TTL, polled by the app.
+- **Typing:** a cache key with a 6-second TTL. The app polls it only while its socket is down; otherwise `typing` events carry it.
 - **Translation** (`Locale/MessageTranslationService`):
   - Runs inside `toMessagePayload` for each viewer, through OpenAI.
   - Results are cached in `metadata.translations[lang]`.
   - Gated by consent, and limited to 8 remote calls per request (`TranslationBudget`).
 - **History:** `GET messages` returns the last 200 messages, unpaginated. The conversation list is also unpaginated.
 - **Not supported:** a video message type (a video picked as a document is sent as a `file`) and reactions.
-- **No realtime:** no broadcasting events, no websockets, no push (FCM/APNs).
+- **Realtime:** events are broadcast when `BROADCAST_DRIVER=reverb` (`docs/design/realtime.md`); production still runs without it until 1A-02. No push yet (FCM/APNs, 1A-08).
 
 ### AI
 - **`Ai/MeteredOpenAiClient`** (`chatJson`, `chatText`):
@@ -246,9 +246,17 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   3. Call it from a context or screen.
   4. Add a Jest test.
   - Message mapping is in `src/chat/messageMapping.ts` (`mapMessageRecord`, previews).
-- **Polling** (no realtime):
-  - `ChatDetailScreen`: messages every 4 s, typing every 2 s.
-  - `ChatsScreen`: the list every 8 s while focused.
+- **Realtime client** (1A-06, design in `docs/design/realtime.md` section 6):
+  - **Switch:** `GET /api/meta` carries `realtime: {key, host, port, scheme, path}` or `null`. The server sends it only when `BROADCAST_DRIVER=reverb`, `REVERB_APP_KEY` and `REVERB_CLIENT_HOST` are all set (`config/gocha.php` `realtime.*`, env `REVERB_CLIENT_HOST|PORT|SCHEME|PATH`). `null` means no socket and the app polls exactly as before. There is no app build flag.
+  - **Socket:** `src/realtime/userSocket.ts` (`UserSocket`): one pusher-js socket for the active account, subscribed to `private-user.{id}`, channel auth through `apiRequest` (`POST /api/broadcasting/auth`) with that account's token. It reconnects with backoff and jitter, pauses in the background on native and resumes on foreground or when the network returns. Socket and channel-auth failures only set the status to `down`; they never touch the session.
+  - `pusherClient.web.ts` loads `pusher-js`; `pusherClient.ts` (native) loads `pusher-js/worker`, because the `react-native` build needs the NetInfo native module, which the app does not ship.
+  - **Message store:** `src/chat/messageStore.ts` (`MessageStore`) holds every chat's messages outside React. Read it with `useChatMessages(chatId)`; `useChatTyping(chatId)` and `useRealtimeLive()` are the other two hooks (all from `ChatContext.tsx`). It dedupes by id, orders by `sequence`, replaces an optimistic row with the server copy, and takes the sequence from the newest copy.
+  - **Sync:** `src/chat/messageSync.ts` (`syncChatMessages`) fetches the newest page, then `after=` pages only when that page does not reach what the chat already holds. `src/chat/chatSync.ts` (`ChatSync`) routes socket events, buffers them while a chat is being fetched, and catches up after every (re)connect. Events apply only to chats fetched since the socket last connected.
+  - **Delivered:** a message that arrives by socket is never fetched, so the app calls `GET /conversations?limit=1` (at most every 4 s) to mark it delivered. An open chat calls `POST read`.
+  - **Signed media URLs:** open chats refetch a wide page on foreground, and once when a media element fails to load (`refreshExpiredMedia`).
+- **Polling** (the fallback; never removed):
+  - `ChatDetailScreen`: messages every 4 s and typing every 2 s. While the socket is live: messages every 45 s, no typing poll.
+  - `ChatsScreen`: the list every 8 s while focused; every 60 s while the socket is live.
   - Catch Up: every 60 s with backoff.
   - Unread counts for other accounts: every 30 s.
 
@@ -297,7 +305,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 |---|---|
 | Email OTP, review login, onboarding, consent, multi-account, delete account | Real |
 | Phone sign-in | Web only |
-| DM, group and broadcast text chat, receipts, typing, delete, translation | Real (polling) |
+| DM, group and broadcast text chat, receipts, typing, delete, translation | Real (socket when the server publishes one, polling otherwise) |
 | Images in chat | Web only |
 | Voice notes and files in chat | Real. Uploaded with progress; a failed upload stays in the chat with "Try again" (`ChatContext.deliverUpload`, `retryMessage`) |
 | Offer, poll and RSVP group posts | Real |
@@ -314,7 +322,8 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 | Verification document upload and review | API only; no app UI |
 | Settings privacy and notification toggles | Read receipts and notification preferences saved (`/api/me/settings`); read receipts enforced by the server. Notification toggles stay web-only until push (1A-08). "Last seen" is local and web-only: there is no last-seen feature |
 | Calls | Placeholder, web only |
-| Push notifications, realtime, payments, orders | Not built |
+| Realtime | Built, off in production until the Reverb runtime exists (1A-02) |
+| Push notifications, payments, orders | Not built |
 
 ### Admin panel
 There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Settings → Admin review, shown when `user.isAdmin`) uses the `/api/admin/*` routes for reports, business listings and verifications. Admins are set with `php artisan gocha:admin {email}` (add `--revoke` to remove); it sets `users.is_admin` and exits non-zero for an unknown email.
