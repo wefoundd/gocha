@@ -136,6 +136,8 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 - **Receipts:**
   - `delivered_at` is set when messages are fetched; `POST /read` sets `read_at` and resets unread to zero.
   - There are no per-reader receipts in groups.
+  - Read receipts off (`users.read_receipts_enabled`, 1A-11): `POST /read` still clears the reader's unread count but leaves `read_at` empty and tells senders only `delivered`. That user also sees `delivered` instead of `read` on their own messages and gets no `read` receipt events. Messages read while it was off show as read the next time the chat is opened with it on.
+- **Account settings** (`GET|PUT /api/me/settings`, `AccountSettingsController`, 1A-11): `{settings: {privacy: {readReceipts, discoverable}, notifications: {messages, previews, sound}}}`. PUT takes any part; unknown keys are refused. `discoverable` is the same column `POST /profile/update` writes. The notification preferences are stored on `users.notify_messages|notify_previews|notify_sound` (default on) and read with `User::notificationPreferences()`; nothing sends pushes yet (1A-08). The app loads them in `context/AccountSettingsContext.tsx` and caches a copy per account in `accountScopedKv`.
 - **Deleting** (`MessageDeletionService`): `scope=me` hides the message for the viewer; `scope=everyone` is allowed for the sender only.
 - **Typing:** a cache key with a 6-second TTL, polled by the app.
 - **Translation** (`Locale/MessageTranslationService`):
@@ -301,7 +303,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 | Business owner listing flow (create, Google import, submit) and admin approve | Real |
 | Chatting with a business | **Not built.** `chat_enabled` is in the payload but unused in the app |
 | Verification document upload and review | API only; no app UI |
-| Settings privacy and notification toggles | Local `useState`; nothing saved |
+| Settings privacy and notification toggles | Read receipts and notification preferences saved (`/api/me/settings`); read receipts enforced by the server. Notification toggles stay web-only until push (1A-08). "Last seen" is local and web-only: there is no last-seen feature |
 | Calls | Placeholder, web only |
 | Push notifications, realtime, payments, orders | Not built |
 

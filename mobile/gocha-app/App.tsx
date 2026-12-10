@@ -14,6 +14,7 @@ import { hydrateAccountState } from './src/chat/accountScopedKv';
 import { hydrateStoredThemeMode } from './src/theme/themeStore';
 import { BootstrapErrorBoundary } from './src/components/app/BootstrapErrorBoundary';
 import { AccountsProvider, useAccounts } from './src/context/AccountsContext';
+import { AccountSettingsProvider } from './src/context/AccountSettingsContext';
 import { AuthNavigator } from './src/navigation/AuthNavigator';
 import { RootNavigator } from './src/navigation/RootNavigator';
 import { appNavigationRef } from './src/navigation/rootNavigation';
@@ -211,7 +212,9 @@ function App() {
             <AuthProvider>
               <LanguageProvider>
                 <ChatProvider>
-                  <AppShell />
+                  <AccountSettingsProvider>
+                    <AppShell />
+                  </AccountSettingsProvider>
                 </ChatProvider>
               </LanguageProvider>
             </AuthProvider>
