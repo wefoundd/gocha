@@ -97,6 +97,10 @@ class MessageSequencer
         }
     }
 
+    /**
+     * Asks the schema directly (two queries). For one-off callers such as the
+     * repair command; request paths wrap their query in attempt() instead.
+     */
     public function available(): bool
     {
         if ($this->columnsMissing) {
