@@ -67,7 +67,10 @@ export type MessagePost = {
 };
 
 export type ChatMessage = {
+  /** The server's id, or a client id (pending-...) until the server has answered. */
   id: string;
+  /** The server's position in the conversation; absent on device-only messages. */
+  sequence?: number;
   type: MessageType;
   text?: string;
   originalText?: string;

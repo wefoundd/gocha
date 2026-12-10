@@ -6,8 +6,10 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactNode,
 } from 'react';
+import { AppState, Platform } from 'react-native';
 
 import {
   readStoredDisappearingOverrides,
@@ -17,6 +19,8 @@ import {
 } from './chatDisappearingStore';
 import {
   cacheChatFlags,
+  cacheOneChatFlags,
+  chatFlagsFromRecord,
   chatFlagsOf,
   readCachedChatFlags,
   readStoredChatPreferences,
@@ -58,18 +62,19 @@ import {
   describeSendFailure,
   voiceUploadName,
 } from './attachments';
+import { listPreviewForMessage, mapMessageRecord, previewFromMessages } from './messageMapping';
+import { MessageStore } from './messageStore';
+import { TypingStore } from './typingStore';
+import { ChatSync } from './chatSync';
 import {
-  listPreviewForMessage,
-  mergeMessages,
-  previewFromMessages,
-  sameMessageList,
-} from './messageMapping';
-import {
+  acknowledgeDelivery,
   loadChatTyping,
   loadConversation,
-  loadConversationMessages,
-  loadConversations,
+  loadConversationPages,
+  loadMessagePage,
+  mapConversationRecord,
   mergeConversationLists,
+  upsertConversationRows,
   markChatReadOnServer,
   actOnGroupPost,
   deleteChatMessage,
@@ -88,10 +93,16 @@ import {
 import {
   ApiError,
   blockUser,
+  fetchAppMeta,
+  fetchConversation,
   unblockUser,
   type GroupPostInput,
   type UploadProgressHandler,
 } from '../api/client';
+import { authorizeRealtimeChannel, fetchBlockedUserIds } from '../api/chatSyncApi';
+import { loadPusherClient } from '../realtime/pusherClient';
+import { parseRealtimeConfig } from '../realtime/realtimeConfig';
+import { UserSocket } from '../realtime/userSocket';
 import { formatActivityLabel, formatClockTime } from '../utils/formatDateTime';
 import { sendGochaAiMessage } from './gochaAiApi';
 import { isOrderAssistantChat, ORDER_ASSISTANT_DEFAULT_NAME } from './orderAssistant';
@@ -183,7 +194,15 @@ type ChatContextValue = {
   ensureMessagesLoaded: (chatId: string) => Promise<void>;
   refreshMessagesForChat: (chatId: string) => Promise<void>;
   refreshTypingForChat: (chatId: string) => Promise<void>;
+  /**
+   * A chat screen tells the provider it is showing (or stopped showing) a chat.
+   * Realtime events for an open chat are applied at once and mark it read.
+   */
+  setChatOpen: (chatId: string, open: boolean) => void;
+  /** A photo, voice note or file failed to load: its signed link may have expired. */
+  refreshExpiredMedia: (chatId: string, mediaUrl?: string | null) => void;
   signalComposerTyping: (chatId: string, active: boolean) => void;
+  /** Not reactive: read at call time. Screens use `useChatTyping`. */
   isChatTyping: (chatId: string) => boolean;
   typingLabelNames: (chatId: string) => string[];
   conversationsLoading: boolean;
@@ -225,6 +244,97 @@ type ChatContextValue = {
 
 const ChatContext = createContext<ChatContextValue | null>(null);
 
+/** Whether the realtime socket is connected and subscribed. */
+class LiveFlag {
+  private value = false;
+  private listeners = new Set<() => void>();
+
+  get = (): boolean => this.value;
+
+  set(value: boolean): void {
+    if (this.value !== value) {
+      this.value = value;
+      this.listeners.forEach((listener) => listener());
+    }
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+}
+
+type ChatStores = { messages: MessageStore; typing: TypingStore; live: LiveFlag };
+
+/**
+ * Messages, typing and the socket state live outside ChatContext's value, so a
+ * new message, a receipt or a typing change redraws only the screens that
+ * subscribed to that chat.
+ */
+const ChatStoresContext = createContext<ChatStores | null>(null);
+
+/** While the socket is live, REST polling is only a slow safety net. */
+const LIVE_LIST_FULL_PASS_MS = 10 * 60_000;
+/**
+ * The API allows 60 requests a minute per user. In a busy group every incoming
+ * message asks to mark the chat read; these are collapsed into one call at the
+ * end of each gap (12 a minute at most), leaving the budget for sends.
+ */
+const MARK_READ_MIN_GAP_MS = 5_000;
+/** A socket that keeps reconnecting gets one catch-up per gap, not one per reconnect. */
+const CATCH_UP_MIN_GAP_MS = 10_000;
+const DELIVERY_ACK_MIN_GAP_MS = 4_000;
+/** The order assistant's entry in the typing store. */
+const ASSISTANT_TYPING_ID = 0;
+
+/**
+ * Runs `run` at once, then at most once per `gapMs`: calls made in between
+ * collapse into one run at the end of the gap.
+ */
+function makeThrottle(gapMs: number) {
+  const state = new Map<string, { last: number; timer: ReturnType<typeof setTimeout> | null }>();
+  const pending = new Map<string, () => void>();
+  return {
+    run(key: string, run: () => void): void {
+      const entry = state.get(key) ?? { last: 0, timer: null };
+      state.set(key, entry);
+      pending.set(key, run);
+      if (entry.timer) {
+        return;
+      }
+      const wait = entry.last + gapMs - Date.now();
+      if (wait <= 0) {
+        entry.last = Date.now();
+        run();
+        return;
+      }
+      entry.timer = setTimeout(() => {
+        entry.timer = null;
+        entry.last = Date.now();
+        run();
+      }, wait);
+    },
+    /** Runs a pending trailing call now, if there is one. */
+    flush(key: string): void {
+      const entry = state.get(key);
+      if (!entry?.timer) {
+        return;
+      }
+      clearTimeout(entry.timer);
+      entry.timer = null;
+      entry.last = Date.now();
+      pending.get(key)?.();
+    },
+    clear(): void {
+      state.forEach((entry) => entry.timer && clearTimeout(entry.timer));
+      state.clear();
+      pending.clear();
+    },
+  };
+}
+
 function formatTimeLabel(): string {
   return formatClockTime(new Date());
 }
@@ -262,9 +372,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const orderAssistantChat = useMemo(() => createOrderAssistantChat(), []);
   const orderAssistantMessages = useMemo(() => createOrderAssistantMessages(), []);
   const [chats, setChats] = useState<ChatRecord[]>([orderAssistantChat]);
-  const [messages, setMessages] = useState<Record<string, ChatMessage[]>>({
-    [orderAssistantChat.id]: orderAssistantMessages,
-  });
+  const stores = useMemo<ChatStores>(() => {
+    const messages = new MessageStore();
+    messages.reset({ [orderAssistantChat.id]: orderAssistantMessages });
+    return { messages, typing: new TypingStore(), live: new LiveFlag() };
+  }, [orderAssistantChat, orderAssistantMessages]);
+  const store = stores.messages;
   // Lists, labels, chat settings (with the lock PINs), disappearing overrides
   // and drafts belong to one account and are saved per account on the device. `stateAccountId` is whose they are.
   const accountId = user?.id ?? null;
@@ -293,20 +406,55 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }
   const [expiryTick, setExpiryTick] = useState(() => Date.now());
   const [conversationsLoading, setConversationsLoading] = useState(false);
-  const loadedMessageChatsRef = useRef<Set<string>>(new Set());
-  const messageLoadPromisesRef = useRef<Map<string, Promise<void>>>(new Map());
-  const deletedMessageIdsRef = useRef<Set<string>>(new Set());
   const chatsRef = useRef(chats);
   chatsRef.current = chats;
-  const messagesRef = useRef(messages);
-  messagesRef.current = messages;
+  const userIdRef = useRef<number | null>(user?.id ?? null);
+  userIdRef.current = user?.id ?? null;
+  /** Chats a screen is showing right now, with how many screens show each. */
+  const openChatsRef = useRef(new Map<string, number>());
+  /** People this account blocked: their typing is never shown. */
+  const blockedUserIdsRef = useRef(new Set<number>());
+  /** When the whole list was last fetched, and the newest activity it held. */
+  const listSyncRef = useRef<{ fullAt: number; newestActivityAt: number | null }>({
+    fullAt: 0,
+    newestActivityAt: null,
+  });
+  const markReadThrottle = useMemo(() => makeThrottle(MARK_READ_MIN_GAP_MS), []);
+  const deliveryAckThrottle = useMemo(() => makeThrottle(DELIVERY_ACK_MIN_GAP_MS), []);
+  /** Set below; the sync controller is created once and calls the latest handlers. */
+  const syncHandlersRef = useRef<{
+    onMessagesChanged: (chatId: string, added: ChatMessage[]) => void;
+    applyMessageToRow: (chatId: string, message: ChatMessage, countUnread: boolean) => boolean;
+    markRead: (chatId: string) => void;
+    refreshConversation: (chatId: string) => void;
+    removeConversation: (chatId: string) => void;
+  } | null>(null);
+  const sync = useMemo(
+    () =>
+      new ChatSync({
+        store: stores.messages,
+        typing: stores.typing,
+        fetchPage: (chatId, query) => loadMessagePage(chatId, query, userIdRef.current),
+        mapMessage: (record) => mapMessageRecord(record, userIdRef.current),
+        openChatIds: () => [...openChatsRef.current.keys()],
+        isBlockedUser: (userId) => blockedUserIdsRef.current.has(userId),
+        onMessagesChanged: (chatId, added) =>
+          syncHandlersRef.current?.onMessagesChanged(chatId, added),
+        applyMessageToRow: (chatId, message, countUnread) =>
+          syncHandlersRef.current?.applyMessageToRow(chatId, message, countUnread) ?? true,
+        markRead: (chatId) => syncHandlersRef.current?.markRead(chatId),
+        acknowledgeDelivery: () =>
+          deliveryAckThrottle.run('all', () => {
+            void acknowledgeDelivery().catch(() => undefined);
+          }),
+        refreshConversation: (chatId) => syncHandlersRef.current?.refreshConversation(chatId),
+        removeConversation: (chatId) => syncHandlersRef.current?.removeConversation(chatId),
+      }),
+    [deliveryAckThrottle, stores],
+  );
   const [activeFilter, setActiveFilter] = useState<ChatFilterId | string>('all');
   const [selectedChatIds, setSelectedChatIds] = useState<string[]>([]);
   const [bulkMode, setBulkMode] = useState(false);
-  const [remoteTyping, setRemoteTyping] = useState<Record<string, { userId: number; name: string }[]>>(
-    {},
-  );
-  const [assistantTyping, setAssistantTyping] = useState<Record<string, boolean>>({});
   const typingDebounceRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const lastTypingSentRef = useRef<Map<string, number>>(new Map());
 
@@ -354,14 +502,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     writeStoredChatLabels(stateAccountId, labels);
   }, [stateAccountId, labels]);
 
-  const userIdRef = useRef<number | null>(user?.id ?? null);
-  userIdRef.current = user?.id ?? null;
-
-  const refreshConversations = useCallback(async () => {
+  const runListRefresh = useCallback(async () => {
     if (userIdRef.current === null) {
       setChats([orderAssistantChat]);
-      setMessages({ [orderAssistantChat.id]: orderAssistantMessages });
-      loadedMessageChatsRef.current = new Set();
+      store.reset({ [orderAssistantChat.id]: orderAssistantMessages });
+      sync.reset();
       return;
     }
 
@@ -370,25 +515,55 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       setConversationsLoading(true);
     }
     try {
-      const existing = chatsRef.current.filter((chat) => !isOrderAssistantChat(chat.id));
-      const idsAtFetchStart = new Set(chatsRef.current.map((chat) => chat.id));
-      // Mute, hidden and locked come from the server with each chat. A change
-      // the user made that is still being saved wins over this older answer.
-      const listUserId = userIdRef.current;
-      const apiChats = withPendingChatFlags(
-        listUserId,
-        await loadConversations(existing, readCachedChatFlags(listUserId)),
-      );
-      cacheChatFlags(listUserId, apiChats);
-      setChats((prev) => {
-        const next = mergeConversationLists(
-          orderAssistantChat,
-          apiChats,
-          prev,
-          idsAtFetchStart,
+      // Row changes that arrive by socket during the fetch wait until it is applied.
+      await sync.trackListRefresh(async () => {
+        const existing = chatsRef.current.filter((chat) => !isOrderAssistantChat(chat.id));
+        const idsAtFetchStart = new Set(chatsRef.current.map((chat) => chat.id));
+        const listUserId = userIdRef.current;
+        // While the socket is live, events keep the rows current, so the slow
+        // safety poll only looks at recently active chats. Anything else
+        // (first load, catch-up, no socket) reads the whole list as before.
+        const listSync = listSyncRef.current;
+        const recentOnly =
+          sync.isLive() &&
+          listSync.newestActivityAt !== null &&
+          Date.now() - listSync.fullAt < LIVE_LIST_FULL_PASS_MS;
+        const result = await loadConversationPages(
+          existing,
+          readCachedChatFlags(listUserId),
+          recentOnly ? listSync.newestActivityAt : null,
         );
-        chatsRef.current = next;
-        return next;
+        if (userIdRef.current !== listUserId) {
+          // The account changed while the request was in flight.
+          return;
+        }
+        if (result.complete) {
+          listSync.fullAt = Date.now();
+        }
+        if (result.newestActivityAt !== null) {
+          listSync.newestActivityAt = Math.max(
+            listSync.newestActivityAt ?? 0,
+            result.newestActivityAt,
+          );
+        }
+        // Mute, hidden and locked come from the server with each chat. A change
+        // the user made that is still being saved wins over this older answer.
+        const apiChats = withPendingChatFlags(listUserId, result.chats);
+        cacheChatFlags(
+          listUserId,
+          result.complete
+            ? apiChats
+            : upsertConversationRows(chatsRef.current, apiChats).filter((chat) =>
+                /^\d+$/.test(chat.id),
+              ),
+        );
+        setChats((prev) => {
+          const next = result.complete
+            ? mergeConversationLists(orderAssistantChat, apiChats, prev, idsAtFetchStart)
+            : upsertConversationRows(prev, apiChats);
+          chatsRef.current = next;
+          return next;
+        });
       });
     } catch {
       // Transient failure; keep the current list and let the next poll retry.
@@ -397,20 +572,64 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         setConversationsLoading(false);
       }
     }
-  }, [orderAssistantChat, orderAssistantMessages]);
+  }, [orderAssistantChat, orderAssistantMessages, store, sync]);
+
+  /**
+   * One list fetch at a time per account: a caller that arrives while one is
+   * running gets that one. `afterRunning` is for catch-up, which needs a fetch
+   * that began after the socket subscribed: it runs once more when the
+   * current one ends (again shared by everyone who asks meanwhile).
+   */
+  const listRefreshRef = useRef<{
+    userId: number | null;
+    promise: Promise<void>;
+    again: Promise<void> | null;
+  } | null>(null);
+  const startListRefresh = useCallback(
+    (afterRunning: boolean): Promise<void> => {
+      const userId = userIdRef.current;
+      const running = listRefreshRef.current;
+      if (running && running.userId === userId) {
+        if (!afterRunning) {
+          return running.promise;
+        }
+        running.again ??= running.promise.then(() =>
+          userIdRef.current === userId ? startListRefreshRef.current(false) : undefined,
+        );
+        return running.again;
+      }
+      const entry: NonNullable<typeof listRefreshRef.current> = {
+        userId,
+        promise: Promise.resolve(),
+        again: null,
+      };
+      listRefreshRef.current = entry;
+      entry.promise = runListRefresh().finally(() => {
+        if (listRefreshRef.current === entry) {
+          listRefreshRef.current = null;
+        }
+      });
+      return entry.promise;
+    },
+    [runListRefresh],
+  );
+  const startListRefreshRef = useRef(startListRefresh);
+  startListRefreshRef.current = startListRefresh;
+  const refreshConversations = useCallback(() => startListRefresh(false), [startListRefresh]);
 
   useEffect(() => {
     // Chats and messages are viewer-relative (isOutgoing, "You:" previews,
     // unread counts). When the signed-in user changes, the previous account's
     // cache must be dropped entirely, not refreshed in place.
-    loadedMessageChatsRef.current = new Set();
-    deletedMessageIdsRef.current = new Set();
     const freshChats = [orderAssistantChat];
-    const freshMessages = { [orderAssistantChat.id]: orderAssistantMessages };
     chatsRef.current = freshChats;
-    messagesRef.current = freshMessages;
+    listSyncRef.current = { fullAt: 0, newestActivityAt: null };
+    blockedUserIdsRef.current = new Set();
+    markReadThrottle.clear();
+    deliveryAckThrottle.clear();
+    store.reset({ [orderAssistantChat.id]: orderAssistantMessages });
+    sync.reset();
     setChats(freshChats);
-    setMessages(freshMessages);
     void refreshConversations();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, refreshConversations, orderAssistantChat, orderAssistantMessages]);
@@ -425,9 +644,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const next = [assistant, chat, ...rest];
       chatsRef.current = next;
       setChats(next);
-      setMessages((prevMessages) => ({ ...prevMessages, [chat.id]: prevMessages[chat.id] ?? [] }));
+      store.ensure(chat.id);
     },
-    [orderAssistantChat],
+    [orderAssistantChat, store],
   );
 
   const startDirectMessage = useCallback(
@@ -494,9 +713,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   );
 
   const updateChat = useCallback((chatId: string, patch: Partial<ChatRecord>) => {
-    setChats((prev) =>
-      prev.map((chat) => (chat.id === chatId ? { ...chat, ...patch } : chat)),
-    );
+    setChats((prev) => {
+      const chat = prev.find((item) => item.id === chatId);
+      const keys = Object.keys(patch) as (keyof ChatRecord)[];
+      if (!chat || keys.every((key) => chat[key] === patch[key])) {
+        // Nothing to change: keep the list as it is so no consumer redraws.
+        return prev;
+      }
+      return prev.map((item) => (item.id === chatId ? { ...item, ...patch } : item));
+    });
   }, []);
 
   const syncChatFromMessages = useCallback(
@@ -517,88 +742,212 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     [updateChat],
   );
 
-  const applyServerMessages = useCallback(
-    (chatId: string, records: ChatMessage[]): void => {
-      const previous = messagesRef.current[chatId] ?? [];
-      const merged = mergeMessages(previous, records, deletedMessageIdsRef.current);
-      if (sameMessageList(previous, merged)) {
+  /** Tells the server the chat was read, at most once per short interval. */
+  const markReadSoon = useCallback(
+    (chatId: string) => {
+      updateChat(chatId, { unreadCount: 0, markedUnread: false });
+      const userId = userIdRef.current;
+      markReadThrottle.run(chatId, () => {
+        // A delayed call after the chat was closed would mark unseen messages read.
+        if (userIdRef.current === userId && openChatsRef.current.has(chatId)) {
+          void markChatReadOnServer(chatId).catch(() => undefined);
+        }
+      });
+    },
+    [markReadThrottle, updateChat],
+  );
+
+  const removeConversationLocally = useCallback(
+    (chatId: string) => {
+      setChats((prev) => {
+        const next = prev.filter((chat) => chat.id !== chatId);
+        chatsRef.current = next;
+        return next;
+      });
+      store.deleteChat(chatId);
+    },
+    [store],
+  );
+
+  /** Refetch one list row (after `conversation.updated`). Calls for the same chat collapse. */
+  const rowRefreshesRef = useRef(new Map<string, { again: boolean }>());
+  const refreshConversationRow = useCallback(
+    (chatId: string) => {
+      const running = rowRefreshesRef.current.get(chatId);
+      if (running) {
+        running.again = true;
         return;
       }
+      const entry = { again: false };
+      rowRefreshesRef.current.set(chatId, entry);
+      const userId = userIdRef.current;
+      void fetchConversation(Number(chatId))
+        .then((record) => {
+          if (userIdRef.current !== userId) {
+            return;
+          }
+          setChats((prev) => {
+            const existing = prev.find((chat) => chat.id === chatId);
+            const [row] = withPendingChatFlags(userId, [
+              mapConversationRecord(record, existing, readCachedChatFlags(userId)[chatId]),
+            ]);
+            // The server's row is the truth for these two, even if it is not newer.
+            const mapped = { ...row, unreadCount: record.unreadCount, preview: record.preview };
+            const next = existing
+              ? prev.map((chat) => (chat.id === chatId ? mapped : chat))
+              : upsertConversationRows(prev, [mapped]);
+            chatsRef.current = next;
+            return next;
+          });
+          store.ensure(chatId);
+          const flags = chatFlagsFromRecord(record);
+          if (flags) {
+            cacheOneChatFlags(userId, chatId, flags);
+          }
+        })
+        .catch((error: unknown) => {
+          // No longer a member (or the chat is gone): drop the row. Anything
+          // else is transient and the next list refresh repairs it.
+          if (
+            userIdRef.current === userId &&
+            error instanceof ApiError &&
+            (error.status === 403 || error.status === 404)
+          ) {
+            removeConversationLocally(chatId);
+          }
+        })
+        .finally(() => {
+          rowRefreshesRef.current.delete(chatId);
+          if (entry.again && userIdRef.current === userId) {
+            refreshConversationRow(chatId);
+          }
+        });
+    },
+    [removeConversationLocally, store],
+  );
 
-      setMessages((prev) => ({ ...prev, [chatId]: merged }));
-      syncChatFromMessages(chatId, merged);
-
-      // Only tell the server we read it when a new incoming message arrived
-      // while this chat is being actively refreshed (i.e. it is open).
-      const previousIds = new Set(previous.map((message) => message.id));
-      const hasNewIncoming = records.some(
-        (record) => !record.isOutgoing && !previousIds.has(record.id),
-      );
-      if (hasNewIncoming) {
-        updateChat(chatId, { unreadCount: 0, markedUnread: false });
-        void markChatReadOnServer(chatId).catch(() => undefined);
+  syncHandlersRef.current = {
+    onMessagesChanged: (chatId, added) => {
+      syncChatFromMessages(chatId, store.get(chatId));
+      // A new incoming message in a chat that is on screen has been seen.
+      if (openChatsRef.current.has(chatId) && added.some((message) => !message.isOutgoing)) {
+        markReadSoon(chatId);
       }
     },
-    [syncChatFromMessages, updateChat],
-  );
+    applyMessageToRow: (chatId, message, countUnread) => {
+      const chat = chatsRef.current.find((item) => item.id === chatId);
+      if (!chat) {
+        return false;
+      }
+      const activityAt = message.sentAtMs ?? Date.now();
+      setChats((prev) =>
+        prev.map((item) => {
+          if (item.id !== chatId) {
+            return item;
+          }
+          const newer = activityAt >= item.lastActivityAt;
+          return {
+            ...item,
+            ...(newer
+              ? {
+                  preview: listPreviewForMessage(message),
+                  dateLabel: activityDateLabel(activityAt),
+                  lastActivityAt: activityAt,
+                }
+              : {}),
+            unreadCount: message.isOutgoing
+              ? 0
+              : item.unreadCount + (countUnread ? 1 : 0),
+          };
+        }),
+      );
+      return true;
+    },
+    markRead: markReadSoon,
+    refreshConversation: refreshConversationRow,
+    removeConversation: removeConversationLocally,
+  };
 
   const ensureMessagesLoaded = useCallback(
     async (chatId: string) => {
       if (isOrderAssistantChat(chatId)) return;
-      if (loadedMessageChatsRef.current.has(chatId)) return;
       if (!/^\d+$/.test(chatId)) return;
-
-      const inFlight = messageLoadPromisesRef.current.get(chatId);
-      if (inFlight) {
-        return inFlight;
-      }
-
-      const load = (async () => {
-        try {
-          const records = await loadConversationMessages(chatId, user?.id);
-          loadedMessageChatsRef.current.add(chatId);
-          applyServerMessages(chatId, records);
-        } catch {
-          // Leave the chat unloaded so the next open or poll retries.
-        } finally {
-          messageLoadPromisesRef.current.delete(chatId);
-        }
-      })();
-
-      messageLoadPromisesRef.current.set(chatId, load);
-      return load;
+      // Live and fetched under this subscription: events keep it current.
+      if (sync.isFresh(chatId)) return;
+      // No socket: one load, then the polls keep it current (as before).
+      if (!sync.isLive() && sync.hasLoaded(chatId)) return;
+      await sync.syncChat(chatId);
     },
-    [applyServerMessages, user?.id],
+    [sync],
   );
 
   const refreshMessagesForChat = useCallback(
     async (chatId: string) => {
       if (isOrderAssistantChat(chatId)) return;
       if (!/^\d+$/.test(chatId)) return;
+      await sync.syncChat(chatId);
+    },
+    [sync],
+  );
+
+  /**
+   * Media links are signed and expire after a few hours. When one fails to
+   * load, refetch the chat's page once per link and take the fresh links.
+   */
+  const refreshedMediaRef = useRef(new Set<string>());
+  const refreshExpiredMedia = useCallback(
+    (chatId: string, mediaUrl?: string | null) => {
+      if (isOrderAssistantChat(chatId) || !/^\d+$/.test(chatId)) return;
+      if (!mediaUrl || !/^https?:/i.test(mediaUrl)) return;
+      if (refreshedMediaRef.current.has(mediaUrl)) return;
+      refreshedMediaRef.current.add(mediaUrl);
+      void sync.syncChat(chatId, { force: true, wide: true });
+    },
+    [sync],
+  );
+
+  const setChatOpen = useCallback(
+    (chatId: string, open: boolean) => {
+      const count = (openChatsRef.current.get(chatId) ?? 0) + (open ? 1 : -1);
+      if (count > 0) {
+        openChatsRef.current.set(chatId, count);
+      } else {
+        // Send a held mark-read now, while the chat still counts as open.
+        markReadThrottle.flush(chatId);
+        openChatsRef.current.delete(chatId);
+        // The assistant's "typing…" belongs to its pending reply, not to the socket.
+        if (!isOrderAssistantChat(chatId)) {
+          stores.typing.clearChat(chatId);
+        }
+      }
+    },
+    [markReadThrottle, stores],
+  );
+
+  const refreshTypingForChat = useCallback(
+    async (chatId: string) => {
+      if (isOrderAssistantChat(chatId) || !/^\d+$/.test(chatId)) {
+        return;
+      }
+      // The socket delivers typing; the poll is only the fallback.
+      if (sync.isLive()) {
+        return;
+      }
 
       try {
-        const records = await loadConversationMessages(chatId, user?.id);
-        loadedMessageChatsRef.current.add(chatId);
-        applyServerMessages(chatId, records);
+        const typing = await loadChatTyping(chatId);
+        if (!sync.isLive()) {
+          stores.typing.replace(
+            chatId,
+            typing.filter((entry) => !blockedUserIdsRef.current.has(entry.userId)),
+          );
+        }
       } catch {
         // Transient failure; the next poll retries.
       }
     },
-    [applyServerMessages, user?.id],
+    [stores, sync],
   );
-
-  const refreshTypingForChat = useCallback(async (chatId: string) => {
-    if (isOrderAssistantChat(chatId) || !/^\d+$/.test(chatId)) {
-      return;
-    }
-
-    try {
-      const typing = await loadChatTyping(chatId);
-      setRemoteTyping((prev) => ({ ...prev, [chatId]: typing }));
-    } catch {
-      // Transient failure; the next poll retries.
-    }
-  }, []);
 
   const clearComposerTypingTimers = useCallback((chatId: string) => {
     const debounce = typingDebounceRef.current.get(chatId);
@@ -640,36 +989,21 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     [clearComposerTypingTimers],
   );
 
-  const setAssistantTypingForChat = useCallback((chatId: string, typing: boolean) => {
-    setAssistantTyping((prev) => {
-      if (!typing) {
-        if (!prev[chatId]) {
-          return prev;
-        }
-        const next = { ...prev };
-        delete next[chatId];
-        return next;
-      }
-
-      return { ...prev, [chatId]: true };
-    });
-  }, []);
+  const setAssistantTypingForChat = useCallback(
+    (chatId: string, typing: boolean) => {
+      stores.typing.set(chatId, ASSISTANT_TYPING_ID, ORDER_ASSISTANT_DEFAULT_NAME, typing, null);
+    },
+    [stores],
+  );
 
   const isChatTyping = useCallback(
-    (chatId: string) =>
-      Boolean(assistantTyping[chatId]) || (remoteTyping[chatId]?.length ?? 0) > 0,
-    [assistantTyping, remoteTyping],
+    (chatId: string) => stores.typing.namesFor(chatId).length > 0,
+    [stores],
   );
 
   const typingLabelNames = useCallback(
-    (chatId: string) => {
-      if (assistantTyping[chatId]) {
-        return [ORDER_ASSISTANT_DEFAULT_NAME];
-      }
-
-      return (remoteTyping[chatId] ?? []).map((entry) => entry.name);
-    },
-    [assistantTyping, remoteTyping],
+    (chatId: string) => stores.typing.namesFor(chatId),
+    [stores],
   );
 
   const resolvedChats = useMemo(
@@ -699,25 +1033,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     [getEffectiveDisappearingTimer],
   );
 
+  // Not reactive: screens that show messages subscribe with `useChatMessages`.
   const messagesFor = useCallback(
-    (chatId: string) => filterExpiredMessages(messages[chatId] ?? [], expiryTick),
-    [expiryTick, messages],
+    (chatId: string) => filterExpiredMessages(store.get(chatId)),
+    [store],
   );
 
   useEffect(() => {
-    setMessages((prev) => {
-      let changed = false;
-      const next: Record<string, ChatMessage[]> = {};
-      for (const [chatId, records] of Object.entries(prev)) {
-        const filtered = filterExpiredMessages(records, expiryTick);
-        next[chatId] = filtered;
-        if (filtered.length !== records.length) {
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [expiryTick]);
+    store.purgeExpired(expiryTick);
+  }, [expiryTick, store]);
 
   const sortedChats = useMemo(() => {
     return [...resolvedChats].sort((a, b) => {
@@ -810,10 +1134,19 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       if (!otherUserId) {
         return;
       }
+      const setBlockedId = (value: boolean) => {
+        if (value) {
+          blockedUserIdsRef.current.add(otherUserId);
+        } else {
+          blockedUserIdsRef.current.delete(otherUserId);
+        }
+      };
+      setBlockedId(blocked);
       // Blocking is enforced by the server for direct chats; undo the local
       // change if the request fails so the screen matches reality.
       (blocked ? blockUser(otherUserId) : unblockUser(otherUserId)).catch(() => {
         updateChat(chatId, { blocked: !blocked });
+        setBlockedId(!blocked);
       });
     },
     [updateChat],
@@ -822,14 +1155,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const blockSender = useCallback(
     async (chatId: string, userId: number) => {
       await blockUser(userId);
+      blockedUserIdsRef.current.add(userId);
+      stores.typing.set(chatId, userId, '', false, null);
       // The server stops returning their messages; drop the ones already shown.
-      setMessages((prev) => ({
-        ...prev,
-        [chatId]: (prev[chatId] ?? []).filter((message) => message.senderUserId !== userId),
-      }));
+      store.removeWhere(chatId, (message) => message.senderUserId === userId);
       await refreshMessagesForChat(chatId);
     },
-    [refreshMessagesForChat],
+    [refreshMessagesForChat, store, stores],
   );
   const unblockChat = useCallback((chatId: string) => setChatBlocked(chatId, false), [setChatBlocked]);
   // Mute, hidden and locked are saved on the server so they reach the user's
@@ -881,27 +1213,20 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const deleteChat = useCallback((chatId: string) => {
     if (isOrderAssistantChat(chatId)) return;
     setChats((prev) => prev.filter((chat) => chat.id !== chatId));
-    setMessages((prev) => {
-      const next = { ...prev };
-      delete next[chatId];
-      return next;
-    });
+    store.deleteChat(chatId);
     setLists((prev) =>
       prev.map((list) => ({
         ...list,
         chatIds: list.chatIds.filter((id) => id !== chatId),
       })),
     );
-  }, []);
+  }, [store]);
 
   const clearChat = useCallback((chatId: string) => {
-    // Remember cleared ids so background refreshes do not resurrect them.
-    for (const message of messagesRef.current[chatId] ?? []) {
-      deletedMessageIdsRef.current.add(message.id);
-    }
-    setMessages((prev) => ({ ...prev, [chatId]: [] }));
+    // The store remembers cleared ids so background refreshes do not resurrect them.
+    store.clearChat(chatId);
     updateChat(chatId, { preview: 'Messages cleared', unreadCount: 0 });
-  }, [updateChat]);
+  }, [store, updateChat]);
 
   const addChatToList = useCallback((chatId: string, listId: string) => {
     setLists((prev) =>
@@ -1131,13 +1456,18 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setDrafts((prev) => withoutChatDraft(prev, chatId));
   }, []);
 
+  /**
+   * Adds a message made on this device. `sending` marks one whose send is on
+   * its way: its id is the client id until the server's copy replaces it.
+   */
   const appendMessage = useCallback(
-    (chatId: string, message: ChatMessage) => {
+    (chatId: string, message: ChatMessage, sending = false) => {
       const storedMessage = message.isOutgoing ? decorateOutgoingMessage(chatId, message) : message;
-      setMessages((prev) => ({
-        ...prev,
-        [chatId]: [...(prev[chatId] ?? []), storedMessage],
-      }));
+      if (sending) {
+        store.addOptimistic(chatId, storedMessage);
+      } else {
+        store.append(chatId, storedMessage);
+      }
       updateChat(chatId, {
         preview: listPreviewForMessage(storedMessage),
         dateLabel: activityDateLabel(),
@@ -1145,26 +1475,18 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         ...(storedMessage.isOutgoing ? { unreadCount: 0 } : {}),
       });
     },
-    [decorateOutgoingMessage, updateChat],
+    [decorateOutgoingMessage, store, updateChat],
   );
 
   /**
-   * Swaps an optimistic message for the saved server copy. If a background
-   * refresh replaced the message list while the POST was in flight, the saved
-   * message is appended instead of silently lost.
+   * Swaps an optimistic message for the saved server copy. The socket may have
+   * echoed the same message already, or a refresh may have fetched it: the
+   * store keeps one copy per id either way.
    */
   const commitSavedMessage = useCallback(
     (chatId: string, optimistic: ChatMessage, savedRecord: ChatMessage) => {
-      const saved: ChatMessage = {
-        ...savedRecord,
-        ...(optimistic.replyToId ? { replyToId: optimistic.replyToId } : {}),
-      };
-      setMessages((prev) => {
-        const current = (prev[chatId] ?? []).filter(
-          (message) => message.id !== optimistic.id && message.id !== saved.id,
-        );
-        return { ...prev, [chatId]: [...current, saved] };
-      });
+      store.resolveOptimistic(chatId, optimistic.id, savedRecord);
+      const saved = savedRecord;
       updateChat(chatId, {
         preview: listPreviewForMessage(saved),
         dateLabel: activityDateLabel(saved.sentAtMs ?? Date.now()),
@@ -1172,55 +1494,64 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         unreadCount: 0,
       });
     },
-    [updateChat],
-  );
-
-  /** Appends an optimistic message, then reconciles it with the saved server copy. */
-  const deliverMessage = useCallback(
-    (chatId: string, optimistic: ChatMessage, send: () => Promise<ChatMessage>) => {
-      appendMessage(chatId, optimistic);
-
-      void send()
-        .then((savedRecord) => commitSavedMessage(chatId, optimistic, savedRecord))
-        .catch((error: unknown) => {
-          setMessages((prev) => {
-            const remaining = (prev[chatId] ?? []).filter(
-              (message) => message.id !== optimistic.id,
-            );
-            updateChat(chatId, {
-              preview: previewFromMessages(remaining),
-            });
-            return { ...prev, [chatId]: remaining };
-          });
-          // The server refuses messages between blocked people; show the blocked state.
-          if (error instanceof ApiError && error.body.code === 'USER_BLOCKED') {
-            updateChat(chatId, { blocked: true });
-          }
-        });
-    },
-    [appendMessage, commitSavedMessage, updateChat],
+    [store, updateChat],
   );
 
   const patchMessage = useCallback(
     (chatId: string, messageId: string, patch: Partial<ChatMessage>) => {
-      setMessages((prev) => {
-        const list = prev[chatId];
-        if (!list || !list.some((message) => message.id === messageId)) {
-          return prev;
-        }
-        return {
-          ...prev,
-          [chatId]: list.map((message) =>
-            message.id === messageId ? { ...message, ...patch } : message,
-          ),
-        };
-      });
+      store.patch(chatId, messageId, patch);
     },
-    [],
+    [store],
   );
 
   /** Uploads that failed and can be sent again, by the id of their unsent message. */
   const retrySendsRef = useRef(new Map<string, () => void>());
+
+  /**
+   * Appends an optimistic message, then reconciles it with the saved server
+   * copy. When the send fails for a reason a retry can fix (no connection, a
+   * rate limit, a server error) the bubble stays, marked as not sent with
+   * "Try again". Only a refusal (blocked, not a member, invalid) removes it.
+   */
+  const deliverMessage = useCallback(
+    (chatId: string, optimistic: ChatMessage, send: () => Promise<ChatMessage>) => {
+      const attempt = () => {
+        void send()
+          .then((savedRecord) => {
+            retrySendsRef.current.delete(optimistic.id);
+            commitSavedMessage(chatId, optimistic, savedRecord);
+          })
+          .catch((error: unknown) => {
+            const failure = describeSendFailure(error);
+            if (failure.canRetry) {
+              patchMessage(chatId, optimistic.id, { sendState: 'failed', ...failure });
+              store.endSend(chatId, optimistic.id);
+              retrySendsRef.current.set(optimistic.id, () => {
+                store.beginSend(chatId, optimistic.id);
+                patchMessage(chatId, optimistic.id, {
+                  sendState: 'sending',
+                  sendError: undefined,
+                });
+                attempt();
+              });
+              return;
+            }
+            retrySendsRef.current.delete(optimistic.id);
+            store.removeWhere(chatId, (message) => message.id === optimistic.id);
+            store.endSend(chatId, optimistic.id);
+            updateChat(chatId, { preview: previewFromMessages(store.get(chatId)) });
+            // The server refuses messages between blocked people; show the blocked state.
+            if (error instanceof ApiError && error.body.code === 'USER_BLOCKED') {
+              updateChat(chatId, { blocked: true });
+            }
+          });
+      };
+
+      appendMessage(chatId, optimistic, true);
+      attempt();
+    },
+    [appendMessage, commitSavedMessage, patchMessage, store, updateChat],
+  );
 
   /**
    * Like deliverMessage, for photos, voice notes and files: the bubble shows
@@ -1259,8 +1590,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
               uploadProgress: undefined,
               ...failure,
             });
+            store.endSend(chatId, optimistic.id);
             if (failure.canRetry) {
               retrySendsRef.current.set(optimistic.id, () => {
+                store.beginSend(chatId, optimistic.id);
                 patchMessage(chatId, optimistic.id, {
                   sendState: 'sending',
                   uploadProgress: 0,
@@ -1277,10 +1610,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           });
       };
 
-      appendMessage(chatId, { ...optimistic, sendState: 'sending', uploadProgress: 0 });
+      appendMessage(chatId, { ...optimistic, sendState: 'sending', uploadProgress: 0 }, true);
       attempt();
     },
-    [appendMessage, commitSavedMessage, patchMessage, updateChat],
+    [appendMessage, commitSavedMessage, patchMessage, store, updateChat],
   );
 
   const retryMessage = useCallback((_chatId: string, messageId: string) => {
@@ -1319,7 +1652,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        const priorMessages = messagesRef.current[chatId] ?? [];
+        const priorMessages = store.get(chatId);
         setAssistantTypingForChat(chatId, true);
         void sendGochaAiMessage(trimmed, priorMessages)
           .then((reply) => {
@@ -1383,7 +1716,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         () => postTextMessage(chatId, trimmed, user?.id),
       );
     },
-    [appendMessage, deliverMessage, setAssistantTypingForChat, signalComposerTyping, user?.aiFeaturesEnabled, user?.id],
+    [appendMessage, deliverMessage, setAssistantTypingForChat, signalComposerTyping, store, user?.aiFeaturesEnabled, user?.id],
   );
 
   const sendEmojiMessage = useCallback(
@@ -1506,9 +1839,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         return;
       }
       const saved = await postGroupPost(chatId, input, user?.id);
-      appendMessage(chatId, saved);
+      // The socket may have delivered the same post already: one copy per id.
+      store.upsert(chatId, [saved]);
+      syncChatFromMessages(chatId, store.get(chatId));
     },
-    [appendMessage, user?.id],
+    [store, syncChatFromMessages, user?.id],
   );
 
   const actOnMessage = useCallback(
@@ -1522,16 +1857,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         return;
       }
       const saved = await actOnGroupPost(chatId, messageId, action, choice, user?.id);
-      setMessages((prev) => ({
-        ...prev,
-        [chatId]: (prev[chatId] ?? []).map((message) => (message.id === saved.id ? saved : message)),
-      }));
-      syncChatFromMessages(chatId, [
-        ...((messagesRef.current[chatId] ?? []).filter((message) => message.id !== saved.id)),
-        saved,
-      ]);
+      if (store.get(chatId).some((message) => message.id === saved.id)) {
+        store.upsert(chatId, [saved]);
+      }
+      syncChatFromMessages(chatId, store.get(chatId));
     },
-    [syncChatFromMessages, user?.id],
+    [store, syncChatFromMessages, user?.id],
   );
 
   const sendMediaMessage = useCallback(
@@ -1610,43 +1941,32 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const deleteMessage = useCallback(
     (chatId: string, messageId: string, forEveryone?: boolean) => {
       const scope = forEveryone ? 'everyone' : 'me';
-      deletedMessageIdsRef.current.add(messageId);
       retrySendsRef.current.delete(messageId);
-      setMessages((prev) => {
-        const remaining = (prev[chatId] ?? []).filter((message) => message.id !== messageId);
-        updateChat(chatId, { preview: previewFromMessages(remaining) });
-        return { ...prev, [chatId]: remaining };
-      });
+      store.remove(chatId, messageId);
+      store.endSend(chatId, messageId);
+      updateChat(chatId, { preview: previewFromMessages(store.get(chatId)) });
 
       if (isOrderAssistantChat(chatId) || !/^\d+$/.test(chatId) || !/^\d+$/.test(messageId)) {
         return;
       }
 
       void deleteChatMessage(chatId, messageId, scope).catch(() => {
-        deletedMessageIdsRef.current.delete(messageId);
+        store.allowAgain(messageId);
         void refreshMessagesForChat(chatId);
       });
     },
-    [refreshMessagesForChat, updateChat],
+    [refreshMessagesForChat, store, updateChat],
   );
 
-  const starMessage = useCallback((chatId: string, messageId: string) => {
-    setMessages((prev) => ({
-      ...prev,
-      [chatId]: (prev[chatId] ?? []).map((message) =>
-        message.id === messageId ? { ...message, starred: true } : message,
-      ),
-    }));
-  }, []);
+  const starMessage = useCallback(
+    (chatId: string, messageId: string) => store.patch(chatId, messageId, { starred: true }),
+    [store],
+  );
 
-  const unstarMessage = useCallback((chatId: string, messageId: string) => {
-    setMessages((prev) => ({
-      ...prev,
-      [chatId]: (prev[chatId] ?? []).map((message) =>
-        message.id === messageId ? { ...message, starred: false } : message,
-      ),
-    }));
-  }, []);
+  const unstarMessage = useCallback(
+    (chatId: string, messageId: string) => store.patch(chatId, messageId, { starred: false }),
+    [store],
+  );
 
   const setDisappearingTimer = useCallback((chatId: string, seconds: number | null | 'inherit') => {
     setDisappearingOverrides((prev) => setStoredDisappearingOverride(prev, chatId, seconds));
@@ -1660,6 +1980,128 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     },
     [getChat, updateChat],
   );
+
+  /**
+   * The realtime socket: one for the signed-in account, closed and reopened
+   * when the account changes. It is only opened when the server publishes
+   * where it is (`realtime` in /api/meta); otherwise the app polls as before.
+   *
+   * Session rule: nothing here can sign anyone out. A socket or channel-auth
+   * failure means "not live" and the polling intervals take over.
+   */
+  useEffect(() => {
+    if (accountId === null) {
+      return;
+    }
+    let disposed = false;
+    let socket: UserSocket | null = null;
+
+    const catchUpThrottle = makeThrottle(CATCH_UP_MIN_GAP_MS);
+    const catchUp = () => {
+      // Subscribed: read the whole list again and refetch the chats on screen.
+      // Their events are buffered until each fetch is applied. Runs at once,
+      // then at most once per gap: reconnects in between share the run at the
+      // end of it, which still starts after the latest subscription.
+      catchUpThrottle.run('catch-up', () => {
+        if (disposed || !sync.isLive()) {
+          return;
+        }
+        listSyncRef.current.fullAt = 0;
+        void sync.catchUp();
+        void startListRefresh(true);
+      });
+    };
+
+    const openSocket = async () => {
+      if (socket || disposed) {
+        return;
+      }
+      try {
+        const config = parseRealtimeConfig((await fetchAppMeta()).realtime);
+        if (!config || disposed || socket) {
+          return;
+        }
+        // Only now is the socket library loaded: with realtime off it never is.
+        const createClient = await loadPusherClient();
+        if (disposed || socket) {
+          return;
+        }
+        socket = new UserSocket({
+          config,
+          userId: accountId,
+          authorize: authorizeRealtimeChannel,
+          createClient,
+          onEvent: (event, payload) => {
+            if (!disposed) {
+              sync.handleEvent(event, payload);
+            }
+          },
+          onStatus: (status) => {
+            if (disposed) {
+              return;
+            }
+            const live = status === 'live';
+            sync.setLive(live);
+            stores.live.set(live);
+            if (live) {
+              catchUp();
+            }
+          },
+        });
+        socket.start();
+      } catch {
+        // /api/meta failed: stay on polling; the next foreground tries again.
+      }
+    };
+    void openSocket();
+
+    void fetchBlockedUserIds()
+      .then((ids) => {
+        if (!disposed) {
+          ids.forEach((id) => blockedUserIdsRef.current.add(id));
+        }
+      })
+      .catch(() => undefined);
+
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active') {
+        if (socket) {
+          socket.resume();
+        } else {
+          void openSocket();
+        }
+        // Back in front: reread the chat on screen now, whatever the socket is
+        // doing. Signed media links held since before the pause may have
+        // expired, and a browser tab that kept its socket gets no reconnect
+        // catch-up.
+        openChatsRef.current.forEach((_count, chatId) => {
+          void sync.syncChat(chatId, { force: true, wide: true });
+        });
+      } else if (state === 'background' && Platform.OS !== 'web') {
+        // The OS suspends sockets in the background; a browser tab keeps its own.
+        socket?.pause();
+      }
+    });
+
+    const onOnline = () => socket?.resume();
+    const canListen =
+      typeof window !== 'undefined' && typeof window.addEventListener === 'function';
+    if (canListen) {
+      window.addEventListener('online', onOnline);
+    }
+
+    return () => {
+      disposed = true;
+      catchUpThrottle.clear();
+      appState.remove();
+      if (canListen) {
+        window.removeEventListener('online', onOnline);
+      }
+      socket?.stop();
+      sync.setLive(false);
+      stores.live.set(false);
+    };
+  }, [accountId, startListRefresh, stores, sync]);
 
   const value = useMemo(
     () => ({
@@ -1732,6 +2174,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       ensureMessagesLoaded,
       refreshMessagesForChat,
       refreshTypingForChat,
+      setChatOpen,
+      refreshExpiredMedia,
       signalComposerTyping,
       isChatTyping,
       typingLabelNames,
@@ -1829,6 +2273,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       ensureMessagesLoaded,
       refreshMessagesForChat,
       refreshTypingForChat,
+      setChatOpen,
+      refreshExpiredMedia,
       signalComposerTyping,
       isChatTyping,
       typingLabelNames,
@@ -1858,7 +2304,49 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
+  return (
+    <ChatStoresContext.Provider value={stores}>
+      <ChatContext.Provider value={value}>{children}</ChatContext.Provider>
+    </ChatStoresContext.Provider>
+  );
+}
+
+function useChatStores(): ChatStores {
+  const stores = useContext(ChatStoresContext);
+  if (!stores) {
+    throw new Error('Chat hooks must be used within ChatProvider');
+  }
+  return stores;
+}
+
+/** The chat's messages. Redraws only when this chat's messages change. */
+export function useChatMessages(chatId: string): ChatMessage[] {
+  const { messages } = useChatStores();
+  const list = useSyncExternalStore(
+    useCallback((listener: () => void) => messages.subscribe(chatId, listener), [messages, chatId]),
+    () => messages.get(chatId),
+    () => messages.get(chatId),
+  );
+  return useMemo(() => filterExpiredMessages(list), [list]);
+}
+
+/** Names of the people typing in the chat. Redraws only when they change. */
+export function useChatTyping(chatId: string): string[] {
+  const { typing } = useChatStores();
+  return useSyncExternalStore(
+    useCallback((listener: () => void) => typing.subscribe(chatId, listener), [typing, chatId]),
+    () => typing.namesFor(chatId),
+    () => typing.namesFor(chatId),
+  );
+}
+
+/**
+ * True while the realtime socket is connected and subscribed. Screens poll
+ * slowly then; when it is false they poll at the usual fast intervals.
+ */
+export function useRealtimeLive(): boolean {
+  const { live } = useChatStores();
+  return useSyncExternalStore(live.subscribe, live.get, live.get);
 }
 
 export function useChat(): ChatContextValue {

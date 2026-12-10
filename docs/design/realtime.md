@@ -131,6 +131,34 @@ is only removed after the socket path is proven (1A-06).
   the `201` response or the `message.created` echo, whichever comes first.
 - Typing can keep using `POST typing`; the `GET typing` poll is dropped while the socket is up.
 
+As built:
+
+- **Switch.** The client reads the socket address from `GET /api/meta` (`realtime: {key, host, port,
+  scheme, path}` or `null`). The server publishes it only when `BROADCAST_DRIVER=reverb`, `REVERB_APP_KEY`
+  and `REVERB_CLIENT_HOST` are set. The other keys are `REVERB_CLIENT_PORT` (443), `REVERB_CLIENT_SCHEME`
+  (`https`) and `REVERB_CLIENT_PATH` (`/ws` in production). With `null` the app opens no socket and polls
+  as before. Native builds have no build-time env, which is why the address comes from the API.
+- **Library.** pusher-js 8: the web build on web, the `pusher-js/worker` build on native (the
+  `react-native` build needs the NetInfo native module). Code: `src/realtime/`.
+- **Origin.** React Native adds the header itself. Android `WebSocketModule` and iOS SocketRocket both
+  send `Origin: https://app.gocha.ai` for `wss://app.gocha.ai/...`, so `REVERB_ALLOWED_ORIGINS=app.gocha.ai`
+  covers web and native. Read from the React Native 0.87 sources; not yet seen on a device.
+- **Catch-up.** One request per chat in the normal case: the newest page. `after=` pages follow only when
+  that page does not reach the highest sequence the chat holds. The API allows 60 requests a minute per
+  user, so the client does not walk `after=` for every chat on every reconnect.
+- **Own echo.** The server does not echo a client id, so while a send is unanswered the client holds its
+  own `message.created` events and matches them against the `201`.
+- **Delivered.** A message delivered by socket is never fetched, so the client calls
+  `GET /conversations?limit=1` (at most every 4 s) to mark it delivered. A dedicated acknowledge endpoint
+  would be cheaper; see 1A-08.
+- **Polling while live.** Messages every 45 s (newest 50), the list every 60 s, no typing poll. Without a
+  live socket every message poll rereads the newest 200, as before realtime.
+- **Request budget.** Mark-read at most every 5 s per chat, one catch-up per 10 s, one list fetch at a
+  time. The reconnect backoff is reset only after a connection has stayed live for 30 s, so a server
+  that accepts and drops is retried ever more slowly.
+- **Empty cursor page.** For a chat with history on screen the client reads the plain list once instead
+  of trusting it (the sequence backfill window).
+
 ## 7. Server runtime (1A-02)
 
 Scripts and runbook: `scripts/server/` and `docs/ops/server-runtime.md`. Not applied to the server yet.
@@ -153,6 +181,9 @@ Order of work for 1A-02, and the gate:
 2. Reverb running, nginx upgrade headers and a long `proxy_read_timeout`, `reverb:restart` and
    `queue:restart` in the deploy script, websocket and queue health in the smoke checks.
 3. Only then `BROADCAST_DRIVER=reverb`. Never before step 1.
+4. Last, `REVERB_CLIENT_HOST=app.gocha.ai`, `REVERB_CLIENT_PORT=443`, `REVERB_CLIENT_SCHEME=https`,
+   `REVERB_CLIENT_PATH=/ws`. This is what turns the sockets on in the apps; removing
+   `REVERB_CLIENT_HOST` turns them off again without a release.
 
 ## 8. Migration, deploy and rollback
 

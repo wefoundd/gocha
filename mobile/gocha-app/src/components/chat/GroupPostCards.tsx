@@ -9,6 +9,8 @@ type Act = (action: 'claim' | 'unclaim' | 'taken' | 'release' | 'vote' | 'close'
 type CardProps = {
   message: ChatMessage;
   onAct?: Act;
+  /** The offer image failed to load (its signed link may have expired). */
+  onMediaError?: (mediaUrl: string) => void;
 };
 
 function locationLine(offer: OfferPost): string {
@@ -16,7 +18,7 @@ function locationLine(offer: OfferPost): string {
   return offer.location ? `${kind} · ${offer.location}` : kind;
 }
 
-export function OfferCard({ message, onAct }: CardProps) {
+export function OfferCard({ message, onAct, onMediaError }: CardProps) {
   const { theme } = useGochaTheme();
   const offer = message.post?.offer;
   if (!offer) return null;
@@ -32,7 +34,7 @@ export function OfferCard({ message, onAct }: CardProps) {
       {taken ? (
         <View style={styles.takenRow}>
           {offer.imageUrl ? (
-            <Image source={{ uri: offer.imageUrl }} style={styles.thumb} resizeMode="cover" />
+            <Image source={{ uri: offer.imageUrl }} onError={() => offer.imageUrl && onMediaError?.(offer.imageUrl)} style={styles.thumb} resizeMode="cover" />
           ) : (
             <View style={[styles.thumb, { backgroundColor: theme.colors.muted }]} />
           )}
@@ -56,7 +58,7 @@ export function OfferCard({ message, onAct }: CardProps) {
       ) : (
         <>
           {offer.imageUrl ? (
-            <Image source={{ uri: offer.imageUrl }} style={styles.hero} resizeMode="cover" />
+            <Image source={{ uri: offer.imageUrl }} onError={() => offer.imageUrl && onMediaError?.(offer.imageUrl)} style={styles.hero} resizeMode="cover" />
           ) : null}
           <Text style={[styles.title, { color: theme.colors.cardForeground }]}>{offer.title}</Text>
           {offer.description ? (

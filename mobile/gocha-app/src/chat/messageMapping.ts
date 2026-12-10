@@ -54,7 +54,8 @@ export function mapMessageRecord(
   viewerUserId?: number | null,
 ): ChatMessage {
   return {
-    id: record.id,
+    id: String(record.id),
+    ...(typeof record.sequence === 'number' ? { sequence: record.sequence } : {}),
     type: mapMessageType(record.type),
     text: record.text ?? undefined,
     originalText: record.originalText ?? record.text ?? undefined,

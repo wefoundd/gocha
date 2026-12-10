@@ -43,7 +43,12 @@ jest.mock('../src/theme', () => {
   };
 });
 jest.mock('../src/chat/ChatContext', () => ({
+  useChatMessages: () => [],
+  useChatTyping: () => [],
+  useRealtimeLive: () => false,
   useChat: () => ({
+    setChatOpen: jest.fn(),
+    refreshExpiredMedia: jest.fn(),
     getChat: () => mockCtx.chat,
     messagesFor: () => [],
     getChatDraft: () => '',

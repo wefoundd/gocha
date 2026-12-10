@@ -15,6 +15,8 @@ type Props = {
   mediaUrl?: string;
   durationSec?: number;
   outgoing: boolean;
+  /** Playback failed to load the recording (its signed link may have expired). */
+  onLoadError?: (mediaUrl: string) => void;
 };
 
 /**
@@ -50,11 +52,15 @@ function releaseOwner(owner: PlayerOwner) {
   }
 }
 
-export function VoiceMessagePlayer({ mediaUrl, durationSec = 0, outgoing }: Props) {
+export function VoiceMessagePlayer({ mediaUrl, durationSec = 0, outgoing, onLoadError }: Props) {
   const { theme } = useGochaTheme();
   const [playing, setPlaying] = useState(false);
   // Set when playback fails, e.g. a browser WebM recording on an iPhone.
   const [unplayable, setUnplayable] = useState(false);
+  // A fresh link (after a refetch) gets a fresh try.
+  useEffect(() => {
+    setUnplayable(false);
+  }, [mediaUrl]);
   const [speedIndex, setSpeedIndex] = useState(0);
   const playbackRate = PLAYBACK_SPEEDS[speedIndex];
   const pausedRef = useRef(false);
@@ -121,6 +127,7 @@ export function VoiceMessagePlayer({ mediaUrl, durationSec = 0, outgoing }: Prop
         currentOwner = null;
         owner.onStopped();
         setUnplayable(true);
+        onLoadError?.(url);
       }
     }
   }

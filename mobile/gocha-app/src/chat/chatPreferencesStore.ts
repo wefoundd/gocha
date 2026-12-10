@@ -140,7 +140,8 @@ export function cacheChatFlags(
   writeAccountScoped(ACCOUNT_SCOPED_KEYS.flags, userId, JSON.stringify(next));
 }
 
-function cacheOneChatFlags(
+/** Update the device copy for one chat. */
+export function cacheOneChatFlags(
   userId: number | null,
   chatId: string,
   flags: ChatFlags,
