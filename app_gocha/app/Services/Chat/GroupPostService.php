@@ -105,10 +105,18 @@ class GroupPostService
             throw new GroupPostException('NOT_INTERACTIVE', 'This message cannot be claimed or voted on.', 422);
         }
 
+        if ($message->isDeletedForEveryone()) {
+            throw $this->deletedPost();
+        }
+
         $action = (string) $input['action'];
 
         $updated = DB::transaction(function () use ($message, $actor, $action, $input) {
             $locked = Message::query()->whereKey($message->id)->lockForUpdate()->firstOrFail();
+            // Checked again under the lock: it may have been deleted a moment ago.
+            if ($locked->isDeletedForEveryone()) {
+                throw $this->deletedPost();
+            }
             $locked->load(['responses.user', 'sender']);
 
             match ($action) {
@@ -131,6 +139,11 @@ class GroupPostService
         app(ChatRealtime::class)->messageUpdated($updated);
 
         return $updated;
+    }
+
+    private function deletedPost(): GroupPostException
+    {
+        return new GroupPostException('NOT_FOUND', 'This post was deleted.', 404);
     }
 
     /**
