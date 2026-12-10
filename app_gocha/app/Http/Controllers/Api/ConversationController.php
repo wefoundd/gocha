@@ -643,8 +643,10 @@ class ConversationController extends Controller
 
         $conversation->load(['participants', 'participantRows']);
         $this->realtime->conversationChanged($conversation, 'participants');
-        // The removed person is no longer in the audience, so tell them directly.
-        $this->realtime->conversationChanged($conversation, 'removed', [$memberId]);
+        // Only broadcast lists reach this point, and a recipient must never learn that a
+        // list exists, so the removed person is told nothing. When group removal is
+        // built, tell the removed member with
+        // conversationChanged($conversation, 'removed', [$memberId]).
 
         return response()->json([
             'conversation' => $this->toConversationPayload($conversation, $actor),
