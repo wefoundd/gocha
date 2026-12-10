@@ -187,7 +187,14 @@ incoming.unlink()
 print("injected_env_keys=" + ",".join(sorted(updates)))
 PY
 fi
+# Maintenance mode only around the migration, so no request runs against a half-migrated
+# schema. API calls get a 503 with Retry-After for these few seconds; the web shell is static
+# and stays up. The trap brings the site back even when the migration fails.
+trap 'php artisan up || true' EXIT
+php artisan down --retry=15 || true
 php artisan migrate --force
+php artisan up
+trap - EXIT
 php artisan storage:link || true
 php artisan config:clear || true
 php artisan gocha:sync-review-login-user || true

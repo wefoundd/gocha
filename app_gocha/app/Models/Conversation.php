@@ -8,7 +8,6 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
-use Illuminate\Support\Facades\DB;
 
 class Conversation extends Model
 {
@@ -25,7 +24,6 @@ class Conversation extends Model
         'last_message_at' => 'datetime',
         'message_sequence' => 'integer',
     ];
-
 
     protected static function booted(): void
     {
@@ -89,27 +87,6 @@ class Conversation extends Model
         }
 
         return $this->participantRows()->where('user_id', $user->id)->exists();
-    }
-
-    /**
-     * Take the next message sequence for a conversation.
-     *
-     * Must run inside the transaction that inserts the message (Message::save()
-     * guarantees that). The UPDATE takes the conversation row lock until commit,
-     * which serialises concurrent senders on MySQL/MariaDB.
-     */
-    public static function nextMessageSequence(int $conversationId): int
-    {
-        $table = (new static)->getTable();
-        $connection = (new static)->getConnection();
-
-        $connection->table($table)
-            ->where('id', $conversationId)
-            ->update(['message_sequence' => DB::raw('message_sequence + 1')]);
-
-        return (int) $connection->table($table)
-            ->where('id', $conversationId)
-            ->value('message_sequence');
     }
 
     public function scopeListedFor(Builder $query, User $user): Builder

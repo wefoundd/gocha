@@ -1,5 +1,6 @@
 <?php
 
+use App\Services\Chat\MessageSequencer;
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -9,8 +10,9 @@ use Illuminate\Support\Facades\Schema;
  * Per-conversation message sequence (docs/design/realtime.md, section 4).
  *
  * Production data migration. Every step checks before it acts, so a run that
- * stops half way can simply be run again. A message that already has a
- * sequence is never renumbered. Rehearse on staging before running live.
+ * stops half way can simply be run again. Rehearse on staging before running
+ * live. The numbering itself is MessageSequencer::resequence(), the same code
+ * as `php artisan gocha:messages-resequence`.
  */
 return new class extends Migration
 {
@@ -31,7 +33,14 @@ return new class extends Migration
             });
         }
 
-        $this->backfill();
+        // First, in one statement, move every counter past the messages that already
+        // exist. A message sent while the backfill is still running then takes a number
+        // after the old history instead of 1.
+        $count = '(SELECT COUNT(*) FROM messages WHERE messages.conversation_id = conversations.id)';
+        DB::update("UPDATE conversations SET message_sequence = {$count} WHERE message_sequence < {$count}");
+
+        // Then number the old rows 1..n in insert order, one conversation at a time.
+        app(MessageSequencer::class)->resequenceAll();
 
         if (! Schema::hasIndex('messages', self::INDEX)) {
             Schema::table('messages', function (Blueprint $table) {
@@ -59,47 +68,5 @@ return new class extends Migration
                 $table->dropColumn('message_sequence');
             });
         }
-    }
-
-    private function backfill(): void
-    {
-        DB::table('conversations')
-            ->select('id')
-            ->orderBy('id')
-            ->chunkById(200, function ($conversations) {
-                foreach ($conversations as $conversation) {
-                    $this->backfillConversation((int) $conversation->id);
-                }
-            });
-    }
-
-    private function backfillConversation(int $conversationId): void
-    {
-        DB::transaction(function () use ($conversationId) {
-            // Same lock a sender takes, so a message sent during the migration waits here.
-            DB::table('conversations')->where('id', $conversationId)->lockForUpdate()->first();
-
-            $next = (int) DB::table('messages')
-                ->where('conversation_id', $conversationId)
-                ->max('sequence');
-
-            // Insert order. Existing sequences are kept; unnumbered rows are appended.
-            $ids = DB::table('messages')
-                ->where('conversation_id', $conversationId)
-                ->whereNull('sequence')
-                ->orderBy('id')
-                ->pluck('id');
-
-            foreach ($ids as $id) {
-                $next++;
-                DB::table('messages')->where('id', $id)->update(['sequence' => $next]);
-            }
-
-            // Never move the counter backwards.
-            DB::table('conversations')
-                ->where('id', $conversationId)
-                ->where('message_sequence', '<', $next)
-                ->update(['message_sequence' => $next]);
-        });
     }
 };

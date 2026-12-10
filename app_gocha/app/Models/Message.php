@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Services\Chat\ChatRealtime;
+use App\Services\Chat\MessageSequencer;
 use App\Services\Safety\ContentFilter;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -29,14 +30,17 @@ class Message extends Model
         'sequence' => 'integer',
     ];
 
-
     protected static function booted(): void
     {
         // Per-conversation order (docs/design/realtime.md, section 4). Assigned here so
         // every code path that creates a message gets one.
         static::creating(function (self $model) {
             if ($model->sequence === null && $model->conversation_id) {
-                $model->sequence = Conversation::nextMessageSequence((int) $model->conversation_id);
+                // Null while the columns do not exist yet (mid-deploy); numbered later.
+                $sequence = app(MessageSequencer::class)->next((int) $model->conversation_id);
+                if ($sequence !== null) {
+                    $model->sequence = $sequence;
+                }
             }
         });
 
@@ -58,7 +62,7 @@ class Message extends Model
 
     /**
      * A new message takes its sequence and is inserted in one transaction, so the
-     * conversation row lock taken by nextMessageSequence() is held until the row
+     * conversation row lock taken by MessageSequencer::next() is held until the row
      * is committed and messages become visible in sequence order.
      */
     public function save(array $options = [])
