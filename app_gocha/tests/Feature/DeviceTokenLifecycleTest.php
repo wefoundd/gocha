@@ -330,23 +330,120 @@ class DeviceTokenLifecycleTest extends TestCase
         $this->assertSame(2, $user->tokens()->count());
     }
 
-    public function test_unused_sibling_successors_die_when_one_successor_is_confirmed(): void
+    public function test_an_unused_rotation_sibling_dies_when_one_successor_is_confirmed(): void
     {
         $user = User::factory()->create();
-        $service = app(DeviceTokenService::class);
         $old = $this->legacyToken($user);
-        $oldModel = PersonalAccessToken::findToken($old);
 
-        // Two successors of one token, as two holders of it (the device and
-        // someone who copied the token) could each obtain through a switch.
-        $mine = $service->issue($user, null, $oldModel)->plainTextToken;
-        $theirs = $service->issue($user, null, $oldModel)->plainTextToken;
+        $lost = $this->newBuild('POST', '/api/auth/token/rotate', $old)->json('deviceToken');
+        // A second rotation successor of the same token, as two parallel
+        // rotate requests can leave behind.
+        $mine = $user->createToken('device:parallel', ['account:access'], now()->addDays(180));
+        $mine->accessToken->forceFill([
+            'rotated_from_id' => PersonalAccessToken::findToken($old)->getKey(),
+            'rotated_via' => DeviceTokenService::VIA_ROTATE,
+        ])->save();
 
-        $this->shippedBuild('GET', '/api/me', $mine)->assertOk();
+        $this->newBuild('GET', '/api/me', $mine->plainTextToken)->assertOk();
 
-        $this->assertNull(PersonalAccessToken::findToken($theirs));
-        $this->shippedBuild('GET', '/api/me', $theirs)->assertUnauthorized();
-        $this->shippedBuild('GET', '/api/me', $mine)->assertOk();
+        $this->assertNull(PersonalAccessToken::findToken($lost));
+        $this->newBuild('GET', '/api/me', $mine->plainTextToken)->assertOk();
+    }
+
+    /** POST /auth/switch as a token client (no cookie session). */
+    private function switchTo(string $token, bool $rotationCapable = false): string
+    {
+        $this->app['auth']->forgetGuards();
+        $this->flushHeaders();
+
+        $issued = $this->withHeaders($rotationCapable ? ['X-Gocha-Token-Rotation' => '1'] : [])
+            ->postJson('/api/auth/switch', ['deviceToken' => $token])
+            ->assertOk()
+            ->json('deviceToken');
+
+        // Drop the cookie session the test kernel kept.
+        auth('web')->logout();
+
+        return $issued;
+    }
+
+    public function test_two_quick_switches_leave_both_issued_tokens_valid(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->legacyToken($user);
+
+        // A double tap: two switch requests with the same token.
+        $first = $this->switchTo($old);
+        $second = $this->switchTo($old);
+
+        // The first response is used, then the second one is stored and used.
+        $this->shippedBuild('GET', '/api/me', $first)->assertOk();
+        $this->shippedBuild('GET', '/api/me', $second)->assertOk();
+        $this->shippedBuild('GET', '/api/me', $first)->assertOk();
+        $this->shippedBuild('GET', '/api/me', $second)->assertOk();
+
+        // The replaced token is retired all the same.
+        $this->travel(11)->minutes();
+        $this->shippedBuild('GET', '/api/me', $old)->assertUnauthorized();
+        $this->shippedBuild('GET', '/api/me', $second)->assertOk();
+    }
+
+    public function test_a_rotation_does_not_delete_a_switch_successor_on_its_way_to_the_client(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->legacyToken($user);
+
+        // The switch response is still in flight when the same token rotates.
+        $switched = $this->switchTo($old, true);
+        $rotated = $this->newBuild('POST', '/api/auth/token/rotate', $old)->json('deviceToken');
+        $this->assertNotNull(PersonalAccessToken::findToken($switched));
+
+        // The rotation is confirmed first; the switch token still works after.
+        $this->newBuild('GET', '/api/me', $rotated)->assertOk();
+        $this->newBuild('GET', '/api/me', $switched)->assertOk();
+        $this->newBuild('GET', '/api/me', $rotated)->assertOk();
+    }
+
+    public function test_a_switch_does_not_disturb_a_rotation_in_progress(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->legacyToken($user);
+
+        $rotated = $this->newBuild('POST', '/api/auth/token/rotate', $old)->json('deviceToken');
+        $switched = $this->switchTo($old, true);
+
+        // The switch token is used first; the rotation successor that the
+        // client has already written to disk must survive that.
+        $this->newBuild('GET', '/api/me', $switched)->assertOk();
+        $this->newBuild('GET', '/api/me', $rotated)->assertOk();
+        $this->newBuild('GET', '/api/me', $switched)->assertOk();
+    }
+
+    public function test_unused_switch_successors_are_pruned_only_after_another_one_took_over(): void
+    {
+        $user = User::factory()->create();
+        $other = User::factory()->create();
+
+        // Double tap: one response is used, the other never reaches a request.
+        $old = $this->legacyToken($user);
+        $used = $this->switchTo($old);
+        $orphan = $this->switchTo($old);
+        $this->shippedBuild('GET', '/api/me', $used)->assertOk();
+
+        // Stored by the client but not used yet (offline after the switch):
+        // the token it replaces is still live, so it has to stay.
+        $pending = $this->switchTo($this->legacyToken($other));
+
+        $this->artisan('gocha:device-tokens-prune')->assertSuccessful();
+        $this->assertNotNull(PersonalAccessToken::findToken($orphan));
+
+        $this->travel(25)->hours();
+        $this->artisan('gocha:device-tokens-prune')->assertSuccessful();
+
+        $this->assertNull(PersonalAccessToken::findToken($orphan));
+        $this->assertNotNull(PersonalAccessToken::findToken($pending));
+        $this->shippedBuild('GET', '/api/me', $used)->assertOk();
+        $this->shippedBuild('GET', '/api/me', $pending)->assertOk();
     }
 
     public function test_sign_out_revokes_unused_siblings_but_not_a_successor_in_use(): void

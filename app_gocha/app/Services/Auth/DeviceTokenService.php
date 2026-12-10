@@ -24,6 +24,11 @@ class DeviceTokenService
     /** Response hint: the presented token should be rotated. */
     public const ROTATE_HINT_HEADER = 'X-Gocha-Token-Rotate';
 
+    /** `rotated_via`: how a successor came to be. */
+    public const VIA_ROTATE = 'rotate';
+
+    public const VIA_SWITCH = 'switch';
+
     public function clientRotates(?Request $request): bool
     {
         return $request !== null && $request->headers->get(self::CAPABILITY_HEADER) === '1';
@@ -34,12 +39,13 @@ class DeviceTokenService
      * comes from a rotation-capable client. `$replaces` marks the new token
      * as the successor of an existing one, which is retired once the new
      * token is first used (never before, so a lost response is harmless).
+     * This is the account-switch path; silent rotation goes through rotate().
      */
     public function issue(User $user, ?Request $request = null, ?PersonalAccessToken $replaces = null): NewAccessToken
     {
         $this->prune($user);
 
-        return $this->create($user, $this->clientRotates($request), $replaces);
+        return $this->create($user, $this->clientRotates($request), $replaces, self::VIA_SWITCH);
     }
 
     /**
@@ -105,13 +111,20 @@ class DeviceTokenService
                     'expires_at' => $now->copy()->addMinutes($this->graceMinutes()),
                 ]);
 
-            // Successors of the same token that nobody used are not ours: a
-            // lost response, or someone else holding the old token.
-            PersonalAccessToken::query()
-                ->where('rotated_from_id', $accessToken->rotated_from_id)
-                ->whereKeyNot($accessToken->getKey())
-                ->whereNull('last_used_at')
-                ->delete();
+            // A confirmed rotation makes the other unused rotation successors
+            // of the same token leftovers of a lost response. Nothing an
+            // account switch issued or confirms is cleaned up here: the client
+            // may be about to store that token (two quick switches, or a
+            // switch racing a rotation) and would be signed out without it.
+            // pruneOrphanedSuccessors() removes what stays unused.
+            if ($accessToken->rotated_via === self::VIA_ROTATE) {
+                PersonalAccessToken::query()
+                    ->where('rotated_from_id', $accessToken->rotated_from_id)
+                    ->where('rotated_via', self::VIA_ROTATE)
+                    ->whereKeyNot($accessToken->getKey())
+                    ->whereNull('last_used_at')
+                    ->delete();
+            }
 
             $accessToken->forceFill(['last_used_at' => $now])->save();
         }
@@ -162,7 +175,9 @@ class DeviceTokenService
      * A token has at most one unconfirmed successor from rotation: an earlier
      * one that was never used is replaced, so retries cannot pile up
      * credentials. (Clients rotate one at a time and only tokens they still
-     * hold, so the replaced one is never a token in use.)
+     * hold, so the replaced one is never a token in use.) A successor issued
+     * by an account switch is not touched: that response may still be on its
+     * way to the client.
      */
     public function rotate(PersonalAccessToken $current): ?NewAccessToken
     {
@@ -173,10 +188,11 @@ class DeviceTokenService
 
         PersonalAccessToken::query()
             ->where('rotated_from_id', $current->getKey())
+            ->where('rotated_via', self::VIA_ROTATE)
             ->whereNull('last_used_at')
             ->delete();
 
-        return $this->create($user, true, $current);
+        return $this->create($user, true, $current, self::VIA_ROTATE);
     }
 
     /**
@@ -212,7 +228,43 @@ class DeviceTokenService
             ->delete();
     }
 
-    private function create(User $user, bool $expiring, ?PersonalAccessToken $replaces): NewAccessToken
+    /**
+     * Scheduled cleanup of successors nobody ever used, a day after they were
+     * issued, once the token they replace is retired or gone: by then another
+     * successor took over (a second switch response, a retry after a lost
+     * one). While the replaced token is still live nothing is removed here,
+     * because the client may hold the successor without having used it yet
+     * (offline right after a switch); such a token ends with its own expiry.
+     */
+    public function pruneOrphanedSuccessors(): int
+    {
+        $table = (new PersonalAccessToken)->getTable();
+
+        // Ids first: MySQL cannot delete from a table it also reads in a subquery.
+        $ids = PersonalAccessToken::query()
+            ->from($table.' as successor')
+            ->leftJoin($table.' as replaced', 'replaced.id', '=', 'successor.rotated_from_id')
+            ->where('successor.name', 'like', 'device:%')
+            ->whereNotNull('successor.rotated_from_id')
+            ->whereNull('successor.last_used_at')
+            ->where('successor.created_at', '<', now()->subDay())
+            ->where(function ($query) {
+                $query->whereNull('replaced.id')->orWhereNotNull('replaced.rotated_at');
+            })
+            ->pluck('successor.id');
+
+        $removed = 0;
+        foreach ($ids->chunk(500) as $chunk) {
+            $removed += PersonalAccessToken::query()
+                ->whereIn('id', $chunk->all())
+                ->whereNull('last_used_at')
+                ->delete();
+        }
+
+        return $removed;
+    }
+
+    private function create(User $user, bool $expiring, ?PersonalAccessToken $replaces, string $via): NewAccessToken
     {
         $token = $user->createToken(
             'device:'.Str::uuid(),
@@ -221,7 +273,10 @@ class DeviceTokenService
         );
 
         if ($replaces && $this->isDeviceToken($replaces) && $replaces->rotated_at === null) {
-            $token->accessToken->forceFill(['rotated_from_id' => $replaces->getKey()])->save();
+            $token->accessToken->forceFill([
+                'rotated_from_id' => $replaces->getKey(),
+                'rotated_via' => $via,
+            ])->save();
         }
 
         return $token;

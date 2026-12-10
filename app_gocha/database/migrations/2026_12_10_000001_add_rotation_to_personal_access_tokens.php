@@ -7,7 +7,7 @@ use Illuminate\Support\Facades\Schema;
 return new class extends Migration
 {
     /**
-     * Device token rotation (docs/design/auth-tokens.md). Both columns are
+     * Device token rotation (docs/design/auth-tokens.md). The columns are
      * nullable and existing rows are left as they are: tokens without an
      * expiry keep working for shipped builds.
      */
@@ -16,6 +16,8 @@ return new class extends Migration
         Schema::table('personal_access_tokens', function (Blueprint $table) {
             // The token this one replaces. Unconfirmed while last_used_at is null.
             $table->unsignedBigInteger('rotated_from_id')->nullable()->index();
+            // How the successor was issued: "rotate" or "switch".
+            $table->string('rotated_via', 16)->nullable();
             // Set on the old token once its successor was used.
             $table->timestamp('rotated_at')->nullable();
         });
@@ -25,7 +27,7 @@ return new class extends Migration
     {
         Schema::table('personal_access_tokens', function (Blueprint $table) {
             $table->dropIndex(['rotated_from_id']);
-            $table->dropColumn(['rotated_from_id', 'rotated_at']);
+            $table->dropColumn(['rotated_from_id', 'rotated_via', 'rotated_at']);
         });
     }
 };

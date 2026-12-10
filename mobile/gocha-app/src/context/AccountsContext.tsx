@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -223,7 +224,7 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
     [removeAccount],
   );
 
-  const switchAccount = useCallback(
+  const performSwitch = useCallback(
     async (userId: number, options?: { promptSignIn?: boolean }): Promise<boolean> => {
       // The store has the current token even if it was rotated since this render.
       const match =
@@ -260,6 +261,28 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
       }
     },
     [accounts, removeAccount],
+  );
+
+  // One switch at a time. Each /auth/switch call issues a token, so a second
+  // tap must not send a second request: the same account joins the switch
+  // already running, any other account waits for the next tap.
+  const switchInFlight = useRef<{ userId: number; done: Promise<boolean> } | null>(null);
+
+  const switchAccount = useCallback(
+    (userId: number, options?: { promptSignIn?: boolean }): Promise<boolean> => {
+      const running = switchInFlight.current;
+      if (running) {
+        return running.userId === userId ? running.done : Promise.resolve(false);
+      }
+      const done = performSwitch(userId, options).finally(() => {
+        if (switchInFlight.current?.done === done) {
+          switchInFlight.current = null;
+        }
+      });
+      switchInFlight.current = { userId, done };
+      return done;
+    },
+    [performSwitch],
   );
 
   const adoptActiveAccount = useCallback((userId: number) => {

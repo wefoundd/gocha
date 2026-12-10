@@ -168,3 +168,73 @@ test('a linked-accounts fetch that resolves after a rotation keeps the successor
     renderer?.unmount();
   });
 });
+
+test('a second tap while a switch is running does not send a second switch request', async () => {
+  const client = require('../src/api/client') as typeof import('../src/api/client');
+  const store = require('../src/accounts/accountStore') as typeof import('../src/accounts/accountStore');
+  const { AccountsProvider, useAccounts } = require('../src/context/AccountsContext');
+
+  await store.hydrateStoredAccounts();
+  store.writeStoredAccounts([ada, bob]);
+  store.writeActiveAccountId(ada.userId);
+  await settle();
+
+  // Every /auth/switch call issues a token; only the last one stays stored.
+  let switchCalls = 0;
+  let answerSwitch: ((value: unknown) => void) | null = null;
+  (globalThis as { fetch: unknown }).fetch = jest.fn(async (url: string) => {
+    if (url === `${API}/api/auth/switch`) {
+      switchCalls += 1;
+      return new Promise((resolve) => (answerSwitch = resolve));
+    }
+    return respond(200, {});
+  });
+
+  let switchAccount: (userId: number) => Promise<boolean> = async () => false;
+  function Probe() {
+    switchAccount = useAccounts().switchAccount;
+    return null;
+  }
+
+  let renderer: ReactTestRenderer.ReactTestRenderer | undefined;
+  await ReactTestRenderer.act(async () => {
+    renderer = ReactTestRenderer.create(
+      <AccountsProvider>
+        <Probe />
+      </AccountsProvider>,
+    );
+  });
+
+  const first = switchAccount(bob.userId);
+  const second = switchAccount(bob.userId);
+  const other = switchAccount(ada.userId);
+  for (let i = 0; i < 50 && answerSwitch === null; i += 1) {
+    await ReactTestRenderer.act(async () => {
+      await settle(5);
+    });
+  }
+  expect(switchCalls).toBe(1);
+  await expect(other).resolves.toBe(false);
+
+  await ReactTestRenderer.act(async () => {
+    answerSwitch?.(respond(200, { user: { ...user, id: 9 }, deviceToken: 'bob-new', account: {} }));
+    await settle(20);
+  });
+
+  await expect(first).resolves.toBe(true);
+  await expect(second).resolves.toBe(true);
+  expect(switchCalls).toBe(1);
+  expect(client.getActiveDeviceToken()).toBe('bob-new');
+  expect(tokensOnDisk()).toEqual({ 7: 'ada-old', 9: 'bob-new' });
+
+  // The guard is released: a later switch goes out again.
+  void switchAccount(ada.userId);
+  await ReactTestRenderer.act(async () => {
+    await settle(20);
+  });
+  expect(switchCalls).toBe(2);
+
+  await ReactTestRenderer.act(async () => {
+    renderer?.unmount();
+  });
+});
