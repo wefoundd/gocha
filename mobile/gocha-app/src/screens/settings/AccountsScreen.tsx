@@ -55,7 +55,7 @@ export function AccountsScreen() {
               key={account.userId}
               onPress={async () => {
                 if (account.userId === activeAccountId) return;
-                const switched = await switchAccount(account.userId);
+                const switched = await switchAccount(account.userId, { promptSignIn: true });
                 if (switched) {
                   await refresh();
                 }

@@ -9,7 +9,11 @@ import {
   type ReactNode,
 } from 'react';
 
-import { clearAllStoredAccounts, readStoredAccounts } from '../accounts/accountStore';
+import {
+  clearAllStoredAccounts,
+  readStoredAccounts,
+  subscribeToRecoveredAccounts,
+} from '../accounts/accountStore';
 import { clearAccountState } from '../chat/accountScopedKv';
 import {
   ApiError,
@@ -176,7 +180,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // stored active account claims a different user, adopt the session
         // identity so the UI never claims to be one user while requests run
         // as another.
-        if (activeAccountIdRef.current !== null && activeAccountIdRef.current !== nextUser.id) {
+        // The bearer belongs to the locally active account. If the session is
+        // someone else, that token must not be saved on the session user's
+        // entry: a switch presents it as proof of that account.
+        const sessionIsActiveAccount =
+          activeAccountIdRef.current === null || activeAccountIdRef.current === nextUser.id;
+        if (!sessionIsActiveAccount) {
           adoptActiveAccountRef.current(nextUser.id);
         }
 
@@ -188,12 +197,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             // Session cookie auth may still work for stateful API requests.
           }
         }
+        const savedToken =
+          readStoredAccounts().find((entry) => entry.userId === nextUser.id)?.deviceToken ?? '';
         await hydrateLinkedAccounts({
           userId: nextUser.id,
           label: nextUser.email ?? nextUser.phone ?? 'This device',
           displayName: nextUser.displayName,
           avatarUrl: nextUser.avatarUrl,
-          deviceToken: getActiveDeviceToken() ?? '',
+          deviceToken: sessionIsActiveAccount ? getActiveDeviceToken() ?? savedToken : savedToken,
           primaryLoginChannel: nextUser.primaryLoginChannel,
         });
         return;
@@ -246,6 +257,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     void refreshRef.current({ background: true });
   }, [activeAccountId]);
+
+  // Saved accounts that could not be read at launch became readable: check
+  // the session again now that there is a token to check it with.
+  useEffect(
+    () =>
+      subscribeToRecoveredAccounts(() => {
+        setTimeout(() => {
+          if (!signingOutRef.current) {
+            void refreshRef.current({ background: userRef.current !== null });
+          }
+        }, 0);
+      }),
+    [],
+  );
 
   const clearError = useCallback(() => setError(null), []);
 

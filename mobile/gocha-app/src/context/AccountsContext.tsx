@@ -4,12 +4,17 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
+import { AppState } from 'react-native';
 
 import {
+  isStoredAccountsUnread,
   readActiveAccountId,
+  retryStoredAccountsRead,
+  subscribeToRecoveredAccounts,
   readStoredAccounts,
   mergeLinkedAccounts,
   updateStoredAccountDeviceToken,
@@ -18,6 +23,7 @@ import {
   writeStoredAccounts,
   type StoredAccount,
 } from '../accounts/accountStore';
+import { installTokenRotation, subscribeToRotatedAccounts } from '../accounts/tokenRotation';
 import {
   ApiError,
   fetchLinkedAccounts,
@@ -34,7 +40,11 @@ type AccountsContextValue = {
   beginAddAccount: () => void;
   cancelAddAccount: () => void;
   registerAccount: (account: StoredAccount) => void;
-  switchAccount: (userId: number) => Promise<boolean>;
+  /**
+   * `promptSignIn` opens the add-account sign-in when the account was only
+   * linked on another device and has no token here. Use it for taps.
+   */
+  switchAccount: (userId: number, options?: { promptSignIn?: boolean }) => Promise<boolean>;
   adoptActiveAccount: (userId: number) => void;
   removeAccount: (userId: number) => void;
   /** Drops an account from the saved list only; the active account and token are untouched. */
@@ -80,63 +90,115 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
     applyActiveToken(activeAccountId, accounts);
   }, [activeAccountId, accounts, applyActiveToken]);
 
+  // Silent token rotation writes the store itself; mirror the result here.
+  useEffect(() => {
+    installTokenRotation();
+    return subscribeToRotatedAccounts((next) => setAccounts(next));
+  }, []);
+
+  // The Keychain could not be read at launch. Keep trying while the app is
+  // open and whenever it comes to the foreground, and show the saved accounts
+  // as soon as they are readable.
+  useEffect(() => {
+    const unsubscribe = subscribeToRecoveredAccounts(() => {
+      const recovered = readStoredAccounts();
+      const activeId = readActiveAccountId() ?? recovered[0]?.userId ?? null;
+      setActiveDeviceToken(
+        recovered.find((entry) => entry.userId === activeId)?.deviceToken || null,
+      );
+      setAccounts(recovered);
+      setActiveAccountId(activeId);
+    });
+    if (!isStoredAccountsUnread()) {
+      return unsubscribe;
+    }
+
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
+    let stopped = false;
+    const retry = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      void retryStoredAccountsRead().then((read) => {
+        if (read || stopped) {
+          return;
+        }
+        attempt += 1;
+        timer = setTimeout(retry, Math.min(60_000, 2000 * 2 ** Math.min(attempt, 5)));
+      });
+    };
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && isStoredAccountsUnread()) {
+        attempt = 0;
+        retry();
+      }
+    });
+    retry();
+
+    return () => {
+      stopped = true;
+      if (timer) {
+        clearTimeout(timer);
+      }
+      appState.remove();
+      unsubscribe();
+    };
+  }, []);
+
   const replaceAccounts = useCallback((next: StoredAccount[]) => {
     writeStoredAccounts(next);
     setAccounts(next);
     return next;
   }, []);
 
-  const forgetAccount = useCallback((userId: number) => {
-    setAccounts((prev) => {
-      const next = prev.filter((entry) => entry.userId !== userId);
-      writeStoredAccounts(next);
-      return next;
-    });
-  }, []);
+  // Every writer below starts from the store, never from React state: token
+  // rotation updates the store first, and a list rebuilt from an older render
+  // would write a retired token back over its successor.
+  const forgetAccount = useCallback(
+    (userId: number) => {
+      replaceAccounts(readStoredAccounts().filter((entry) => entry.userId !== userId));
+    },
+    [replaceAccounts],
+  );
 
-  const registerAccount = useCallback((account: StoredAccount) => {
-    setAccounts((prev) => {
-      const without = prev.filter((entry) => entry.userId !== account.userId);
-      const next = [...without, account];
-      writeStoredAccounts(next);
-      return next;
-    });
-    setActiveAccountId(account.userId);
-    writeActiveAccountId(account.userId);
-    setActiveDeviceToken(account.deviceToken || null);
-  }, []);
+  const registerAccount = useCallback(
+    (account: StoredAccount) => {
+      const without = readStoredAccounts().filter((entry) => entry.userId !== account.userId);
+      replaceAccounts([...without, account]);
+      setActiveAccountId(account.userId);
+      writeActiveAccountId(account.userId);
+      setActiveDeviceToken(account.deviceToken || null);
+    },
+    [replaceAccounts],
+  );
 
   const hydrateLinkedAccounts = useCallback(
     async (current?: StoredAccount | null) => {
       try {
         const linked = await fetchLinkedAccounts();
-        setAccounts((prev) => {
-          const next = mergeLinkedAccounts(prev, linked, current);
-          writeStoredAccounts(next);
-          return next;
-        });
+        replaceAccounts(mergeLinkedAccounts(readStoredAccounts(), linked, current));
       } catch {
         // Keep the locally stored accounts if the network call fails.
       }
     },
-    [],
+    [replaceAccounts],
   );
 
   const persistAccountLink = useCallback(
     async (counterpartDeviceToken: string) => {
       const linked = await apiLinkAccount(counterpartDeviceToken);
-      setAccounts((prev) => {
-        const next = mergeLinkedAccounts(prev, linked);
-        writeStoredAccounts(next);
-        return next;
-      });
+      replaceAccounts(mergeLinkedAccounts(readStoredAccounts(), linked));
     },
-    [],
+    [replaceAccounts],
   );
 
   const removeAccount = useCallback(
     (userId: number) => {
-      const remaining = accounts.filter((entry) => entry.userId !== userId);
+      // From the store, not this render's list: a token rotated a moment ago
+      // must not be written back as its retired predecessor.
+      const remaining = readStoredAccounts().filter((entry) => entry.userId !== userId);
       replaceAccounts(remaining);
 
       if (activeAccountId === userId) {
@@ -151,7 +213,7 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [activeAccountId, accounts, replaceAccounts],
+    [activeAccountId, replaceAccounts],
   );
 
   const unlinkAccount = useCallback(
@@ -162,9 +224,12 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
     [removeAccount],
   );
 
-  const switchAccount = useCallback(
-    async (userId: number): Promise<boolean> => {
-      const match = accounts.find((entry) => entry.userId === userId);
+  const performSwitch = useCallback(
+    async (userId: number, options?: { promptSignIn?: boolean }): Promise<boolean> => {
+      // The store has the current token even if it was rotated since this render.
+      const match =
+        readStoredAccounts().find((entry) => entry.userId === userId) ??
+        accounts.find((entry) => entry.userId === userId);
       if (!match) {
         return false;
       }
@@ -181,6 +246,14 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
         setActiveDeviceToken(payload.deviceToken);
         return true;
       } catch (error) {
+        if (error instanceof ApiError && error.body.code === 'DEVICE_TOKEN_REQUIRED') {
+          // Linked on another device, never signed in on this one. Keep it
+          // in the list; switching needs a sign-in here first.
+          if (options?.promptSignIn) {
+            setIsAddingAccount(true);
+          }
+          return false;
+        }
         if (error instanceof ApiError && (error.status === 401 || error.status === 403 || error.status === 422)) {
           removeAccount(userId);
         }
@@ -188,6 +261,28 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
       }
     },
     [accounts, removeAccount],
+  );
+
+  // One switch at a time. Each /auth/switch call issues a token, so a second
+  // tap must not send a second request: the same account joins the switch
+  // already running, any other account waits for the next tap.
+  const switchInFlight = useRef<{ userId: number; done: Promise<boolean> } | null>(null);
+
+  const switchAccount = useCallback(
+    (userId: number, options?: { promptSignIn?: boolean }): Promise<boolean> => {
+      const running = switchInFlight.current;
+      if (running) {
+        return running.userId === userId ? running.done : Promise.resolve(false);
+      }
+      const done = performSwitch(userId, options).finally(() => {
+        if (switchInFlight.current?.done === done) {
+          switchInFlight.current = null;
+        }
+      });
+      switchInFlight.current = { userId, done };
+      return done;
+    },
+    [performSwitch],
   );
 
   const adoptActiveAccount = useCallback((userId: number) => {
