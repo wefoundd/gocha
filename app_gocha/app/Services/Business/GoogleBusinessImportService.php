@@ -5,7 +5,6 @@ namespace App\Services\Business;
 use App\Services\Places\GooglePlacesClient;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Facades\Http;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 
 class GoogleBusinessImportService
@@ -20,10 +19,6 @@ class GoogleBusinessImportService
    *   googleBusinessUrl: string,
    *   googlePlaceId: string|null,
    *   noPhysicalAddress: bool,
-   *   logoPhotoUrl: string|null,
-   *   logoPhotoPath: string|null,
-   *   coverPhotoUrl: string|null,
-   *   coverPhotoPath: string|null,
    *   source: string
    * }
    */
@@ -103,11 +98,7 @@ class GoogleBusinessImportService
    *   description: string|null,
    *   googleBusinessUrl: string,
    *   googlePlaceId: string|null,
-   *   noPhysicalAddress: bool,
-   *   logoPhotoUrl: string|null,
-   *   logoPhotoPath: string|null,
-   *   coverPhotoUrl: string|null,
-   *   coverPhotoPath: string|null
+   *   noPhysicalAddress: bool
    * }
    */
   private function parseFromUrl(string $url): array
@@ -154,10 +145,6 @@ class GoogleBusinessImportService
       'googleBusinessUrl' => $url,
       'googlePlaceId' => $placeId,
       'noPhysicalAddress' => false,
-      'logoPhotoUrl' => null,
-      'logoPhotoPath' => null,
-      'coverPhotoUrl' => null,
-      'coverPhotoPath' => null,
     ];
   }
 
@@ -170,11 +157,7 @@ class GoogleBusinessImportService
    *   description: string|null,
    *   googleBusinessUrl: string,
    *   googlePlaceId: string|null,
-   *   noPhysicalAddress: bool,
-   *   logoPhotoUrl: string|null,
-   *   logoPhotoPath: string|null,
-   *   coverPhotoUrl: string|null,
-   *   coverPhotoPath: string|null
+   *   noPhysicalAddress: bool
    * } $heuristic
    */
   private function enrichWithPlacesApi(array $heuristic, string $apiKey): ?array
@@ -207,7 +190,9 @@ class GoogleBusinessImportService
 
     $details = $this->placesHttp()->get('https://maps.googleapis.com/maps/api/place/details/json', [
       'place_id' => $placeId,
-      'fields' => 'name,formatted_address,website,types,editorial_summary,photos,url',
+      // No `photos`: Google Places policy lets us store only place_id, so
+      // owner photos come from upload (PLAN decision 5 / 1A-20).
+      'fields' => 'name,formatted_address,website,types,editorial_summary,url',
       'key' => $apiKey,
     ]);
 
@@ -215,10 +200,6 @@ class GoogleBusinessImportService
     if ($details->ok() && ($details->json('status') ?? '') === 'OK') {
       $result = $details->json('result') ?? [];
     }
-
-    $photos = $result['photos'] ?? [];
-    $logo = $this->storeImportedPhoto($photos[0]['photo_reference'] ?? null, $apiKey, 'logo');
-    $cover = $this->storeImportedPhoto($photos[1]['photo_reference'] ?? $photos[0]['photo_reference'] ?? null, $apiKey, 'cover');
 
     return [
       'name' => $result['name'] ?? $heuristic['name'],
@@ -229,51 +210,7 @@ class GoogleBusinessImportService
       'googleBusinessUrl' => $result['url'] ?? $heuristic['googleBusinessUrl'],
       'googlePlaceId' => $placeId,
       'noPhysicalAddress' => empty($result['formatted_address'] ?? $heuristic['address']),
-      'logoPhotoUrl' => $logo['url'] ?? $heuristic['logoPhotoUrl'] ?? null,
-      'logoPhotoPath' => $logo['path'] ?? $heuristic['logoPhotoPath'] ?? null,
-      'coverPhotoUrl' => $cover['url'] ?? $heuristic['coverPhotoUrl'] ?? null,
-      'coverPhotoPath' => $cover['path'] ?? $heuristic['coverPhotoPath'] ?? null,
       'source' => 'places_api',
-    ];
-  }
-
-  /**
-   * @return array{path: string, url: string}|null
-   */
-  private function storeImportedPhoto(?string $photoReference, string $apiKey, string $suffix): ?array
-  {
-    if (! $photoReference) {
-      return null;
-    }
-
-    try {
-      $response = $this->placesHttp()
-        ->withOptions(['allow_redirects' => true, 'force_ip_resolve' => 'v4'])
-        ->get('https://maps.googleapis.com/maps/api/place/photo', [
-          'maxwidth' => $suffix === 'logo' ? 400 : 1200,
-          'photo_reference' => $photoReference,
-          'key' => $apiKey,
-        ]);
-    } catch (\Throwable) {
-      return null;
-    }
-
-    if (! $response->successful()) {
-      return null;
-    }
-
-    $contentType = strtolower((string) $response->header('Content-Type'));
-    if ($contentType === '' || str_contains($contentType, 'json') || str_contains($contentType, 'html')) {
-      return null;
-    }
-
-    $extension = str_contains($contentType, 'png') ? 'png' : (str_contains($contentType, 'webp') ? 'webp' : 'jpg');
-    $path = 'business-imports/'.Str::uuid().'-'.$suffix.'.'.$extension;
-    Storage::disk('public')->put($path, $response->body());
-
-    return [
-      'path' => $path,
-      'url' => Storage::disk('public')->url($path),
     ];
   }
 

@@ -589,10 +589,6 @@ export type GoogleBusinessImport = {
   googleBusinessUrl: string;
   googlePlaceId: string | null;
   noPhysicalAddress: boolean;
-  logoPhotoUrl: string | null;
-  logoPhotoPath: string | null;
-  coverPhotoUrl: string | null;
-  coverPhotoPath: string | null;
   source: string;
 };
 
@@ -605,8 +601,6 @@ export type BusinessListingInput = {
   website?: string;
   google_business_url?: string;
   google_place_id?: string;
-  logo_import_path?: string;
-  cover_import_path?: string;
   submit?: boolean;
 };
 
