@@ -138,6 +138,8 @@ Run in order before push:
    `GOCHA_SSH_KEY=/path/to/key ./scripts/deploy-to-contabo.sh`
    (Web-only: `./scripts/deploy-web-preview-to-contabo.sh` with the same env var.)
    Rsync leaves live `storage/app`, logs, cache, sessions, and compiled views in place, then chowns `storage` and `bootstrap/cache` to `www-data` before artisan runs.
+   If the `gocha-queue` and `gocha-reverb` supervisor programs exist, the deploy ends with `php artisan queue:restart` and `php artisan reverb:restart` (output `queue_restart=signalled`, `reverb_restart=signalled`). Without them it prints `skipped` and behaves as before.
+   Staging: `GOCHA_DEPLOY_TARGET=staging GOCHA_SSH_KEY=/path/to/key ./scripts/deploy-to-contabo.sh` deploys `origin/phase/1a` (override with `GOCHA_DEPLOY_BRANCH`) to https://staging.app.gocha.ai/. Server setup and the order of work: `docs/ops/server-runtime.md`.
 3. On server: confirm `php artisan route:list --path=api` shows health and version.
 4. Confirm the web bundle changed: view source on https://app.gocha.ai/ and check the `assets/index-*.js` filename is not `index-CbZMhqcY.js` (stale).
 
@@ -170,6 +172,15 @@ After DNS + nginx for `app.gocha.ai`:
 - GET `https://app.gocha.ai/api/conversations/1` without a session → 401 `UNAUTHENTICATED`
 - POST `https://app.gocha.ai/api/conversations/1/messages/1/act` without a session → 401 `UNAUTHENTICATED`
 - GET `https://app.gocha.ai/` login/sign-up → email or phone as primary, the other optional on profile setup
+
+### Realtime and queue
+
+Run these once the server runtime exists (`docs/ops/server-runtime.md`). Use `staging.app.gocha.ai`, `/var/www/html/gocha-staging` and `gocha-staging-*` for staging.
+
+- Websocket: `scripts/smoke-realtime.sh <REVERB_APP_KEY> app.gocha.ai` → `websocket=ok`. It opens `wss://app.gocha.ai/ws/app/<key>` and expects the Pusher `pusher:connection_established` frame. It also expects 404 from `/ws/apps/x/events`, `/ws/` and `/ws`: Reverb's publish API must not be public.
+- Queue, on the server: `cd /var/www/html/gocha && runuser -u www-data -- php artisan gocha:queue-ping` → `queue_ping=ok connection=redis seconds=...`. It dispatches a job and waits for a worker to write its token to the cache. `reason=no_worker_queue` means `QUEUE_CONNECTION` is still `sync`; `reason=timeout` means no worker took the job.
+- Programs, on the server: `supervisorctl status gocha-queue:* gocha-reverb:*` → all `RUNNING`, with an uptime shorter than the time since the deploy (they restarted on the new code).
+- Hard gate: `BROADCAST_DRIVER=reverb` only while `gocha:queue-ping` passes. If the queue check fails, set `BROADCAST_DRIVER=null` and run `php artisan config:cache`.
 
 ### Log check
 
