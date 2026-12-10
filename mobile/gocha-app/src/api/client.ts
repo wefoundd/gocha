@@ -548,13 +548,6 @@ export async function uploadAvatar(file: Blob, filename = 'avatar.png'): Promise
   return payload.user;
 }
 
-export type GoogleReview = {
-  author: string;
-  rating: number | null;
-  text: string;
-  relativeTime: string | null;
-};
-
 export type PublicBusinessListing = {
   id: number;
   slug: string;
@@ -566,8 +559,6 @@ export type PublicBusinessListing = {
   website: string | null;
   coverPhotoUrl: string | null;
   logoPhotoUrl: string | null;
-  googleReviews: GoogleReview[];
-  googleReviewsSyncedAt: string | null;
   verificationStatus: string;
   isVerified: boolean;
   chatEnabled: boolean;
@@ -708,14 +699,6 @@ export async function uploadBusinessLogo(id: number, file: Blob, filename = 'log
   const payload = await apiRequest<{ listing: OwnerBusinessListing }>(
     `${API_PATHS.businessesMine}/${id}/logo`,
     { method: 'POST', body: form },
-  );
-  return payload.listing;
-}
-
-export async function syncBusinessGoogleReviews(id: number): Promise<OwnerBusinessListing> {
-  const payload = await apiRequest<{ listing: OwnerBusinessListing }>(
-    `${API_PATHS.businessesMine}/${id}/sync-reviews`,
-    { method: 'POST' },
   );
   return payload.listing;
 }

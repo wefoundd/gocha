@@ -19,7 +19,6 @@ import {
   deleteBusinessListing,
   fetchMyBusinessListings,
   submitBusinessListingForReview,
-  syncBusinessGoogleReviews,
   unpublishBusinessListing,
   type OwnerBusinessListing,
 } from '../../api/client';
@@ -214,11 +213,6 @@ export function MyBusinessListingsScreen() {
                     {listing.rejectionReason}
                   </Text>
                 ) : null}
-                {listing.googleReviews.length > 0 ? (
-                  <Text style={{ color: theme.colors.mutedForeground, fontSize: 12, marginTop: 6 }}>
-                    {listing.googleReviews.length} Google review(s) synced
-                  </Text>
-                ) : null}
 
                 <View style={styles.actionRow}>
                   {canEdit ? (
@@ -247,13 +241,6 @@ export function MyBusinessListingsScreen() {
                       <Text style={{ color: theme.colors.primary }}>Unpublish</Text>
                     </Pressable>
                   ) : null}
-                  <Pressable
-                    disabled={busy}
-                    onPress={() =>
-                      runAction(listing.id, () => syncBusinessGoogleReviews(listing.id))
-                    }>
-                    <Text style={{ color: theme.colors.primary }}>Pull Google reviews</Text>
-                  </Pressable>
                   {canNavigate ? (
                     <Pressable onPress={() => openMaps(listing.address!)}>
                       <Text style={{ color: theme.colors.primary }}>Navigate</Text>
