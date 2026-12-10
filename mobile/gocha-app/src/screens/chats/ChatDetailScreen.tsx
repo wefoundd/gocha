@@ -42,6 +42,7 @@ import {
   formatDurationLabelShort,
 } from '../../chat/disappearingMessages';
 import { formatTypingLabel } from '../../chat/typingLabel';
+import { toUploadFile } from '../../chat/pickMedia';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { ORDER_ASSISTANT_SUGGESTIONS } from '../../chat/orderAssistant';
 import type { ChatMessage } from '../../chat/types';
@@ -698,7 +699,7 @@ export function ChatDetailScreen() {
         onSubmit={async (draft) => {
           const image = draft.image
             ? {
-                file: await fetch(draft.image.uri).then((response) => response.blob()),
+                file: await toUploadFile(draft.image),
                 filename: draft.image.fileName,
               }
             : undefined;

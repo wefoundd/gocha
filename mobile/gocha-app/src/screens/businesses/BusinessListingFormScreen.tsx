@@ -8,7 +8,7 @@ import {
   View,
   StyleSheet,
 } from 'react-native';
-import { MEDIA_PICKING_SUPPORTED } from '../../chat/pickMedia';
+import { MEDIA_PICKING_SUPPORTED, pickImage as pickImageMedia, toUploadFile } from '../../chat/pickMedia';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
@@ -141,30 +141,22 @@ export function BusinessListingFormScreen() {
     }
   }, [listingId, loadListing]);
 
-  function pickImage(kind: 'cover' | 'logo') {
-    if (typeof document === 'undefined') {
+  async function pickImage(kind: 'cover' | 'logo') {
+    const picked = await pickImageMedia();
+    if (!picked) return;
+    const file = await toUploadFile(picked);
+    const preview = picked.uri;
+    if (kind === 'cover') {
+      setPendingCover(file);
+      setPendingCoverName(picked.fileName);
+      setCoverPreview(preview);
+      setCoverImportPath(null);
       return;
     }
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = 'image/*';
-    input.onchange = () => {
-      const file = input.files?.[0];
-      if (!file) return;
-      const preview = URL.createObjectURL(file);
-      if (kind === 'cover') {
-        setPendingCover(file);
-        setPendingCoverName(file.name);
-        setCoverPreview(preview);
-        setCoverImportPath(null);
-        return;
-      }
-      setPendingLogo(file);
-      setPendingLogoName(file.name);
-      setLogoPreview(preview);
-      setLogoImportPath(null);
-    };
-    input.click();
+    setPendingLogo(file);
+    setPendingLogoName(picked.fileName);
+    setLogoPreview(preview);
+    setLogoImportPath(null);
   }
 
   async function autoFillFromGoogle() {
@@ -502,7 +494,7 @@ export function BusinessListingFormScreen() {
       <>
       <Text style={[styles.label, { color: theme.colors.mutedForeground }]}>Business logo (optional)</Text>
       <Pressable
-        onPress={readOnly || !MEDIA_PICKING_SUPPORTED ? undefined : () => pickImage('logo')}
+        onPress={readOnly || !MEDIA_PICKING_SUPPORTED ? undefined : () => void pickImage('logo')}
         style={[
           styles.logoBox,
           { borderColor: theme.colors.border, backgroundColor: theme.colors.muted },
@@ -523,7 +515,7 @@ export function BusinessListingFormScreen() {
       <>
       <Text style={[styles.label, { color: theme.colors.mutedForeground }]}>Cover photo (optional)</Text>
       <Pressable
-        onPress={readOnly || !MEDIA_PICKING_SUPPORTED ? undefined : () => pickImage('cover')}
+        onPress={readOnly || !MEDIA_PICKING_SUPPORTED ? undefined : () => void pickImage('cover')}
         style={[
           styles.coverBox,
           { borderColor: theme.colors.border, backgroundColor: theme.colors.muted },

@@ -26,19 +26,24 @@ import { formatApiError } from '../../api/formatApiError';
 import { LoadingShell } from '../../components/app';
 import { CtaButton } from '../../components/brand/CtaButton';
 import { StatusVideo } from '../../components/status/StatusVideo';
-import { MEDIA_PICKING_SUPPORTED, pickImage, pickVideo, type PickedMedia } from '../../chat/pickMedia';
+import {
+  MEDIA_PICKING_SUPPORTED,
+  pickImage,
+  pickVideo,
+  toUploadFile,
+  type PickedMedia,
+} from '../../chat/pickMedia';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../i18n/LanguageContext';
 import type { AppStackParamList } from '../../navigation/types';
 import { nextBackground, STATUS_BACKGROUNDS } from '../../status/statusLogic';
 import { useGochaTheme } from '../../theme';
 
-async function blobFromUri(uri: string): Promise<Blob> {
-  const response = await fetch(uri);
-  return response.blob();
-}
-
-async function videoDurationMs(uri: string): Promise<number | undefined> {
+async function videoDurationMs(media: PickedMedia): Promise<number | undefined> {
+  if (media.durationMs !== undefined) {
+    return media.durationMs;
+  }
+  const uri = media.uri;
   if (typeof document === 'undefined') {
     return undefined;
   }
@@ -141,8 +146,8 @@ export function StatusComposerScreen() {
         if (mode === 'text') {
           await updateStatus(itemId, { type: 'text', text: trimmed, backgroundColor: background });
         } else if (media) {
-          const file = await blobFromUri(media.uri);
-          const durationMs = mode === 'video' ? await videoDurationMs(media.uri) : undefined;
+          const file = await toUploadFile(media);
+          const durationMs = mode === 'video' ? await videoDurationMs(media) : undefined;
           await updateStatusMedia(itemId, {
             file,
             filename: media.fileName,
@@ -156,8 +161,8 @@ export function StatusComposerScreen() {
       } else if (mode === 'text') {
         await createTextStatus(trimmed, background);
       } else if (media) {
-        const file = await blobFromUri(media.uri);
-        const durationMs = mode === 'video' ? await videoDurationMs(media.uri) : undefined;
+        const file = await toUploadFile(media);
+        const durationMs = mode === 'video' ? await videoDurationMs(media) : undefined;
         await createMediaStatus({
           file,
           filename: media.fileName,
