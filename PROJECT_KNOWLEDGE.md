@@ -90,11 +90,12 @@ The global `api` limiter allows 60 requests per minute per user or IP. Named lim
     - `GET /businesses/mine`, `POST /businesses`, `POST /businesses/import-google`
     - `PUT /businesses/mine/{id}`, plus `.../draft|submit|unpublish|cover|logo|sync-reviews`
     - `DELETE /businesses/mine/{id}`
-  - **Verification:** `GET /verifications/mine`, `POST /verifications/user`, `POST /verifications/business/{id}`
+  - **Verification:** `GET /verifications/mine`, `POST /verifications/user`, `POST /verifications/business/{id}`. Documents go to the private disk; `documentUrl` is `null` in these owner responses.
   - **Admin** (`prefix admin`, middleware `admin` = `EnsureAdmin`, which checks `users.is_admin` and otherwise returns 403 `FORBIDDEN`):
     - `GET /admin/reports`, `POST /admin/reports/{r}/resolve`
     - `GET /admin/business-listings`, `POST .../{id}/approve|reject`
-    - `GET /admin/verifications`, `POST .../{id}/approve|reject`
+    - `GET /admin/verifications`, `POST .../{id}/approve|reject`. Only these admin responses carry `documentUrl`, a signed link to the private document.
+  - **Private media** (1A-16, `MediaController`, no auth header, middleware `signed:relative` + `throttle:media`, outside the `api` limit): `GET /api/media/{path}` for chat media and offer images, `GET /api/media/verification/{id}` for verification documents. A bad, changed or expired signature answers 403.
 
 Route model binding is not scoped. Controllers must check membership and ownership themselves (`authorizeParticipant`, `authorizeOwner`, and that the message belongs to the conversation). Do the same in every new endpoint.
 
@@ -122,13 +123,14 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 - **Types** (`MessageType`): `text`, `emoji`, `image`, `voice`, `file`, `offer`, `poll`, `rsvp`. The interactive ones are offer, poll and rsvp, and they are **group only** (`GROUP_ONLY` error in a DM).
 - **Sending** (`sendMessage`):
   - Interactive types go to `GroupPostService::create`.
-  - Images go to `ChatMediaMessageService` (`metadata.mediaPath` on the public disk).
+  - Images go to `ChatMediaMessageService` (`metadata.mediaPath` on the private disk).
   - Voice notes and files (`type=voice|file`, multipart field `file`) go to `storeAttachmentMessage`, then `ChatMediaMessageService::createVoice` / `createFile`.
     - `ChatUploadInspector` decides the real type from the file's first bytes. The client's MIME type and extension are never trusted, and the stored extension is chosen by the server. A refused file answers 422 `UNSUPPORTED_FILE_TYPE`.
     - Limits (`config/gocha.php` `chat_media`): voice 10 MB and 30 minutes, file 20 MB. Files: pdf, doc(x), xls(x), ppt(x), txt, zip, rar, jpg, png, gif, webp, mp4, m4v, mov, webm.
     - Voice needs `durationSec`. Metadata holds `mediaPath`, `fileName`, `mimeType`, `fileSize`, and `durationSec` for voice.
     - `VoiceTranscoder` converts browser recordings (WebM/Ogg Opus) to AAC `.m4a` with `ffmpeg`, because iPhones cannot play WebM. Without `ffmpeg` the original is kept (plays on Android and web only). Settings: `GOCHA_FFMPEG_PATH`, `GOCHA_VOICE_TRANSCODE`.
-  - **All chat media paths and URLs go through `ChatMediaStorage`** (disk, folder, `url()`). Change it there, not in callers.
+  - **All chat media paths and URLs go through `ChatMediaStorage`** (disk, folder, `url()`), including group-post offer images (`conversation-posts/`). Change it there, not in callers.
+  - **Private media (1A-16):** chat media, offer images and verification documents are on the `private` disk (`storage/app/private`, outside the web root). `App\Services\Media\PrivateMedia` owns the disk, the signed URLs and the read fallback to the old `public` disk for files the migration has not copied yet. `mediaUrl` / `imageUrl` / admin `documentUrl` are signed URLs valid 6 to 7 hours (`gocha.private_media.url_ttl_minutes`, expiry rounded up to the hour so a refetch within the hour returns the same URL). Files download as attachments, images and voice play inline, Range requests work. Existing files: `php artisan gocha:media-make-private`, runbook `docs/ops/private-media.md`.
   - Text for a message with no body (chat list preview, Catch Up, broadcast copies) comes from `Support/MessagePreview` ("Photo", "Voice message", the file name).
   - Text and emoji are limited to 4000 characters.
   - One transaction updates the conversation's last message and bumps the other participants' `unread_count`. Blocked users and broadcasts are skipped.
@@ -346,7 +348,7 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
 - **Runtime:**
   - `QUEUE_CONNECTION=sync`, so there is no queue worker.
   - The scheduler needs the cron line.
-  - Uploads go to the `public` disk and need `storage:link` and a correct `APP_URL`.
+  - Avatars, statuses, profile cards and business photos go to the `public` disk and need `storage:link` and a correct `APP_URL`. Chat media, offer images and verification documents go to the `private` disk (1A-16); their signed URLs also use `APP_URL` outside a request.
 - **Secrets** live only in Infisical (project `gocha`, env `prod`). Names: `OPENAI_API_KEY`, `GOOGLE_PLACES_API_KEY`, `FIREBASE_WEB_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_APP_ID`, `GOCHA_REVIEW_LOGIN_EMAIL`, `GOCHA_REVIEW_LOGIN_PASSWORD`, `GOCHA_REVIEW_LOGIN_NAME`, `RESEND_*`, `CONTABO_PRIVATE_SSH_KEY`, `GOCHA_ANDROID_KEYSTORE*`, `GOCHA_PLAY_SERVICE_ACCOUNT_JSON`. Never commit secrets. The gitignored `info.txt` holds keystore credentials: never copy from it.
 - **Post-deploy smoke checks** (README "Smoke checks"; required before reporting done):
   - `/api/health` returns 200 with `status: ok`.
@@ -382,7 +384,7 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
 
 ## 7. Known risks and tech debt
 - **Security:**
-  - Verification ID documents and chat images are on the **public** disk, with URLs returned to clients.
+  - Chat media and verification documents are private since 1A-16, but files uploaded before it stay readable at their old `/storage/...` URLs until the operator runs `gocha:media-make-private --delete-public` (`docs/ops/private-media.md`). Avatars, statuses, profile cards and business photos are still on the public disk by design.
   - Sanctum tokens never expire.
   - Native tokens are stored in plain AsyncStorage.
   - `/auth/switch` and GET `/auth/clear-session` need no login.

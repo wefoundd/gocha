@@ -18,6 +18,7 @@ use App\Http\Controllers\Api\ConversationController;
 use App\Http\Controllers\Api\ConversationPreferenceController;
 use App\Http\Controllers\Api\GlobalSearchController;
 use App\Http\Controllers\Api\HealthController;
+use App\Http\Controllers\Api\MediaController;
 use App\Http\Controllers\Api\ProfileCardController;
 use App\Http\Controllers\Api\PlacesController;
 use App\Http\Controllers\Api\ProfileController;
@@ -70,6 +71,19 @@ Route::get('/businesses/mine', [BusinessListingController::class, 'mine'])
 Route::get('/businesses/{slug}', [BusinessListingController::class, 'show']);
 Route::get('/c/{slug}', [ProfileCardController::class, 'showPublic'])
     ->where('slug', '[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*');
+
+// Private media (1A-16). The signed URL is the permission; see MediaController.
+// A chat screen loads many files at once, so these skip the per-IP api limit.
+Route::prefix('media')
+    ->withoutMiddleware([ThrottleRequests::class.':api'])
+    ->middleware(['signed:relative', 'throttle:media'])
+    ->group(function () {
+        Route::get('/verification/{verificationSubmission}', [MediaController::class, 'verification'])
+            ->name('media.verification');
+        Route::get('/{path}', [MediaController::class, 'chat'])
+            ->where('path', '.+')
+            ->name('media.chat');
+    });
 
 Route::prefix('auth/otp')
     ->withoutMiddleware([ThrottleRequests::class.':api'])
