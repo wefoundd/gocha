@@ -85,9 +85,21 @@ return [
         'hourly_budget' => 80,
     ],
 
+    // Chat media, offer images and verification documents (1A-16): stored on the
+    // private disk and served only through signed URLs. See App\Services\Media\PrivateMedia
+    // and docs/ops/private-media.md.
+    'private_media' => [
+        'disk' => 'private',
+        // Read-only fallback for files not yet copied by gocha:media-make-private.
+        'legacy_disk' => 'public',
+        // A signed URL works for this long (rounded up to the next bucket).
+        'url_ttl_minutes' => (int) env('GOCHA_MEDIA_URL_TTL_MINUTES', 360),
+        // URLs signed within one bucket are identical, so caches keyed by URL keep working.
+        'url_bucket_minutes' => 60,
+    ],
+
     // Chat images, voice notes and files. Read only through ChatMediaStorage.
     'chat_media' => [
-        'disk' => 'public',
         // Upload limits in kilobytes. PHP's upload_max_filesize and post_max_size
         // must be above the largest of these or uploads fail before validation.
         'voice_max_kb' => 10240,

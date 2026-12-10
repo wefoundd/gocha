@@ -15,6 +15,7 @@ use App\Models\StatusItem;
 use App\Models\User;
 use App\Models\VerificationSubmission;
 use App\Services\Chat\ChatMediaStorage;
+use App\Services\Media\PrivateMedia;
 use App\Services\Push\PushTokenRegistry;
 use App\Support\CommunityGroupMembershipStatus;
 use Illuminate\Support\Facades\DB;
@@ -166,13 +167,13 @@ class AccountDeletionService
     private function deleteFiles(User $user, array $files): void
     {
         try {
-            $disk = Storage::disk('public');
             if ($files !== []) {
-                $disk->delete($files);
+                Storage::disk('public')->delete($files);
             }
-            $chatMedia = app(ChatMediaStorage::class);
-            $chatMedia->disk()->deleteDirectory($chatMedia->directoryFor((int) $user->id));
-            $disk->deleteDirectory('conversation-posts/'.$user->id);
+            // Verification documents are on the private disk (1A-16), or still on
+            // the public disk if the migration has not run; delete() clears both.
+            app(PrivateMedia::class)->delete(array_filter($files, [PrivateMedia::class, 'isVerificationPath']));
+            app(ChatMediaStorage::class)->deleteUserMedia((int) $user->id);
         } catch (Throwable $e) {
             // The account is already gone; leftover files must not fail the request.
             Log::warning('gocha.account.delete_files_failed', [

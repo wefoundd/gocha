@@ -17,6 +17,7 @@ class AccountDeletionTest extends TestCase
     public function test_deleting_account_removes_user_tokens_and_content(): void
     {
         Storage::fake('public');
+        Storage::fake('private');
         Storage::disk('public')->put('avatars/me.png', 'x');
 
         $alice = User::factory()->create(['avatar_path' => 'avatars/me.png']);
