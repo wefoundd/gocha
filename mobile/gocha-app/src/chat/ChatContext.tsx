@@ -295,10 +295,12 @@ const ASSISTANT_TYPING_ID = 0;
  */
 function makeThrottle(gapMs: number) {
   const state = new Map<string, { last: number; timer: ReturnType<typeof setTimeout> | null }>();
+  const pending = new Map<string, () => void>();
   return {
     run(key: string, run: () => void): void {
       const entry = state.get(key) ?? { last: 0, timer: null };
       state.set(key, entry);
+      pending.set(key, run);
       if (entry.timer) {
         return;
       }
@@ -314,9 +316,21 @@ function makeThrottle(gapMs: number) {
         run();
       }, wait);
     },
+    /** Runs a pending trailing call now, if there is one. */
+    flush(key: string): void {
+      const entry = state.get(key);
+      if (!entry?.timer) {
+        return;
+      }
+      clearTimeout(entry.timer);
+      entry.timer = null;
+      entry.last = Date.now();
+      pending.get(key)?.();
+    },
     clear(): void {
       state.forEach((entry) => entry.timer && clearTimeout(entry.timer));
       state.clear();
+      pending.clear();
     },
   };
 }
@@ -734,7 +748,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       updateChat(chatId, { unreadCount: 0, markedUnread: false });
       const userId = userIdRef.current;
       markReadThrottle.run(chatId, () => {
-        if (userIdRef.current === userId) {
+        // A delayed call after the chat was closed would mark unseen messages read.
+        if (userIdRef.current === userId && openChatsRef.current.has(chatId)) {
           void markChatReadOnServer(chatId).catch(() => undefined);
         }
       });
@@ -897,6 +912,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       if (count > 0) {
         openChatsRef.current.set(chatId, count);
       } else {
+        // Send a held mark-read now, while the chat still counts as open.
+        markReadThrottle.flush(chatId);
         openChatsRef.current.delete(chatId);
         // The assistant's "typing…" belongs to its pending reply, not to the socket.
         if (!isOrderAssistantChat(chatId)) {
@@ -904,7 +921,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [stores],
+    [markReadThrottle, stores],
   );
 
   const refreshTypingForChat = useCallback(
