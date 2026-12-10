@@ -33,7 +33,7 @@ SSH: key-only via Infisical secret `CONTABO_PRIVATE_SSH_KEY` (user `root` today;
 
 ## Infisical
 
-Project: `Rydit / Gocha` (id `e8bb8347-d16d-4614-930a-94912a2b354e`). Environments: Development, Staging, Production.
+Project: `gocha` (id `e8bb8347-d16d-4614-930a-94912a2b354e`). Environments: Development, Staging, Production.
 
 Production secrets (names only): `CONTABO_PRIVATE_SSH_KEY`, `CONTABO_PUBLIC_SSH_KEY`, `RESEND_API_KEY`, `OPEN_AI_API_KEY`, `GOOGLE_PLACES_API_KEY`, `FIREBASE_WEB_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_APP_ID`, `SERVER_HOST`, `SERVER_APP_PATH`, `SERVER_SSH_USER`.
 
@@ -51,15 +51,15 @@ Google Play / store review login: set `GOCHA_REVIEW_LOGIN_EMAIL` and `GOCHA_REVI
 - Outbound HTTP: connect 5s, read 20s. Max run 240s (under the 5 minute interval). Max 40 OpenAI calls per run.
 - Metering: baseline 40 calls/hour, budget 80 calls/hour. Spike alert at 1.5x baseline. Hard budget opens a circuit breaker until the hour ends.
 - Heartbeat: `pipeline_heartbeats` row `catch-up-generate`. Staleness SLA: 20 minutes. Watchdog alerts after 3 consecutive `skipped_lock_held` skips or a stale heartbeat. Alerts go to nate@wefoundd.com via Resend.
-- Client: `GET /api/catch-up` (Sanctum). Catch Up tab polls every 60 seconds, merges by id, no full-list spinner on poll. No realtime push.
+- Client: `GET /api/catch-up` (Sanctum). Catch Up tab polls every 60 seconds, merges by id, no full-list spinner on poll. Catch Up has no realtime events; it always polls.
 
-Poll answers: job every 5 minutes; client poll 60 seconds; no realtime push.
+Poll answers: job every 5 minutes; client poll 60 seconds; no realtime events for Catch Up.
 
 ## Status updates
 
 24-hour text, image, and video updates. Visible to the owner and DM contacts only. Settings > My status lists your updates so you can add, edit, or delete them. `PATCH /api/statuses/{id}` edits text, caption, or background. `POST /api/statuses/{id}` with a `media` file replaces a photo or video. Edit does not extend the 24-hour expiry. Tap the circular Chats logo to play every contact status (unseen first). A highlighted ring around the logo means there are unread status updates. Hold the logo for one second to switch accounts. Add from the compact + control or Settings. Hold a status to pause for as long as you hold; swipe up to message that person. Tap left for previous, tap right or wait for next.
 
-Poll answers: the header status control refreshes your own status on tab focus and every 60 seconds while focused. No realtime push. The logo ring uses the same `GET /api/statuses` `{ mine, recent }` feed.
+Poll answers: the header status control refreshes your own status on tab focus and every 60 seconds while focused. Statuses have no realtime events; they always poll. The logo ring uses the same `GET /api/statuses` `{ mine, recent }` feed.
 
 ## Chat composer
 
@@ -77,7 +77,7 @@ Around Me Request to join sends `POST /api/groups/{id}/join-requests` (Sanctum).
 
 `POST /api/conversations` with `{ type: "broadcast", name, participantUserIds }` creates a send-only list for the owner. Recipients do not see the list. Sending a message copies it into a direct chat with each recipient. Replies stay on that private chat. Owners add/remove people with `POST /api/conversations/{id}/participants` `{ userId }` and `DELETE /api/conversations/{id}/participants/{userId}`.
 
-Poll answers: Chats list 8 seconds; open thread 4 seconds. No realtime push.
+Realtime and polling: when `GET /api/meta` publishes a socket address (`realtime` is not `null`), the app gets new, edited and deleted messages, list changes, typing and receipts over the socket (`docs/design/realtime.md`). Polling is the fallback and never goes away. Without a live socket: Chats list 8 seconds, open thread 4 seconds, typing 2 seconds. With a live socket: list 60 seconds, open thread 45 seconds, no typing poll. Production publishes no socket yet (`realtime: null`), so the apps poll.
 
 ## Group posts
 
@@ -89,13 +89,13 @@ Group chats can post offers, polls, and RSVPs. These are group-only. Offers can 
 
 Message payloads include `post.offer`, `post.poll`, or `post.rsvp` plus `senderName`. Offers, polls, and RSVPs are not auto-translated.
 
-Poll answers: same open-thread 4 second refresh. No realtime push.
+Realtime and polling: post changes (claim, vote, close) arrive as `message.updated` over the socket when `/api/meta` publishes one. Otherwise the open thread's poll picks them up (4 seconds; 45 seconds while the socket is live).
 
 ## Account switcher unread badge
 
 When more than one account is saved on the device, the Chats logo shows a notification circle if another (not visible) account has unread messages. The account menu marks those rows. The client polls `GET /api/inbox/unread` with each inactive account's device token and `credentials: omit` so the active session cookie is not sent and a 401 on a stale token cannot sign the current user out.
 
-Poll answers: 30 seconds while the app is visible; refetch on focus. No realtime push.
+Poll answers: 30 seconds while the app is visible; refetch on focus. Only the active account has a socket, so inactive accounts always poll.
 
 - `GET /api/inbox/unread` (Sanctum) → `{ unreadMessages, unreadConversations, hasUnread }`
 
@@ -124,6 +124,8 @@ Infisical API host: `https://app.infisical.com` (not `api.infisical.com`).
 Agents: do not report a deploy job complete until every post-deploy URL below returns 2xx. See the `ship-and-deploy` skill.
 
 ### Pre-deploy
+
+Production deploys come from `main`. Phase 1A work merges into `phase/1a` first (task PRs use `--base phase/1a`), and `phase/1a` merges into `main` only at release.
 
 Run in order before push:
 

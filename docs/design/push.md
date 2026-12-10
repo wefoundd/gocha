@@ -1,6 +1,6 @@
 # Push notifications (1A-08)
 
-Status: server side built in `feature/1a-08-push-server` (`app/Services/Push`, `app/Jobs/Push`), off by
+Status: server side merged into `phase/1a` in PR #66 (`app/Services/Push`, `app/Jobs/Push`), off by
 default. The client (FCM SDK, permission prompt, notification handling) is 1A-10. The Firebase project and
 Apple push key do not exist yet, so nothing here has been sent to a real device.
 

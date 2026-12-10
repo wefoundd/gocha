@@ -355,7 +355,7 @@ Do **not** write tests for screens, components, styling, layout, navigation, cop
 - API: PHPUnit feature tests in the existing pattern (`RefreshDatabase`, `actingAs`, `assertJsonPath`). Tests run on SQLite while production is MySQL/MariaDB: avoid MySQL-only SQL, and add a MySQL test job in CI before Phase 3, because locking and JSON behaviour differ and Phase 3 depends on row locks.
 - App: Jest only for client core logic that meets the rule above (session/token handling, message store dedupe and sync, offline queue). No UI or snapshot tests.
 - Keep every existing test passing; do not delete them (review login and store-compliance tests are protected).
-- Type check: tsc reports about 199 errors today and is not a gate. 1A-01 fixes the config; until then compare counts before/after and never add errors. After 1A-01 the gate is zero (or the recorded baseline) in CI.
+- Type check: a CI gate since 1A-01. `npm run typecheck:baseline` fails when tsc errors rise above `mobile/gocha-app/tsc-baseline.txt` (39 now; it was 199 before the 1A-01 config fix). Lower the number when you fix errors, never raise it; the target is zero.
 - Manual QA every release on a real iPhone, a real Android phone and web, using a written checklist kept in `docs/` and extended each phase.
 - Risky changes (migrations, token and media changes, payments) are rehearsed on a staging copy of production first. A staging environment is a prerequisite created in 1A-02.
 

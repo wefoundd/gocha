@@ -89,4 +89,4 @@ Known limits the owner should know:
 - Explicit sign-out revokes the token, the token it replaced, and every unused successor of either (its own and its siblings). A successor that is in use is left alone.
 - **Rate limits** (per minute): `auth/token/rotate` 12 per token; `auth/device-token` 20 per user (was only the global 60); `auth/switch` 30 per IP (unchanged); OTP request/verify and review login unchanged; logout and clear-session stay on the global limiter so sign-out is never blocked by a tight limit.
 
-Not covered here: websocket auth review (belongs to realtime tasks 1A-04/06) and rotating the web's localStorage tokens.
+Websocket auth is covered in `docs/design/realtime.md` section 2: one `private-user.{id}` channel, authorised at `POST /api/broadcasting/auth` with the same token. Not covered yet: rotating the web's localStorage tokens.
