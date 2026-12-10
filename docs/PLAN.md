@@ -392,13 +392,15 @@ No prices are stated because none were verified for this plan. All are opened in
 
 Every task carries `[Fable]` (`claude-fable-5-2`) or `[Opus]` (`claude-opus-5-5`).
 
-**Rule.** Give a task to Fable if any one of these is true; otherwise Opus.
-1. A mistake loses or leaks data, money or sessions (auth, tokens, encryption, payments, private files, production migrations).
-2. Correctness depends on timing or concurrency (realtime ordering, reconnection, races, locks, webhooks, idempotency, call state).
-3. It crosses a system boundary we must design (Rydit, Stripe, call service, push providers, native OS call APIs).
-4. It sets a pattern other tasks will copy (architecture, design-system foundation, the card contract, state machines).
-5. It handles untrusted input with real consequences (website fetching, prompt injection, AI tool calls).
-6. It is a spike whose answer decides the approach.
+**Rule (tightened by the owner on 2026-12-10: Fable only for harder tasks).** Default is Opus. Give a task to Fable only if it is genuinely hard, meaning at least one of:
+1. A subtle mistake silently loses or leaks data, money or sessions, and tests alone are unlikely to catch it (token rotation, payments and webhooks, encryption, live production data migrations with tricky backfills).
+2. Correctness depends on concurrency or distributed timing (realtime client sync, ordering and reconnection, call state machines, order/reservation concurrency).
+3. Deep native OS or third-party protocol integration where the design is not obvious (CallKit / PushKit / Android call service, push architecture across several accounts, Stripe Connect, the Rydit connector contract).
+4. Security-critical untrusted input with real consequences (AI tool calls that act for the user, prompt-injection defence, server-side website fetching).
+
+Not enough on their own: "sets a pattern", "touches a migration", "crosses a boundary", or "is a spike". Opus does those when the design is clear. Independent security reviews: Fable for auth, payments and AI tool calls; Opus for everything else. When in doubt, start with Opus and re-tag if it hits one of the four points.
+
+**Remaining Phase 1A after the tightening.** Fable: 1A-06 (client realtime sync), 1A-08 (push architecture). Opus: 1A-10, 1A-16 (private media; Fable reviews the production file migration only if it turns out non-trivial), 1A-19, 1A-21, 1A-22, 1A-24, 1A-25. 1A-02 was already started on Fable and is left to finish. Tags in later phases are re-checked against this rule at the start of each phase.
 
 Opus takes work with a known pattern and a small blast radius: screens on the design system, CRUD endpoints like existing ones, i18n, settings persistence, admin CRUD pages, tests in existing patterns, bugs with a clear repro, docs, deploys + smoke checks, store chores.
 
