@@ -3,6 +3,7 @@
 namespace App\Services\Auth;
 
 use App\Models\User;
+use App\Services\Push\PushTokenRegistry;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Laravel\Sanctum\NewAccessToken;
@@ -127,6 +128,10 @@ class DeviceTokenService
             }
 
             $accessToken->forceFill(['last_used_at' => $now])->save();
+
+            // Push rows registered with the replaced token now belong to this one,
+            // so they survive when the old token is retired (docs/design/push.md).
+            app(PushTokenRegistry::class)->carryOver((int) $accessToken->rotated_from_id, $accessToken);
         }
 
         if ($accessToken->expires_at !== null && $accessToken->rotated_at === null) {

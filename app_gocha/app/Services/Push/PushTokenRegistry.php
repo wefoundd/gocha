@@ -4,7 +4,9 @@ namespace App\Services\Push;
 
 use App\Models\DevicePushToken;
 use App\Models\User;
+use App\Services\Auth\DeviceTokenService;
 use Illuminate\Http\Request;
+use Laravel\Sanctum\PersonalAccessToken;
 use Throwable;
 
 /**
@@ -17,18 +19,23 @@ class PushTokenRegistry
 
     public const DEVICE_ID_HEADER = 'X-Gocha-Device-Id';
 
+    public const MAX_DEVICES_PER_USER = 20;
+
     /**
      * Register this account on this device, or refresh its token, platform,
      * app version and last-seen time. Other accounts on the device keep their
      * own rows.
+     *
+     * @param  int|null  $accessTokenId  the Sanctum token of the session that registers, when it has one
      */
-    public function register(User $user, string $deviceId, string $platform, string $token, ?string $appVersion): DevicePushToken
+    public function register(User $user, string $deviceId, string $platform, string $token, ?string $appVersion, ?int $accessTokenId = null): DevicePushToken
     {
         $hash = DevicePushToken::hashToken($token);
 
         DevicePushToken::query()->upsert(
             [[
                 'user_id' => $user->id,
+                'personal_access_token_id' => $accessTokenId,
                 'device_id' => $deviceId,
                 'platform' => $platform,
                 'token' => $token,
@@ -37,16 +44,19 @@ class PushTokenRegistry
                 'last_seen_at' => now(),
             ]],
             ['device_id', 'user_id'],
-            ['platform', 'token', 'token_hash', 'app_version', 'last_seen_at', 'updated_at'],
+            ['personal_access_token_id', 'platform', 'token', 'token_hash', 'app_version', 'last_seen_at', 'updated_at'],
         );
 
-        // The same token under another device id is the same install after its
-        // device id was reset: keep one row, or the account is pushed twice.
+        // One token is one install. The same token under another device id means
+        // the app data was wiped (new device id, same token): whoever was signed in
+        // before is gone from that install, so every such row goes, for all accounts.
+        // Otherwise their notifications would reach the person using the device now.
         DevicePushToken::query()
-            ->where('user_id', $user->id)
             ->where('token_hash', $hash)
             ->where('device_id', '!=', $deviceId)
             ->delete();
+
+        $this->evictOldest($user, $deviceId);
 
         return DevicePushToken::query()
             ->where('user_id', $user->id)
@@ -54,16 +64,77 @@ class PushTokenRegistry
             ->firstOrFail();
     }
 
+    /** An account keeps at most MAX_DEVICES_PER_USER rows; the longest unseen go first. */
+    private function evictOldest(User $user, string $keepDeviceId): void
+    {
+        $excess = DevicePushToken::query()->where('user_id', $user->id)->count() - self::MAX_DEVICES_PER_USER;
+        if ($excess <= 0) {
+            return;
+        }
+
+        $ids = DevicePushToken::query()
+            ->where('user_id', $user->id)
+            ->where('device_id', '!=', $keepDeviceId)
+            ->orderBy('last_seen_at')
+            ->orderBy('id')
+            ->limit($excess)
+            ->pluck('id');
+
+        DevicePushToken::query()->whereIn('id', $ids->all())->delete();
+    }
+
+    /** The Sanctum token a request is signed in with; null for a web cookie session. */
+    public function accessTokenIdFrom(Request $request): ?int
+    {
+        $token = $request->user()?->currentAccessToken();
+
+        return $token instanceof PersonalAccessToken ? (int) $token->getKey() : null;
+    }
+
     /**
-     * Sign-out: the account that is leaving stops receiving pushes on the
-     * device the request names. Other accounts on the device are untouched.
+     * Token rotation and account switch: the successor token takes over the
+     * push rows of the token it replaces, so they are not deleted with it.
+     * Never fails the authentication that triggered it.
      */
-    public function forgetOnSignOut(Request $request, ?User $user): void
+    public function carryOver(int $fromAccessTokenId, PersonalAccessToken $to): void
     {
         try {
-            $this->forget($user?->id, $this->deviceIdFrom($request));
+            DevicePushToken::query()
+                ->where('personal_access_token_id', $fromAccessTokenId)
+                ->where('user_id', $to->tokenable_id)
+                ->update(['personal_access_token_id' => $to->getKey()]);
         } catch (Throwable $e) {
-            // Signing out must never fail because of push bookkeeping.
+            report($e);
+        }
+    }
+
+    /**
+     * Sign-out. Rows registered with the bearer token are deleted with it by
+     * the database (foreign key). This covers what that cannot: a web cookie
+     * session, or a row registered under an earlier token, for the device the
+     * request names. Reads only, and never fails the sign-out.
+     */
+    public function forgetOnSignOut(Request $request): void
+    {
+        try {
+            $deviceId = $this->deviceIdFrom($request);
+            if ($deviceId === null) {
+                return;
+            }
+
+            $user = app(DeviceTokenService::class)->findValid($request->bearerToken())?->tokenable ?? $request->user();
+            $this->forget($user?->id, $deviceId);
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    /** forget() for callers whose own work must not fail because of push bookkeeping. */
+    public function forgetQuietly(?int $userId, ?string $deviceId): void
+    {
+        try {
+            $this->forget($userId, $deviceId);
+        } catch (Throwable $e) {
             report($e);
         }
     }

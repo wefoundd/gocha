@@ -114,7 +114,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/me', [ProfileController::class, 'me']);
     Route::get('/me/settings', [AccountSettingsController::class, 'show']);
     Route::put('/me/settings', [AccountSettingsController::class, 'update']);
-    Route::put('/me/push-token', [PushTokenController::class, 'update']);
+    Route::put('/me/push-token', [PushTokenController::class, 'update'])
+        ->middleware('throttle:10,1');
     Route::delete('/me/push-token', [PushTokenController::class, 'destroy']);
     Route::post('/account/delete', [AccountDeletionController::class, 'destroy'])
         ->middleware('throttle:5,1');

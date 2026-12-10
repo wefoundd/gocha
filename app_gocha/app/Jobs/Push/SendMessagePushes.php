@@ -21,8 +21,11 @@ class SendMessagePushes implements ShouldQueue
 
     public int $timeout = 60;
 
-    /** @param  list<int>  $messageIds */
-    public function __construct(public array $messageIds) {}
+    /**
+     * @param  list<int>  $messageIds
+     * @param  list<int>|null  $userIds  one part of a large audience; null = everyone
+     */
+    public function __construct(public array $messageIds, public ?array $userIds = null) {}
 
     /** @return list<int> */
     public function backoff(): array
@@ -32,6 +35,6 @@ class SendMessagePushes implements ShouldQueue
 
     public function handle(MessagePushService $pushes): void
     {
-        $pushes->deliver($this->messageIds);
+        $pushes->deliver($this->messageIds, $this->userIds);
     }
 }

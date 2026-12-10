@@ -20,6 +20,12 @@ return new class extends Migration
         Schema::create('device_push_tokens', function (Blueprint $table) {
             $table->id();
             $table->foreignId('user_id')->constrained()->cascadeOnDelete();
+            // The sign-in (Sanctum device token) that registered the row. When that
+            // token is revoked, pruned or deleted the row goes with it, so a signed-out
+            // account stops getting pushes even if the app never said which device it was.
+            // Null for web cookie sessions, which have no token.
+            $table->foreignId('personal_access_token_id')->nullable()
+                ->constrained('personal_access_tokens')->cascadeOnDelete();
             // Chosen by the app at install and kept for the life of the install.
             $table->string('device_id', 128);
             $table->string('platform', 16);

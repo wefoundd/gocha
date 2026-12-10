@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Models\UserBlock;
 use App\Support\MessagePreview;
 use App\Support\MessageType;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -29,6 +30,9 @@ class MessagePushService
     public const GENERIC_BODY = 'New message';
 
     private const PREVIEW_LENGTH = 160;
+
+    /** Accounts per job when a message has a large audience. */
+    public const FAN_OUT_SIZE = 100;
 
     public function __construct(private readonly PushTokenRegistry $tokens) {}
 
@@ -73,25 +77,38 @@ class MessagePushService
      * Send the pushes for these messages.
      *
      * @param  list<int>  $messageIds
-     * @param  int|null  $onlyUserId  limit the audience to one account (trailing push)
+     * @param  list<int>|null  $onlyUserIds  limit the audience to these accounts (fan-out part, trailing push)
      * @param  bool  $force  skip the per-chat rate limit (trailing push)
      */
-    public function deliver(array $messageIds, ?int $onlyUserId = null, bool $force = false): void
+    public function deliver(array $messageIds, ?array $onlyUserIds = null, bool $force = false): void
     {
         if (! $this->enabled() || $messageIds === []) {
             return;
         }
 
-        $due = $this->rateLimit($this->audience($messageIds, $onlyUserId), $force);
+        // A large audience is split into one job per FAN_OUT_SIZE accounts, so no job
+        // outlives its timeout and a retry repeats one part at most.
+        if ($onlyUserIds === null) {
+            $memberIds = $this->memberIds($messageIds);
+            if (count($memberIds) > self::FAN_OUT_SIZE) {
+                foreach (array_chunk($memberIds, self::FAN_OUT_SIZE) as $part) {
+                    SendMessagePushes::dispatch($messageIds, $part);
+                }
+
+                return;
+            }
+        }
+
+        $due = $this->rateLimit($this->audience($messageIds, $onlyUserIds), $force);
         if ($due === []) {
             return;
         }
 
-        $badges = $this->badgesByDevice($due);
+        $badges = $this->badgesByToken($due);
         $pushes = [];
         foreach ($due as $entry) {
             foreach ($entry['tokens'] as $token) {
-                $pushes[] = $this->pushFor($entry, $token, $badges[$token->device_id] ?? 0);
+                $pushes[] = $this->pushFor($entry, $token, $badges[$token->token_hash] ?? 0);
             }
         }
 
@@ -114,30 +131,49 @@ class MessagePushService
      */
     public function deliverLatest(int $userId, int $conversationId, int $fromMessageId): void
     {
+        if ($this->enabled()) {
+            // Read in the meantime: nothing left to announce.
+            $unread = (int) ConversationParticipant::query()
+                ->where('conversation_id', $conversationId)
+                ->where('user_id', $userId)
+                ->value('unread_count');
+
+            // Skip senders hidden from this account, or a blocked member's message
+            // would stand in front of a held one that should be announced.
+            $latestId = $unread === 0 ? null : Message::query()
+                ->where('conversation_id', $conversationId)
+                ->where('id', '>=', $fromMessageId)
+                ->where('sender_user_id', '!=', $userId)
+                ->whereNotIn('sender_user_id', UserBlock::hiddenUserIdsFor($userId))
+                ->whereNull('deleted_at')
+                ->max('id');
+
+            if ($latestId !== null) {
+                $this->deliver([(int) $latestId], [$userId], true);
+            }
+        }
+
+        // Only now may the next trailing push be queued: if the send above threw,
+        // the job retries and the key keeps a second trailing job from piling up.
         Cache::forget($this->pendingKey($userId, $conversationId));
-        if (! $this->enabled()) {
-            return;
-        }
+    }
 
-        // Read in the meantime: nothing left to announce.
-        $unread = (int) ConversationParticipant::query()
-            ->where('conversation_id', $conversationId)
-            ->where('user_id', $userId)
-            ->value('unread_count');
-        if ($unread === 0) {
-            return;
-        }
-
-        $latestId = Message::query()
-            ->where('conversation_id', $conversationId)
-            ->where('id', '>=', $fromMessageId)
-            ->where('sender_user_id', '!=', $userId)
-            ->whereNull('deleted_at')
-            ->max('id');
-
-        if ($latestId !== null) {
-            $this->deliver([(int) $latestId], $userId, true);
-        }
+    /**
+     * Everyone who could be told about these messages, before any rule: the
+     * members of their chats. Used to size the fan-out.
+     *
+     * @param  list<int>  $messageIds
+     * @return list<int>
+     */
+    private function memberIds(array $messageIds): array
+    {
+        return ConversationParticipant::query()
+            ->whereIn('conversation_id', Message::query()->whereIn('id', $messageIds)->select('conversation_id'))
+            ->distinct()
+            ->orderBy('user_id')
+            ->pluck('user_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
     }
 
     /**
@@ -152,7 +188,7 @@ class MessagePushService
      * @param  list<int>  $messageIds
      * @return list<array{user: User, row: ConversationParticipant, conversation: Conversation, message: Message, tokens: list<DevicePushToken>}>
      */
-    private function audience(array $messageIds, ?int $onlyUserId): array
+    private function audience(array $messageIds, ?array $onlyUserIds): array
     {
         $messages = Message::query()
             ->with('sender.activeBusinessListing')
@@ -181,7 +217,7 @@ class MessagePushService
             foreach ($conversation->participantRows as $row) {
                 $userId = (int) $row->user_id;
                 if ($userId === $senderId
-                    || ($onlyUserId !== null && $userId !== $onlyUserId)
+                    || ($onlyUserIds !== null && ! in_array($userId, $onlyUserIds, true))
                     || in_array($userId, $hiddenBySender[$senderId], true)
                     || $row->isMuted()) {
                     continue;
@@ -202,7 +238,7 @@ class MessagePushService
 
         $userIds = array_values(array_unique(array_map(fn (array $entry) => (int) $entry['row']->user_id, $picked)));
         $users = User::query()->whereIn('id', $userIds)->get()->keyBy('id');
-        $tokens = DevicePushToken::query()->whereIn('user_id', $userIds)->orderBy('id')->get()->groupBy('user_id');
+        $tokens = $this->liveTokens()->whereIn('user_id', $userIds)->orderBy('id')->get()->groupBy('user_id');
 
         $audience = [];
         foreach ($picked as $entry) {
@@ -258,24 +294,48 @@ class MessagePushService
     }
 
     /**
-     * The app icon badge is one number per device, so it counts the unread
-     * messages of every account registered on that device.
+     * Rows that may be pushed to. A row registered with a Sanctum token is only
+     * good while that token is: when it is gone or expired the account is signed
+     * out on that device. Rows of web cookie sessions carry no token.
+     */
+    private function liveTokens(): Builder
+    {
+        return DevicePushToken::query()->where(function (Builder $query) {
+            $query->whereNull('personal_access_token_id')
+                ->orWhereExists(function ($sub) {
+                    $sub->selectRaw('1')
+                        ->from('personal_access_tokens')
+                        ->whereColumn('personal_access_tokens.id', 'device_push_tokens.personal_access_token_id')
+                        ->where(function ($alive) {
+                            $alive->whereNull('personal_access_tokens.expires_at')
+                                ->orWhere('personal_access_tokens.expires_at', '>', now());
+                        });
+                });
+        });
+    }
+
+    /**
+     * The app icon badge is one number per install, so it counts the unread
+     * messages of every account registered with the same push token. The
+     * token, not the device id, says what one install is: the device id is
+     * chosen by the client and two installs could claim the same one.
      *
      * @param  list<array<string, mixed>>  $due
-     * @return array<string, int> device id => unread messages
+     * @return array<string, int> token hash => unread messages
      */
-    private function badgesByDevice(array $due): array
+    private function badgesByToken(array $due): array
     {
-        $deviceIds = [];
+        $hashes = [];
         foreach ($due as $entry) {
             foreach ($entry['tokens'] as $token) {
-                $deviceIds[$token->device_id] = true;
+                $hashes[$token->token_hash] = true;
             }
         }
 
-        $accounts = DevicePushToken::query()
-            ->whereIn('device_id', array_map('strval', array_keys($deviceIds)))
-            ->get(['device_id', 'user_id']);
+        $accounts = $this->liveTokens()
+            ->whereIn('token_hash', array_map('strval', array_keys($hashes)))
+            ->get(['token_hash', 'user_id'])
+            ->unique(fn (DevicePushToken $row) => $row->token_hash.':'.$row->user_id);
 
         $unread = ConversationParticipant::query()
             ->whereIn('user_id', $accounts->pluck('user_id')->unique()->all())
@@ -286,7 +346,7 @@ class MessagePushService
 
         $badges = [];
         foreach ($accounts as $account) {
-            $badges[$account->device_id] = ($badges[$account->device_id] ?? 0) + (int) ($unread[$account->user_id] ?? 0);
+            $badges[$account->token_hash] = ($badges[$account->token_hash] ?? 0) + (int) ($unread[$account->user_id] ?? 0);
         }
 
         return $badges;

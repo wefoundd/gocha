@@ -274,7 +274,7 @@ class AuthOtpController extends Controller
         }
 
         // The account leaving this device stops getting pushes on it (docs/design/push.md).
-        $this->pushTokens->forgetOnSignOut($request, $this->deviceTokens->resolveUser($request->bearerToken()) ?? $request->user());
+        $this->pushTokens->forgetOnSignOut($request);
         $this->deviceTokens->revokeCurrent($request->bearerToken());
         $this->invalidateWebSession($request);
 
@@ -286,7 +286,7 @@ class AuthOtpController extends Controller
     public function logout(Request $request): JsonResponse
     {
         // The account leaving this device stops getting pushes on it (docs/design/push.md).
-        $this->pushTokens->forgetOnSignOut($request, $this->deviceTokens->resolveUser($request->bearerToken()) ?? $request->user());
+        $this->pushTokens->forgetOnSignOut($request);
         $this->deviceTokens->revokeCurrent($request->bearerToken());
 
         if (! $request->boolean('device_only')) {

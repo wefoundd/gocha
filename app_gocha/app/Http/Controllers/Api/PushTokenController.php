@@ -33,6 +33,7 @@ class PushTokenController extends Controller
             $validated['platform'],
             $validated['token'],
             $validated['appVersion'] ?? null,
+            $this->tokens->accessTokenIdFrom($request),
         );
 
         return response()->json([

@@ -73,7 +73,7 @@ class AccountLinkController extends Controller
         // The app drops the unlinked account from this device, so it must stop
         // getting that account's pushes here (docs/design/push.md).
         if ($wasLinked) {
-            $this->pushTokens->forget($otherUserId, $this->pushTokens->deviceIdFrom($request));
+            $this->pushTokens->forgetQuietly($otherUserId, $this->pushTokens->deviceIdFrom($request));
         }
 
         return response()->json([

@@ -18,6 +18,7 @@ class DevicePushToken extends Model
 
     protected $fillable = [
         'user_id',
+        'personal_access_token_id',
         'device_id',
         'platform',
         'token',

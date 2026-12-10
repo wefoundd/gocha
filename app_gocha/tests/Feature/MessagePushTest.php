@@ -10,6 +10,7 @@ use App\Models\DevicePushToken;
 use App\Models\Message;
 use App\Models\User;
 use App\Models\UserBlock;
+use App\Services\Auth\DeviceTokenService;
 use App\Services\Push\MessagePushService;
 use App\Services\Push\PushSender;
 use App\Services\Push\PushTokenRegistry;
@@ -246,6 +247,71 @@ class MessagePushTest extends TestCase
         $this->assertSame(2, $work->badge);
     }
 
+    public function test_the_badge_never_counts_an_account_that_only_claims_the_same_device_id(): void
+    {
+        [$alice, $bob, $dmId] = $this->directChat();
+        $stranger = User::factory()->create();
+        $this->device($bob, 'device-shared-001', 'ios', 'fcm-token-of-bob-0001');
+        // Device ids are chosen by the client: someone else can send the same one.
+        $this->device($stranger, 'device-shared-001', 'ios', 'fcm-token-stranger-01');
+        $strangerDmId = (int) $this->actingAs($alice)->postJson('/api/conversations', [
+            'participantUserId' => $stranger->id,
+        ])->json('conversation.id');
+
+        $this->send($alice, $strangerDmId, 'To the stranger');
+        $this->send($alice, $strangerDmId, 'Again');
+        $this->send($alice, $dmId, 'To Bob');
+
+        $this->assertSame(1, $this->push->sentTo($bob->id)[0]->badge);
+    }
+
+    public function test_a_device_whose_sign_in_expired_or_was_revoked_is_not_pushed(): void
+    {
+        [$alice, $bob, $dmId] = $this->directChat();
+        $tokens = app(DeviceTokenService::class);
+        $registry = app(PushTokenRegistry::class);
+        $expired = $tokens->issue($bob)->accessToken;
+        $live = $tokens->issue($bob)->accessToken;
+        $registry->register($bob, 'device-expired-01', 'ios', 'fcm-token-expired-001', null, (int) $expired->id);
+        $registry->register($bob, 'device-live-0001', 'ios', 'fcm-token-live-00001', null, (int) $live->id);
+        // Cookie-session rows have no Sanctum token and stay pushable.
+        $registry->register($bob, 'device-web-00001', 'web', 'fcm-token-web-000001', null);
+        $expired->forceFill(['expires_at' => now()->subMinute()])->save();
+
+        $this->send($alice, $dmId, 'Hello');
+
+        $pushed = array_map(fn ($push) => $push->token, $this->push->sent);
+        sort($pushed);
+        $this->assertSame(['fcm-token-live-00001', 'fcm-token-web-000001'], $pushed);
+    }
+
+    public function test_a_large_audience_is_split_into_one_job_per_part(): void
+    {
+        [$alice, , , $groupId] = $this->group();
+        $extra = User::factory()->count(MessagePushService::FAN_OUT_SIZE)->create();
+        ConversationParticipant::query()->insert($extra->map(fn (User $user) => [
+            'conversation_id' => $groupId, 'user_id' => $user->id, 'created_at' => now(), 'updated_at' => now(),
+        ])->all());
+        $this->device($extra->last(), 'device-last-0001');
+        config(['gocha.push.enabled' => false]);
+        $messageId = (int) $this->send($alice, $groupId, 'Big news')->json('message.id');
+        config(['gocha.push.enabled' => true]);
+        Queue::fake();
+
+        app(MessagePushService::class)->deliver([$messageId]);
+
+        // 103 members: two parts, ids only, and nothing sent by the splitting job itself.
+        $parts = Queue::pushed(SendMessagePushes::class);
+        $this->assertCount(2, $parts);
+        $this->assertSame([MessagePushService::FAN_OUT_SIZE, 3], $parts->map(fn ($job) => count($job->userIds))->all());
+        $this->assertSame([], $this->push->sent);
+
+        foreach ($parts as $job) {
+            $job->handle(app(MessagePushService::class));
+        }
+        $this->assertSame([$extra->last()->id], $this->push->accountIds());
+    }
+
     public function test_the_kill_switch_off_queues_and_sends_nothing(): void
     {
         config(['gocha.push.enabled' => false]);
@@ -331,6 +397,28 @@ class MessagePushTest extends TestCase
         Bus::dispatched(SendTrailingConversationPush::class)[0]->handle(app(MessagePushService::class));
 
         $this->assertCount(1, $this->push->sent);
+    }
+
+    public function test_the_trailing_push_ignores_messages_from_someone_the_recipient_blocked(): void
+    {
+        config(['gocha.push.collapse_seconds' => 5]);
+        [$alice, $bob, $carol, $groupId] = $this->group();
+        $this->device($bob, 'device-bob-00001');
+        UserBlock::query()->create(['blocker_user_id' => $bob->id, 'blocked_user_id' => $carol->id]);
+        Bus::fake([SendTrailingConversationPush::class]);
+
+        $this->send($alice, $groupId, 'One');
+        $this->send($alice, $groupId, 'Two');
+        $this->send($carol, $groupId, 'From the blocked member');
+
+        $job = Bus::dispatched(SendTrailingConversationPush::class)[0];
+        $job->handle(app(MessagePushService::class));
+
+        // The held message is announced; the blocked member's newer one is not in its way.
+        $this->assertSame(
+            ['Alice Owner: One', 'Alice Owner: Two'],
+            array_map(fn ($push) => $push->body, $this->push->sentTo($bob->id)),
+        );
     }
 
     public function test_several_messages_of_one_chat_in_one_job_become_one_push(): void

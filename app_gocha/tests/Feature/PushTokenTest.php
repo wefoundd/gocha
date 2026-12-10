@@ -6,6 +6,7 @@ use App\Models\DevicePushToken;
 use App\Models\User;
 use App\Services\Auth\AccountLinkService;
 use App\Services\Auth\DeviceTokenService;
+use App\Services\Push\PushTokenRegistry;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
@@ -82,18 +83,89 @@ class PushTokenTest extends TestCase
         $this->actingAs($alice)->deleteJson('/api/me/push-token')->assertStatus(422);
     }
 
-    public function test_the_same_token_under_a_new_device_id_replaces_the_old_row_of_that_account(): void
+    public function test_a_token_that_arrives_under_a_new_device_id_drops_every_older_row_with_it(): void
     {
         $alice = User::factory()->create();
         $work = User::factory()->create();
+        $newOwner = User::factory()->create();
         $this->register($alice, self::PHONE, 'fcm-token-shared-0001', 'ios');
         $this->register($work, self::PHONE, 'fcm-token-shared-0001', 'ios');
+        $this->register($alice, self::TABLET, 'fcm-token-tablet-0002', 'android');
 
-        // The install lost its device id but kept its FCM token.
-        $this->register($alice, self::TABLET, 'fcm-token-shared-0001', 'ios')->assertOk();
+        // The app data was wiped: new device id, same FCM token, somebody else signs in.
+        // Alice and her work account must stop getting notifications on that phone.
+        $this->register($newOwner, 'device-phone-wiped', 'fcm-token-shared-0001', 'ios')->assertOk();
+
+        $this->assertSame(['device-phone-wiped'], $this->devicesOf($newOwner));
+        $this->assertSame([], $this->devicesOf($work));
+        $this->assertSame([self::TABLET], $this->devicesOf($alice));
+    }
+
+    public function test_signing_out_removes_the_tokens_registered_with_that_sign_in_even_without_a_device_id(): void
+    {
+        $alice = User::factory()->create();
+        $phone = app(DeviceTokenService::class)->issue($alice);
+        $tablet = app(DeviceTokenService::class)->issue($alice);
+        $this->registerWith($phone->plainTextToken, self::PHONE, 'fcm-token-phone-00001');
+        $this->registerWith($tablet->plainTextToken, self::TABLET, 'fcm-token-tablet-0002');
+
+        $this->assertSame(
+            (int) $phone->accessToken->id,
+            (int) DevicePushToken::query()->where('device_id', self::PHONE)->value('personal_access_token_id'),
+        );
+
+        // An old build: no device id anywhere in the request.
+        $this->app['auth']->forgetGuards();
+        $this->withToken($phone->plainTextToken)->postJson('/api/auth/logout', ['device_only' => true])->assertOk();
 
         $this->assertSame([self::TABLET], $this->devicesOf($alice));
-        $this->assertSame([self::PHONE], $this->devicesOf($work));
+
+        // Revoked or pruned by any other path: the row goes with the Sanctum token.
+        $tablet->accessToken->delete();
+        $this->assertSame([], $this->devicesOf($alice));
+    }
+
+    public function test_a_rotated_sign_in_keeps_its_push_token(): void
+    {
+        $alice = User::factory()->create();
+        $tokens = app(DeviceTokenService::class);
+        $old = $tokens->issue($alice);
+        $this->registerWith($old->plainTextToken, self::PHONE, 'fcm-token-phone-00001');
+
+        $new = $tokens->rotate($old->accessToken->fresh());
+        $this->assertNotNull($new);
+        // First use of the successor confirms the rotation and takes the push row along.
+        $this->app['auth']->forgetGuards();
+        $this->withToken($new->plainTextToken)->getJson('/api/me')->assertOk();
+
+        $this->assertSame(
+            (int) $new->accessToken->id,
+            (int) DevicePushToken::query()->where('device_id', self::PHONE)->value('personal_access_token_id'),
+        );
+
+        // The retired token is deleted later: the row must survive it.
+        $old->accessToken->delete();
+        $this->assertSame([self::PHONE], $this->devicesOf($alice));
+    }
+
+    public function test_an_account_keeps_a_limited_number_of_devices(): void
+    {
+        $alice = User::factory()->create();
+        $registry = app(PushTokenRegistry::class);
+        $max = PushTokenRegistry::MAX_DEVICES_PER_USER;
+
+        for ($i = 1; $i <= $max; $i++) {
+            $this->travelTo(now()->addMinute());
+            $registry->register($alice, sprintf('device-number-%04d', $i), 'android', sprintf('fcm-token-number-%04d', $i), null);
+        }
+        $this->travelTo(now()->addMinute());
+        $registry->register($alice, 'device-number-new1', 'android', 'fcm-token-number-new1', null);
+
+        $devices = $this->devicesOf($alice);
+        $this->assertCount($max, $devices);
+        // The longest unseen device made room.
+        $this->assertNotContains('device-number-0001', $devices);
+        $this->assertContains('device-number-new1', $devices);
     }
 
     public function test_sign_out_removes_only_that_account_on_that_device(): void
@@ -186,6 +258,16 @@ class PushTokenTest extends TestCase
             'token' => $token,
             'appVersion' => $appVersion,
         ]));
+    }
+
+    private function registerWith(string $bearer, string $deviceId, string $token): void
+    {
+        $this->app['auth']->forgetGuards();
+        $this->withToken($bearer)->putJson('/api/me/push-token', [
+            'deviceId' => $deviceId,
+            'platform' => 'ios',
+            'token' => $token,
+        ])->assertOk();
     }
 
     /** @return list<string> */
