@@ -1,6 +1,6 @@
 # Realtime and sync protocol (1A-04, 1A-05)
 
-Status: server side built in `feature/1a-04-realtime-server`. Server runtime is 1A-02, client is 1A-06.
+Status: merged into `phase/1a`: server side (1A-04, 1A-05) in PR #57, client (1A-06, 1A-07) in PR #69, server runtime scripts (1A-02) in PR #68. Not live in production until the 1A-02 runtime is applied (section 7).
 
 ## 1. Shape
 
