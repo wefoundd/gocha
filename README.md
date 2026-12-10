@@ -172,6 +172,18 @@ After DNS + nginx for `app.gocha.ai`:
 - GET `https://app.gocha.ai/api/conversations/1` without a session → 401 `UNAUTHENTICATED`
 - POST `https://app.gocha.ai/api/conversations/1/messages/1/act` without a session → 401 `UNAUTHENTICATED`
 - GET `https://app.gocha.ai/` login/sign-up → email or phone as primary, the other optional on profile setup
+- GET `https://app.gocha.ai/api/meta` → `realtime` is `null` until the socket address is published (see "Realtime and queue")
+- GET `https://app.gocha.ai/api/me/settings` without a session → 401 `UNAUTHENTICATED`
+- POST `https://app.gocha.ai/api/auth/token/rotate` without a session → 401 `UNAUTHENTICATED`
+- DELETE `https://app.gocha.ai/api/me/push-token` without a session → 401 `UNAUTHENTICATED`
+
+### Private media (signed URLs)
+
+Chat media, offer images and verification documents are served only from `/api/media/...` with a signed URL (`docs/ops/private-media.md`).
+
+- GET `https://app.gocha.ai/api/media/conversation-media/1/smoke.jpg` (no `expires`/`signature`) → 403 JSON `FORBIDDEN`. Never 200, never 404.
+- Signed in, open a chat that has a photo and take its `mediaUrl` from `GET /api/conversations/{id}/messages`: it is `https://app.gocha.ai/api/media/...?expires=...&signature=...`. GET it → 200 with `X-Content-Type-Options: nosniff` and `Cache-Control` containing `private`. The same URL with one character of `signature` changed → 403.
+- After `gocha:media-make-private --delete-public`: an old `https://app.gocha.ai/storage/conversation-media/...` URL → 200 SPA shell (`text/html`), not the file.
 
 ### Realtime and queue
 
@@ -181,6 +193,7 @@ Run these once the server runtime exists (`docs/ops/server-runtime.md`). Use `st
 - Queue, on the server: `cd /var/www/html/gocha && runuser -u www-data -- php artisan gocha:queue-ping` → `queue_ping=ok connection=redis seconds=...`. It dispatches a job and waits for a worker to write its token to the cache. `reason=no_worker_queue` means `QUEUE_CONNECTION` is still `sync`; `reason=timeout` means no worker took the job.
 - Programs, on the server: `supervisorctl status gocha-queue:* gocha-reverb:*` → all `RUNNING`, with an uptime shorter than the time since the deploy (they restarted on the new code).
 - Hard gate: `BROADCAST_DRIVER=reverb` only while `gocha:queue-ping` passes. If the queue check fails, set `BROADCAST_DRIVER=null` and run `php artisan config:cache`.
+- Apps switched on (after `REVERB_CLIENT_HOST` is set, `docs/ops/server-runtime.md` section 6): GET `https://app.gocha.ai/api/meta` → `realtime` is `{key, host: "app.gocha.ai", port: 443, scheme: "https", path: "/ws"}`, and `key` equals the key used for `smoke-realtime.sh`. The response must not contain `REVERB_APP_SECRET`. To switch the apps back to polling, empty `REVERB_CLIENT_HOST`, run `php artisan config:cache`, and check that `realtime` is `null` again.
 
 ### Log check
 
