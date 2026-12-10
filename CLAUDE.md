@@ -10,6 +10,8 @@ End every completed-work reply with `Rulebook: <skill>, <skill>: <clause>` namin
 
 # Gocha
 
+**Read `PROJECT_KNOWLEDGE.md` first.** It is the full map of the backend, app, admin, deploy and release, with conventions, what is real vs mock, protected behaviour and known risks. Keep it updated when you change structure or behaviour. The build plan is `docs/PLAN.md` (phases, task tags, model routing, testing rule).
+
 Product roadmap: `PRODUCT_ROADMAP.md`. Align new work to the current build before adding scope.
 
 ## Packages and layout

@@ -25,8 +25,6 @@ class BusinessListing extends Model
         'logo_photo_path',
         'google_business_url',
         'google_place_id',
-        'google_reviews',
-        'google_reviews_synced_at',
         'status',
         'verification_status',
         'verified_at',
@@ -39,8 +37,6 @@ class BusinessListing extends Model
 
     protected $casts = [
         'no_physical_address' => 'boolean',
-        'google_reviews' => 'array',
-        'google_reviews_synced_at' => 'datetime',
         'verified_at' => 'datetime',
         'submitted_at' => 'datetime',
         'reviewed_at' => 'datetime',
@@ -131,8 +127,10 @@ class BusinessListing extends Model
             'website' => $this->website,
             'coverPhotoUrl' => $this->coverPhotoUrl(),
             'logoPhotoUrl' => $this->logoPhotoUrl(),
-            'googleReviews' => $this->google_reviews ?? [],
-            'googleReviewsSyncedAt' => $this->google_reviews_synced_at?->toIso8601String(),
+            // Google reviews are no longer stored (Places policy). Shipped app
+            // builds read googleReviews.length, so keep the keys, always empty.
+            'googleReviews' => [],
+            'googleReviewsSyncedAt' => null,
             'verificationStatus' => $this->verification_status,
             'isVerified' => $this->isVerified(),
             'chatEnabled' => $this->chat_enabled,
