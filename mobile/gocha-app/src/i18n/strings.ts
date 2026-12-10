@@ -73,7 +73,10 @@ export type StringKey =
   | 'status.mediaRequired'
   | 'notifications.genericTitle'
   | 'notifications.newMessage'
-  | 'notifications.openChatHint';
+  | 'notifications.openChatHint'
+  | 'notifications.switchTitle'
+  | 'notifications.switchBody'
+  | 'notifications.switchConfirm';
 
 type Dictionary = Record<StringKey, string>;
 
@@ -151,6 +154,9 @@ const en: Dictionary = {
   'notifications.genericTitle': 'Gocha',
   'notifications.newMessage': 'New message',
   'notifications.openChatHint': 'Opens the chat',
+  'notifications.switchTitle': 'Switch account?',
+  'notifications.switchBody': 'Switch to {name} to open this chat?',
+  'notifications.switchConfirm': 'Switch',
 };
 
 const he: Dictionary = {

@@ -2,7 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { AppState, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { useChat, useIncomingMessages, useRealtimeLive } from '../chat/ChatContext';
+import {
+  useChat,
+  useIncomingMessages,
+  useListRefreshedAt,
+  useRealtimeLive,
+} from '../chat/ChatContext';
 import { ListRow } from '../components/ui';
 import { useAccountSettings } from '../context/AccountSettingsContext';
 import { useAccounts } from '../context/AccountsContext';
@@ -17,6 +22,8 @@ import { BANNER_DURATION_MS, decideMessageBanner } from './messageBanner';
  * while the chat list is not on screen, so the list is reread this often.
  */
 const BACKGROUND_LIST_POLL_MS = 30_000;
+/** A tick is skipped when a complete list arrived this recently (the Chats screen polls every 8 s). */
+const RECENT_LIST_REFRESH_MS = 25_000;
 /** Keeps the banner phone-sized in a wide browser window. */
 const BANNER_MAX_WIDTH = 560;
 
@@ -38,15 +45,16 @@ export function InAppMessageBanner() {
   const { user, appPhase } = useAuthGate();
   const { isAddingAccount } = useAccounts();
   const { chats, lists, refreshConversations } = useChat();
-  const { settings } = useAccountSettings();
+  const { settings, loaded: settingsLoaded } = useAccountSettings();
+  const listRefreshedAt = useListRefreshedAt();
   const live = useRealtimeLive();
   const { t } = useLanguage();
   const { theme } = useGochaTheme();
   const insets = useSafeAreaInsets();
   const [banner, setBanner] = useState<Banner | null>(null);
   const userId = user?.id ?? null;
-  const latest = useRef({ chats, lists, settings, userId, t });
-  latest.current = { chats, lists, settings, userId, t };
+  const latest = useRef({ chats, lists, settings, settingsLoaded, userId, t });
+  latest.current = { chats, lists, settings, settingsLoaded, userId, t };
   const lastKeyRef = useRef<string | null>(null);
 
   useIncomingMessages((notice, openChatIds) => {
@@ -61,6 +69,7 @@ export function InAppMessageBanner() {
       openChatIds,
       mutedByList: current.lists.some((list) => list.muted && list.chatIds.includes(notice.chatId)),
       settings: current.settings.notifications,
+      settingsLoaded: current.settingsLoaded,
       now: Date.now(),
     });
     if (decision.kind === 'suppress') {
@@ -94,12 +103,12 @@ export function InAppMessageBanner() {
       return;
     }
     const timer = setInterval(() => {
-      if (isForeground()) {
+      if (isForeground() && Date.now() - listRefreshedAt() >= RECENT_LIST_REFRESH_MS) {
         void refreshConversations();
       }
     }, BACKGROUND_LIST_POLL_MS);
     return () => clearInterval(timer);
-  }, [live, messagesOn, refreshConversations, userId]);
+  }, [listRefreshedAt, live, messagesOn, refreshConversations, userId]);
 
   if (!banner || appPhase !== 'main' || isAddingAccount) {
     return null;

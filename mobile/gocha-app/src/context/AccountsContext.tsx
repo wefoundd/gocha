@@ -33,6 +33,7 @@ import {
   unlinkAccount as apiUnlinkAccount,
 } from '../api/client';
 import { registerPushToken, watchPushToken } from '../push/pushRegistration';
+import { forgetsAccountAfterFailedSwitch } from '../accounts/switchFailure';
 
 type AccountsContextValue = {
   accounts: StoredAccount[];
@@ -44,8 +45,13 @@ type AccountsContextValue = {
   /**
    * `promptSignIn` opens the add-account sign-in when the account was only
    * linked on another device and has no token here. Use it for taps.
+   * `keepOnFailure` never drops the saved account when the switch is refused
+   * (chat links).
    */
-  switchAccount: (userId: number, options?: { promptSignIn?: boolean }) => Promise<boolean>;
+  switchAccount: (
+    userId: number,
+    options?: { promptSignIn?: boolean; keepOnFailure?: boolean },
+  ) => Promise<boolean>;
   adoptActiveAccount: (userId: number) => void;
   removeAccount: (userId: number) => void;
   /** Drops an account from the saved list only; the active account and token are untouched. */
@@ -234,7 +240,10 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
   );
 
   const performSwitch = useCallback(
-    async (userId: number, options?: { promptSignIn?: boolean }): Promise<boolean> => {
+    async (
+      userId: number,
+      options?: { promptSignIn?: boolean; keepOnFailure?: boolean },
+    ): Promise<boolean> => {
       // The store has the current token even if it was rotated since this render.
       const match =
         readStoredAccounts().find((entry) => entry.userId === userId) ??
@@ -263,7 +272,7 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
           }
           return false;
         }
-        if (error instanceof ApiError && (error.status === 401 || error.status === 403 || error.status === 422)) {
+        if (forgetsAccountAfterFailedSwitch(error, options)) {
           removeAccount(userId);
         }
         return false;
@@ -278,7 +287,7 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
   const switchInFlight = useRef<{ userId: number; done: Promise<boolean> } | null>(null);
 
   const switchAccount = useCallback(
-    (userId: number, options?: { promptSignIn?: boolean }): Promise<boolean> => {
+    (userId: number, options?: { promptSignIn?: boolean; keepOnFailure?: boolean }): Promise<boolean> => {
       const running = switchInFlight.current;
       if (running) {
         return running.userId === userId ? running.done : Promise.resolve(false);

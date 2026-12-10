@@ -36,6 +36,7 @@ function decide(overrides: {
   openChatIds?: string[];
   mutedByList?: boolean;
   settings?: Partial<{ messages: boolean; previews: boolean }>;
+  settingsLoaded?: boolean;
 }) {
   return decideMessageBanner({
     notice: { ...notice, ...overrides.notice },
@@ -44,6 +45,7 @@ function decide(overrides: {
     openChatIds: overrides.openChatIds ?? [],
     mutedByList: overrides.mutedByList,
     settings: { messages: true, previews: true, ...overrides.settings },
+    settingsLoaded: overrides.settingsLoaded ?? true,
     now: NOW,
   });
 }
@@ -101,6 +103,7 @@ describe('decideMessageBanner', () => {
     ['hidden chat', { chat: { hidden: true } }],
     ['locked chat', { chat: { locked: true } }],
     ['previews off', { settings: { previews: false } }],
+    ['settings not loaded yet (previews may be off)', { settingsLoaded: false }],
     ['chat not in the list yet', { chat: null }],
   ])('generic "New message", nothing from the chat: %s', (_label, overrides) => {
     expect(decide(overrides as Parameters<typeof decide>[0])).toEqual({ kind: 'generic' });

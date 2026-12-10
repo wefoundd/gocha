@@ -212,6 +212,8 @@ type ChatContextValue = {
   isChatTyping: (chatId: string) => boolean;
   typingLabelNames: (chatId: string) => string[];
   conversationsLoading: boolean;
+  /** The account whose conversations `chats` holds (null before the first load). */
+  chatsAccountId: number | null;
   sendTextMessage: (chatId: string, text: string, replyToId?: string) => void;
   sendEmojiMessage: (chatId: string, emoji: string) => void;
   sendStickerMessage: (chatId: string, stickerKey: string) => void;
@@ -278,8 +280,11 @@ type IncomingListener = (notice: IncomingMessageNotice, openChatIds: string[]) =
 class IncomingFeed {
   private listeners = new Set<IncomingListener>();
 
-  /** Chats on screen, with how many screens show each (ChatProvider's `openChatsRef`). */
+  /** Chats on screen, with how many screens show each. ChatProvider writes it. */
   readonly openChats = new Map<string, number>();
+
+  /** When the last complete conversation list was applied (0: never). */
+  listRefreshedAt = 0;
 
   emit(notice: IncomingMessageNotice): void {
     const open = [...this.openChats.keys()];
@@ -439,12 +444,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }
   const [expiryTick, setExpiryTick] = useState(() => Date.now());
   const [conversationsLoading, setConversationsLoading] = useState(false);
+  /** The account `chats` belongs to; it changes together with the list. */
+  const [chatsAccountId, setChatsAccountId] = useState<number | null>(null);
   const chatsRef = useRef(chats);
   chatsRef.current = chats;
   const userIdRef = useRef<number | null>(user?.id ?? null);
   userIdRef.current = user?.id ?? null;
   /** Chats a screen is showing right now, with how many screens show each. */
-  const openChatsRef = useRef(stores.incoming.openChats);
+  const openChats = stores.incoming.openChats;
   /** People this account blocked: their typing is never shown. */
   const blockedUserIdsRef = useRef(new Set<number>());
   /** The account whose list has loaded once: later loads can show a banner for new messages. */
@@ -472,7 +479,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         typing: stores.typing,
         fetchPage: (chatId, query) => loadMessagePage(chatId, query, userIdRef.current),
         mapMessage: (record) => mapMessageRecord(record, userIdRef.current),
-        openChatIds: () => [...openChatsRef.current.keys()],
+        openChatIds: () => [...openChats.keys()],
         isBlockedUser: (userId) => blockedUserIdsRef.current.has(userId),
         onMessagesChanged: (chatId, added) =>
           syncHandlersRef.current?.onMessagesChanged(chatId, added),
@@ -576,6 +583,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         }
         if (result.complete) {
           listSync.fullAt = Date.now();
+          stores.incoming.listRefreshedAt = listSync.fullAt;
         }
         if (result.newestActivityAt !== null) {
           listSync.newestActivityAt = Math.max(
@@ -588,9 +596,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const apiChats = withPendingChatFlags(listUserId, result.chats);
         // Without a socket this is how a new message elsewhere is noticed.
         const incomingRow =
-          listUserId !== null && listBaselineRef.current === listUserId
+          listUserId !== null && listBaselineRef.current === listUserId && !sync.isLive()
             ? newestIncomingRow(chatsRef.current, apiChats, {
-                openChatIds: [...openChatsRef.current.keys()],
+                openChatIds: [...openChats.keys()],
                 now: Date.now(),
               })
             : null;
@@ -685,7 +693,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     deliveryAckThrottle.clear();
     store.reset({ [orderAssistantChat.id]: orderAssistantMessages });
     sync.reset();
+    stores.incoming.listRefreshedAt = 0;
     setChats(freshChats);
+    setChatsAccountId(user?.id ?? null);
     void refreshConversations();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, refreshConversations, orderAssistantChat, orderAssistantMessages]);
@@ -805,7 +815,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const userId = userIdRef.current;
       markReadThrottle.run(chatId, () => {
         // A delayed call after the chat was closed would mark unseen messages read.
-        if (userIdRef.current === userId && openChatsRef.current.has(chatId)) {
+        if (userIdRef.current === userId && openChats.has(chatId)) {
           void markChatReadOnServer(chatId).catch(() => undefined);
         }
       });
@@ -886,7 +896,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     onMessagesChanged: (chatId, added) => {
       syncChatFromMessages(chatId, store.get(chatId));
       // A new incoming message in a chat that is on screen has been seen.
-      if (openChatsRef.current.has(chatId) && added.some((message) => !message.isOutgoing)) {
+      if (openChats.has(chatId) && added.some((message) => !message.isOutgoing)) {
         markReadSoon(chatId);
       }
     },
@@ -981,13 +991,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const setChatOpen = useCallback(
     (chatId: string, open: boolean) => {
-      const count = (openChatsRef.current.get(chatId) ?? 0) + (open ? 1 : -1);
+      const count = (openChats.get(chatId) ?? 0) + (open ? 1 : -1);
       if (count > 0) {
-        openChatsRef.current.set(chatId, count);
+        openChats.set(chatId, count);
       } else {
         // Send a held mark-read now, while the chat still counts as open.
         markReadThrottle.flush(chatId);
-        openChatsRef.current.delete(chatId);
+        openChats.delete(chatId);
         // The assistant's "typing…" belongs to its pending reply, not to the socket.
         if (!isOrderAssistantChat(chatId)) {
           stores.typing.clearChat(chatId);
@@ -2147,7 +2157,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         // doing. Signed media links held since before the pause may have
         // expired, and a browser tab that kept its socket gets no reconnect
         // catch-up.
-        openChatsRef.current.forEach((_count, chatId) => {
+        openChats.forEach((_count, chatId) => {
           void sync.syncChat(chatId, { force: true, wide: true });
         });
       } else if (state === 'background' && Platform.OS !== 'web') {
@@ -2253,6 +2263,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       isChatTyping,
       typingLabelNames,
       conversationsLoading,
+      chatsAccountId,
       createBroadcast,
       addBroadcastMember,
       removeBroadcastMember,
@@ -2352,6 +2363,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       isChatTyping,
       typingLabelNames,
       conversationsLoading,
+      chatsAccountId,
       createBroadcast,
       addBroadcastMember,
       removeBroadcastMember,
@@ -2434,6 +2446,12 @@ export function useIncomingMessages(listener: IncomingListener): void {
     () => incoming.subscribe((notice, openChatIds) => listenerRef.current(notice, openChatIds)),
     [incoming],
   );
+}
+
+/** When the last complete conversation list was applied (ms, 0: never). */
+export function useListRefreshedAt(): () => number {
+  const { incoming } = useChatStores();
+  return useCallback(() => incoming.listRefreshedAt, [incoming]);
 }
 
 export function useChat(): ChatContextValue {

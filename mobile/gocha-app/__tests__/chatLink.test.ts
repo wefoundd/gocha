@@ -83,6 +83,8 @@ describe('stripChatLinkSearch', () => {
     expect(stripChatLinkSearch('?a=1&account=3&conversation=42&b=2')).toBe('?a=1&b=2');
     expect(stripChatLinkSearch('?a=1')).toBe('?a=1');
     expect(stripChatLinkSearch('')).toBe('');
+    // Keys are decoded as parse decodes them, so an encoded key cannot stay behind.
+    expect(stripChatLinkSearch('?%61ccount=3&conversatio%6E=42&a=1')).toBe('?a=1');
   });
 });
 
@@ -97,7 +99,7 @@ describe('the pending request', () => {
 
     expect(link.openChatFromNotification({ accountId: '3', conversationId: '42' })).toBe(true);
     const first = link.getPendingChatLink();
-    expect(first).toEqual({ accountId: 3, conversationId: 42 });
+    expect(first).toEqual({ accountId: 3, conversationId: 42, source: 'app' });
 
     // A newer tap replaces it; finishing the older one leaves the newer in place.
     link.openChatFromNotification({ accountId: 3, conversationId: 43 });
@@ -132,7 +134,8 @@ describe('takeChatLinkFromLocation (web)', () => {
     const replaceState = fakeWindow('?account=3&conversation=42&ref=push');
     const link = load();
     link.takeChatLinkFromLocation();
-    expect(link.getPendingChatLink()).toEqual({ accountId: 3, conversationId: 42 });
+    // From the address bar: untrusted, never switches by itself.
+    expect(link.getPendingChatLink()).toEqual({ accountId: 3, conversationId: 42, source: 'url' });
     expect(replaceState).toHaveBeenCalledWith(null, '', '/?ref=push');
   });
 
@@ -157,5 +160,70 @@ describe('takeChatLinkFromLocation (web)', () => {
     const link = load();
     expect(() => link.takeChatLinkFromLocation()).not.toThrow();
     expect(link.getPendingChatLink()).toBeNull();
+  });
+});
+
+describe('planChatLink', () => {
+  const { planChatLink } = load();
+  const accounts = [
+    { userId: 3, deviceToken: 'tok-3', displayName: 'Ann', label: 'ann@example.test' },
+    { userId: 4, deviceToken: 'tok-4', displayName: '', label: 'ben@example.test' },
+    // Linked on another device, never signed in here.
+    { userId: 5, deviceToken: '', displayName: 'Cy', label: 'cy@example.test' },
+  ];
+  const link = (accountId: number, source: 'app' | 'url') => ({ accountId, conversationId: 42, source });
+
+  test('the active account opens the chat, from anywhere', () => {
+    expect(planChatLink(link(3, 'url'), 3, accounts)).toEqual({ kind: 'open' });
+    expect(planChatLink(link(3, 'app'), 3, accounts)).toEqual({ kind: 'open' });
+  });
+
+  test('another saved account: an address asks, the app switches', () => {
+    expect(planChatLink(link(4, 'url'), 3, accounts)).toEqual({
+      kind: 'confirm',
+      accountName: 'ben@example.test',
+    });
+    expect(planChatLink(link(4, 'app'), 3, accounts)).toEqual({ kind: 'switch' });
+  });
+
+  test('an account not signed in on this device goes to the chat list', () => {
+    expect(planChatLink(link(99, 'url'), 3, accounts)).toEqual({ kind: 'list' });
+    expect(planChatLink(link(99, 'app'), 3, accounts)).toEqual({ kind: 'list' });
+    expect(planChatLink(link(5, 'app'), 3, accounts)).toEqual({ kind: 'list' });
+  });
+});
+
+describe('a switch a link started never removes the account', () => {
+  const { ApiError } = require('../src/api/client') as typeof import('../src/api/client');
+  const { forgetsAccountAfterFailedSwitch } =
+    require('../src/accounts/switchFailure') as typeof import('../src/accounts/switchFailure');
+  const refused = (status: number) => new ApiError({ code: 'X', message: 'x' }, status);
+
+  test.each([401, 403, 422])('refused with %p: kept with keepOnFailure', (status) => {
+    expect(forgetsAccountAfterFailedSwitch(refused(status), { keepOnFailure: true })).toBe(false);
+    // The account switcher keeps today's behaviour.
+    expect(forgetsAccountAfterFailedSwitch(refused(status))).toBe(true);
+  });
+
+  test('network, 429 and 5xx never remove it', () => {
+    expect(forgetsAccountAfterFailedSwitch(new Error('offline'))).toBe(false);
+    expect(forgetsAccountAfterFailedSwitch(refused(429))).toBe(false);
+    expect(forgetsAccountAfterFailedSwitch(refused(503))).toBe(false);
+  });
+});
+
+describe('expiry', () => {
+  test('a request not carried out in time is dropped, measured from when it was made', () => {
+    jest.useFakeTimers();
+    try {
+      const link = load();
+      link.openChatFromNotification({ accountId: 3, conversationId: 42 });
+      jest.advanceTimersByTime(link.CHAT_LINK_TIMEOUT_MS - 1);
+      expect(link.getPendingChatLink()).not.toBeNull();
+      jest.advanceTimersByTime(1);
+      expect(link.getPendingChatLink()).toBeNull();
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

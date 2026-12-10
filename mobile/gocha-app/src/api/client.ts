@@ -1,6 +1,6 @@
 import { TOKEN_ROTATION_SUPPORTED } from '../accounts/tokenRotationSupport';
 import { API_BASE_URL, API_PATHS } from '../config/api';
-import { deviceIdHeaders } from '../push/deviceId';
+import { DEVICE_ID_HEADER, deviceIdHeaders } from '../push/deviceId';
 
 export type BusinessListingSummary = {
   id: number;
@@ -526,6 +526,8 @@ export async function deletePushToken(deviceToken: string, deviceId: string): Pr
     headers: {
       Accept: 'application/json',
       'Content-Type': 'application/json',
+      // Header and body: some proxies drop the body of a DELETE.
+      [DEVICE_ID_HEADER]: deviceId,
       ...tokenAuthHeaders(deviceToken),
     },
     body: JSON.stringify({ deviceId }),

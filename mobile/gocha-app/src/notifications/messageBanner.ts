@@ -28,7 +28,7 @@ export type BannerChat = Pick<
 
 export type MessageBannerDecision =
   | { kind: 'suppress' }
-  /** Hidden or locked chat, previews off, or the chat is not known yet. */
+  /** Hidden or locked chat, previews off, chat or settings not known yet. */
   | { kind: 'generic' }
   | { kind: 'show'; title: string; body: string };
 
@@ -57,6 +57,8 @@ export function decideMessageBanner(input: {
   /** The chat is in a list the user muted on this device. */
   mutedByList?: boolean;
   settings: { messages: boolean; previews: boolean };
+  /** False until the account's saved settings are known: `previews` may really be off. */
+  settingsLoaded: boolean;
   now: number;
 }): MessageBannerDecision {
   const { notice, chat, settings } = input;
@@ -73,7 +75,14 @@ export function decideMessageBanner(input: {
     return { kind: 'suppress' };
   }
   // Nothing about a hidden or locked chat is shown: not its name, not the text.
-  if (!chat || chat.hidden || chat.locked || !settings.previews || !chat.name.trim()) {
+  if (
+    !chat ||
+    chat.hidden ||
+    chat.locked ||
+    !input.settingsLoaded ||
+    !settings.previews ||
+    !chat.name.trim()
+  ) {
     return { kind: 'generic' };
   }
   const preview = shorten(notice.preview);

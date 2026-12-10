@@ -4,13 +4,23 @@
  * web the link a web push opens, `/?account=<id>&conversation=<id>`
  * (docs/design/push.md, section 7).
  *
- * This file only validates and holds the request. `ChatLinkRouter` carries it
- * out once the app can: it switches to the account if that account is signed
- * in on this device, then opens the chat, asking for the PIN of a locked or
- * hidden chat. It never signs anyone out and never adds an account.
+ * This file validates and holds the request and decides what to do with it
+ * (`planChatLink`). `ChatLinkRouter` carries it out once the app can. Nothing
+ * here signs anyone out, adds an account or removes one.
  */
 
 export type ChatLinkTarget = { accountId: number; conversationId: number };
+
+/**
+ * `app`: raised inside the app (notification tap, in-app banner). `url`: read
+ * from the address bar, so anyone could have crafted it.
+ */
+export type ChatLinkSource = 'app' | 'url';
+
+export type PendingChatLink = ChatLinkTarget & { source: ChatLinkSource };
+
+/** A request that cannot be carried out by then (account never loads, onboarding) is dropped. */
+export const CHAT_LINK_TIMEOUT_MS = 20_000;
 
 const ACCOUNT_PARAM = 'account';
 const CONVERSATION_PARAM = 'conversation';
@@ -74,17 +84,56 @@ export function stripChatLinkSearch(search: string): string {
       if (!part) {
         return false;
       }
-      const key = part.split('=')[0];
+      const [key] = splitQuery(part)[0];
       return key !== ACCOUNT_PARAM && key !== CONVERSATION_PARAM;
     });
   return kept.length > 0 ? `?${kept.join('&')}` : '';
 }
 
-let pending: ChatLinkTarget | null = null;
+export type ChatLinkPlan =
+  /** The account is the active one: open the chat (lock and PIN rules apply). */
+  | { kind: 'open' }
+  /** Another account saved on this device, from inside the app: switch, then open. */
+  | { kind: 'switch' }
+  /** Another saved account, from an address: ask before switching. */
+  | { kind: 'confirm'; accountName: string }
+  /** The account is not signed in on this device: show the chat list, nothing else. */
+  | { kind: 'list' };
+
+export function planChatLink(
+  link: PendingChatLink,
+  activeAccountId: number | null,
+  accounts: ReadonlyArray<{ userId: number; deviceToken: string; displayName: string; label: string }>,
+): ChatLinkPlan {
+  if (link.accountId === activeAccountId) {
+    return { kind: 'open' };
+  }
+  const account = accounts.find(
+    (entry) => entry.userId === link.accountId && Boolean(entry.deviceToken),
+  );
+  if (!account) {
+    return { kind: 'list' };
+  }
+  if (link.source === 'url') {
+    return { kind: 'confirm', accountName: account.displayName || account.label };
+  }
+  return { kind: 'switch' };
+}
+
+let pending: PendingChatLink | null = null;
+let expiry: ReturnType<typeof setTimeout> | null = null;
 const listeners = new Set<() => void>();
 
-function setPending(next: ChatLinkTarget | null): void {
+function setPending(next: PendingChatLink | null): void {
   pending = next;
+  // The clock belongs to the request, not to whoever is showing it.
+  if (expiry) {
+    clearTimeout(expiry);
+    expiry = null;
+  }
+  if (next) {
+    expiry = setTimeout(() => finishChatLink(next), CHAT_LINK_TIMEOUT_MS);
+  }
   listeners.forEach((listener) => listener());
 }
 
@@ -101,16 +150,16 @@ export function openChatFromNotification(target: {
   if (!parsed) {
     return false;
   }
-  setPending(parsed);
+  setPending({ ...parsed, source: 'app' });
   return true;
 }
 
-export function getPendingChatLink(): ChatLinkTarget | null {
+export function getPendingChatLink(): PendingChatLink | null {
   return pending;
 }
 
 /** Drops the request, unless a newer one replaced it meanwhile. */
-export function finishChatLink(target: ChatLinkTarget): void {
+export function finishChatLink(target: PendingChatLink): void {
   if (pending === target) {
     setPending(null);
   }
@@ -140,7 +189,7 @@ export function takeChatLinkFromLocation(): void {
       window.history.replaceState(window.history.state, '', `${pathname}${cleaned}${hash}`);
     }
     if (target) {
-      setPending(target);
+      setPending({ ...target, source: 'url' });
     }
   } catch {
     // A malformed address must not stop the app.
