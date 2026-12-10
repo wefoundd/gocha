@@ -14,12 +14,17 @@ return [
     | Supported: "reverb", "pusher", "ably", "redis", "log", "null"
     |
     | The log driver writes every event payload, including message text, to
-    | laravel.log. That is fine locally and never acceptable in production,
-    | so production falls back to "null" until Reverb is configured.
+    | laravel.log. That is fine on a developer machine and never acceptable
+    | anywhere else (production, staging), so every environment other than
+    | local and testing falls back to "null" until Reverb is configured.
+    |
+    | Hard gate (docs/design/realtime.md, section 7): only set "reverb" once
+    | QUEUE_CONNECTION is no longer "sync". With a sync queue every event is
+    | published inside the request that caused it.
     |
     */
 
-    'default' => (env('APP_ENV') === 'production' && env('BROADCAST_DRIVER') === 'log')
+    'default' => (env('BROADCAST_DRIVER') === 'log' && ! in_array(env('APP_ENV', 'production'), ['local', 'testing'], true))
         ? 'null'
         : env('BROADCAST_DRIVER', 'null'),
 

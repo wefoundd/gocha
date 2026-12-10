@@ -84,9 +84,14 @@ return [
                     'scheme' => env('REVERB_SCHEME', 'http'),
                     'useTLS' => env('REVERB_SCHEME', 'http') === 'https',
                 ],
+                // Reverb compares the host of the Origin header, so list hosts, not URLs.
+                // Production only accepts the app's own host unless the env says otherwise.
                 'allowed_origins' => array_values(array_filter(array_map(
                     'trim',
-                    explode(',', (string) env('REVERB_ALLOWED_ORIGINS', '*')),
+                    explode(',', (string) env(
+                        'REVERB_ALLOWED_ORIGINS',
+                        env('APP_ENV', 'production') === 'production' ? 'app.gocha.ai' : '*',
+                    )),
                 ))),
                 'ping_interval' => env('REVERB_APP_PING_INTERVAL', 60),
                 'activity_timeout' => env('REVERB_APP_ACTIVITY_TIMEOUT', 30),

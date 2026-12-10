@@ -14,41 +14,96 @@ use App\Models\User;
 use App\Models\UserBlock;
 use App\Support\MessageType;
 use Closure;
+use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Throwable;
 
 /**
  * Decides who hears about a chat change and sends the realtime events
- * (docs/design/realtime.md). Events go out after the surrounding transaction
- * commits, and a failure here never fails the request that caused it.
+ * (docs/design/realtime.md). Every event goes to private user channels, and
+ * the audience is worked out here, on the server, each time: someone who was
+ * removed or blocked stops receiving at once. Events go out after the
+ * surrounding transaction commits, and a failure here never fails the request
+ * that caused it.
+ *
+ * Bound as a scoped singleton (AppServiceProvider) so collect() can gather
+ * the messages of one request.
  */
 class ChatRealtime
 {
     public const TYPING_TTL_SECONDS = 6;
 
-    public function __construct(private readonly MessagePayloadFactory $payloads) {}
+    /**
+     * Tests rethrow so a bug in event building is not hidden. Production reports
+     * and carries on. A test can switch this off to prove the isolation.
+     */
+    public bool $rethrowFailures;
+
+    /** @var list<Message>|null Messages gathered while collect() is running. */
+    private ?array $collected = null;
+
+    public function __construct(private readonly MessagePayloadFactory $payloads)
+    {
+        $this->rethrowFailures = app()->runningUnitTests();
+    }
 
     public function messageCreated(Message $message): void
     {
-        $this->afterCommit(function () use ($message) {
-            $this->sendMessageEvent($message, fn (array $userIds, array $payload) => new MessageCreated($userIds, [
-                'conversationId' => (int) $message->conversation_id,
-                'sequence' => $message->sequence,
-                'message' => $payload,
-            ]));
-        });
+        if ($this->collected !== null) {
+            $this->collected[] = $message;
+
+            return;
+        }
+
+        $this->afterCommit(fn () => $this->sendCreated([$message]));
+    }
+
+    /**
+     * Gather every message created inside $work and announce them together, so
+     * a send that creates many messages (a broadcast list) loads conversations,
+     * participants and blocks once instead of once per message.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $work
+     * @return T
+     */
+    public function collect(Closure $work): mixed
+    {
+        if ($this->collected !== null) {
+            return $work();
+        }
+
+        $this->collected = [];
+        try {
+            $result = $work();
+        } finally {
+            $messages = $this->collected;
+            $this->collected = null;
+        }
+
+        if ($messages !== []) {
+            $this->afterCommit(fn () => $this->sendCreated($messages));
+        }
+
+        return $result;
     }
 
     public function messageUpdated(Message $message, string $reason = 'post'): void
     {
         $this->afterCommit(function () use ($message, $reason) {
+            // A message deleted for everyone is gone for good: never send it again.
+            if (Message::query()->whereKey($message->id)->whereNotNull('deleted_at')->exists()) {
+                return;
+            }
+
             // People who deleted the message for themselves must not get it back.
             $hiddenFor = $message->hides()->pluck('user_id')->map(fn ($id) => (int) $id)->all();
 
-            $this->sendMessageEvent(
-                $message,
-                fn (array $userIds, array $payload) => new MessageUpdated($userIds, [
+            $this->sendMessageEvents(
+                [$message],
+                fn (Message $message, array $userIds, array $payload) => new MessageUpdated($userIds, [
                     'conversationId' => (int) $message->conversation_id,
                     'sequence' => $message->sequence,
                     'reason' => $reason,
@@ -68,7 +123,7 @@ class ChatRealtime
             // "me" only concerns the actor's own devices. "everyone" reaches every listing
             // user, blocked or not: anyone who may hold the message must drop it.
             $userIds = $scope === 'everyone'
-                ? $this->audience($conversation)->map(fn (User $user) => (int) $user->id)->values()->all()
+                ? $this->audience($conversation->loadMissing('participants'))->map(fn (User $user) => (int) $user->id)->all()
                 : [(int) $actor->id];
 
             if ($userIds === []) {
@@ -103,7 +158,7 @@ class ChatRealtime
         $this->afterCommit(function () use ($conversation, $reason, $onlyUserIds) {
             $userIds = $onlyUserIds !== null
                 ? array_values(array_unique(array_map('intval', $onlyUserIds)))
-                : $this->audience($conversation)->map(fn (User $user) => (int) $user->id)->values()->all();
+                : $this->audience($conversation->loadMissing('participants'))->map(fn (User $user) => (int) $user->id)->all();
 
             if ($userIds === []) {
                 return;
@@ -119,15 +174,12 @@ class ChatRealtime
     public function typing(Conversation $conversation, User $user, bool $typing): void
     {
         $this->afterCommit(function () use ($conversation, $user, $typing) {
-            if ($conversation->isDirectMessage()) {
-                $conversation->loadMissing('participants');
-                $other = $conversation->otherParticipant($user);
-                if ($other !== null && in_array((int) $other->id, $this->hiddenFor((int) $user->id), true)) {
-                    return;
-                }
+            $userIds = $this->othersFor($conversation->loadMissing('participants'), $user);
+            if ($userIds === []) {
+                return;
             }
 
-            event(new UserTyping((int) $conversation->id, [
+            event(new UserTyping($userIds, [
                 'conversationId' => (int) $conversation->id,
                 'userId' => (int) $user->id,
                 'name' => $user->chatDisplayName(),
@@ -138,79 +190,155 @@ class ChatRealtime
     }
 
     /**
+     * Tell the other members that $by has received or read messages.
+     *
      * @param  'delivered'|'read'  $kind
+     * @param  array<int, int>  $upToSequenceByConversation  conversation id => highest sequence covered
      */
-    public function receipt(int $conversationId, string $kind, User $by, int $upToSequence): void
+    public function receipts(string $kind, User $by, array $upToSequenceByConversation): void
     {
-        $this->afterCommit(function () use ($conversationId, $kind, $by, $upToSequence) {
-            event(new ReceiptUpdated($conversationId, [
-                'conversationId' => $conversationId,
-                'kind' => $kind,
-                'byUserId' => (int) $by->id,
-                'upToSequence' => $upToSequence,
-                'at' => now()->toIso8601String(),
-            ]));
+        if ($upToSequenceByConversation === []) {
+            return;
+        }
+
+        $this->afterCommit(function () use ($kind, $by, $upToSequenceByConversation) {
+            $conversations = Conversation::query()
+                ->with('participants')
+                ->whereIn('id', array_keys($upToSequenceByConversation))
+                ->get();
+            $hidden = UserBlock::hiddenUserIdsFor((int) $by->id);
+            $at = now()->toIso8601String();
+
+            foreach ($conversations as $conversation) {
+                $userIds = $this->othersFor($conversation, $by, $hidden);
+                if ($userIds === []) {
+                    continue;
+                }
+
+                event(new ReceiptUpdated($userIds, [
+                    'conversationId' => (int) $conversation->id,
+                    'kind' => $kind,
+                    'byUserId' => (int) $by->id,
+                    'upToSequence' => (int) $upToSequenceByConversation[$conversation->id],
+                    'at' => $at,
+                ]));
+            }
         });
     }
 
     /**
-     * Build the message for each recipient and send one event per distinct payload.
+     * @param  list<Message>  $messages
+     */
+    private function sendCreated(array $messages): void
+    {
+        $this->sendMessageEvents(
+            $messages,
+            fn (Message $message, array $userIds, array $payload) => new MessageCreated($userIds, [
+                'conversationId' => (int) $message->conversation_id,
+                'sequence' => $message->sequence,
+                'message' => $payload,
+            ]),
+        );
+    }
+
+    /**
+     * Build each message for each recipient and send one event per distinct payload.
+     * Conversations, participants, senders and blocks are loaded once for the whole
+     * batch, and building a payload runs no queries.
      *
-     * @param  Closure(list<int>, array<string, mixed>): object  $makeEvent
+     * @param  list<Message>  $messages
+     * @param  Closure(Message, list<int>, array<string, mixed>): object  $makeEvent
      * @param  list<int>  $skipUserIds
      */
-    private function sendMessageEvent(Message $message, Closure $makeEvent, array $skipUserIds = []): void
+    private function sendMessageEvents(array $messages, Closure $makeEvent, array $skipUserIds = []): void
     {
-        $conversation = Conversation::query()->with('participants')->find($message->conversation_id);
-        if (! $conversation) {
+        $messages = array_values(array_filter($messages, fn (Message $message) => $message->deleted_at === null));
+        if ($messages === []) {
             return;
         }
 
-        // Loaded once here so building the payload per recipient runs no queries.
-        $message->loadMissing('sender');
-        if (MessageType::isInteractive((string) $message->type)) {
-            $message->loadMissing('responses.user');
+        $conversations = Conversation::query()
+            ->with('participants')
+            ->whereIn('id', array_values(array_unique(array_map(fn (Message $message) => (int) $message->conversation_id, $messages))))
+            ->get()
+            ->keyBy('id');
+
+        $batch = new EloquentCollection($messages);
+        $batch->loadMissing('sender');
+        (new EloquentCollection(array_filter(
+            $messages,
+            fn (Message $message) => MessageType::isInteractive((string) $message->type),
+        )))->loadMissing('responses.user');
+
+        // Only posts have responses. Marking the others as loaded (and empty) keeps the
+        // payload builder from asking the database once per message.
+        foreach ($messages as $message) {
+            if (! $message->relationLoaded('responses')) {
+                $message->setRelation('responses', new EloquentCollection);
+            }
         }
 
-        // Same rule as the unread bump: a block in either direction means no delivery.
-        $skip = array_merge($skipUserIds, $this->hiddenFor((int) $message->sender_user_id));
+        $hiddenBySender = [];
 
-        $groups = [];
-        foreach ($this->audience($conversation) as $viewer) {
-            if (in_array((int) $viewer->id, $skip, true)) {
+        foreach ($messages as $message) {
+            $conversation = $conversations->get((int) $message->conversation_id);
+            if (! $conversation) {
                 continue;
             }
 
-            $payload = $this->payloads->make($message, $viewer, null, true);
-            $key = md5((string) json_encode($payload));
-            $groups[$key] ??= ['userIds' => [], 'payload' => $payload];
-            $groups[$key]['userIds'][] = (int) $viewer->id;
-        }
+            // Same rule as the unread bump: a block in either direction means no delivery.
+            $senderId = (int) $message->sender_user_id;
+            $hiddenBySender[$senderId] ??= UserBlock::hiddenUserIdsFor($senderId);
+            $skip = array_merge($skipUserIds, $hiddenBySender[$senderId]);
 
-        foreach ($groups as $group) {
-            event($makeEvent($group['userIds'], $group['payload']));
+            $groups = [];
+            foreach ($this->audience($conversation) as $viewer) {
+                if (in_array((int) $viewer->id, $skip, true)) {
+                    continue;
+                }
+
+                $payload = $this->payloads->make($message, $viewer, null, true);
+                $key = md5((string) json_encode($payload));
+                $groups[$key] ??= ['userIds' => [], 'payload' => $payload];
+                $groups[$key]['userIds'][] = (int) $viewer->id;
+            }
+
+            foreach ($groups as $group) {
+                event($makeEvent($message, $group['userIds'], $group['payload']));
+            }
         }
     }
 
     /**
      * Users who can list the conversation: its participants, or only the owner
-     * for a broadcast list. Mirrors Conversation::allowsParticipant().
+     * for a broadcast list. Mirrors Conversation::allowsParticipant(). Expects
+     * participants to be freshly loaded by the caller.
      *
      * @return Collection<int, User>
      */
     private function audience(Conversation $conversation): Collection
     {
-        $conversation->loadMissing('participants');
-
         return $conversation->participants
             ->filter(fn (User $user) => ! $conversation->isBroadcast() || $conversation->isBroadcastOwner($user))
             ->values();
     }
 
-    /** @return list<int> */
-    private function hiddenFor(int $userId): array
+    /**
+     * The audience of something $actor did, without the actor and without anyone
+     * blocked in either direction.
+     *
+     * @param  list<int>|null  $hidden  the actor's hidden ids when already known
+     * @return list<int>
+     */
+    private function othersFor(Conversation $conversation, User $actor, ?array $hidden = null): array
     {
-        return UserBlock::hiddenUserIdsFor($userId);
+        $hidden ??= UserBlock::hiddenUserIdsFor((int) $actor->id);
+
+        return $this->audience($conversation)
+            ->map(fn (User $user) => (int) $user->id)
+            ->reject(fn (int $id) => $id === (int) $actor->id || in_array($id, $hidden, true))
+            ->values()
+            ->all();
     }
 
     private function afterCommit(Closure $work): void
@@ -219,7 +347,7 @@ class ChatRealtime
             try {
                 $work();
             } catch (Throwable $e) {
-                if (app()->runningUnitTests()) {
+                if ($this->rethrowFailures) {
                     throw $e;
                 }
 
