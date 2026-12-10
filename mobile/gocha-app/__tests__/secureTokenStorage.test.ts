@@ -7,7 +7,13 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
  */
 
 const keychain = require('react-native-keychain').__mock as {
-  state: { failWrites: boolean; failReads: boolean; writes: number; store: Map<string, unknown> };
+  state: {
+    failWrites: boolean;
+    failReads: boolean;
+    hangReads: boolean;
+    writes: number;
+    store: Map<string, unknown>;
+  };
   reset: () => void;
   valueFor: (key: string) => string | null;
 };
@@ -25,6 +31,9 @@ const account = {
   primaryLoginChannel: 'email',
 };
 const second = { ...account, userId: 9, label: 'bob@example.com', deviceToken: 'device-token-9' };
+
+// Launches with an unreadable keychain wait through the read retries.
+jest.setTimeout(30_000);
 
 function flush(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 10));
@@ -136,21 +145,162 @@ test('a write the keychain refuses still survives a restart', async () => {
   expect(await AsyncStorage.getItem(FALLBACK_KEY)).toBeNull();
 });
 
-test('an unreadable keychain deletes nothing', async () => {
-  await launch((store) => {
-    store.writeStoredAccounts([account]);
+describe('a keychain that cannot be read is "unknown", not "signed out"', () => {
+  const again = { ...account, deviceToken: 'device-token-7-new' };
+
+  async function saveTwoAccounts(): Promise<void> {
+    await launch((store) => {
+      store.writeStoredAccounts([account, second]);
+      store.writeActiveAccountId(7);
+    });
+  }
+
+  test('a read error is reported as unread and nothing is deleted', async () => {
+    await saveTwoAccounts();
+
+    keychain.state.failReads = true;
+    await launch((store) => {
+      expect(store.readStoredAccounts()).toEqual([]);
+      expect(store.isStoredAccountsUnread()).toBe(true);
+    });
+    expect(JSON.parse(keychain.valueFor(ACCOUNTS_KEY) ?? 'null')).toEqual([account, second]);
+
+    keychain.state.failReads = false;
+    await launch((store) => {
+      expect(store.isStoredAccountsUnread()).toBe(false);
+      expect(store.readStoredAccounts()).toEqual([account, second]);
+    });
   });
 
-  keychain.state.failReads = true;
-  await launch((store) => {
-    expect(store.readStoredAccounts()).toEqual([]);
+  test('a real empty keychain is not unread', async () => {
+    await launch((store) => {
+      expect(store.readStoredAccounts()).toEqual([]);
+      expect(store.isStoredAccountsUnread()).toBe(false);
+    });
   });
 
-  // The saved session is still there once the keychain answers again.
-  keychain.state.failReads = false;
-  await launch((store) => {
-    expect(store.readStoredAccounts()).toEqual([account]);
+  test('the accounts appear as soon as a retry can read them', async () => {
+    await saveTwoAccounts();
+
+    keychain.state.failReads = true;
+    await launch(async (store) => {
+      const recovered = jest.fn();
+      store.subscribeToRecoveredAccounts(recovered);
+
+      await expect(store.retryStoredAccountsRead()).resolves.toBe(false);
+      expect(store.readStoredAccounts()).toEqual([]);
+      expect(recovered).not.toHaveBeenCalled();
+
+      keychain.state.failReads = false;
+      await expect(store.retryStoredAccountsRead()).resolves.toBe(true);
+
+      expect(store.isStoredAccountsUnread()).toBe(false);
+      expect(store.readStoredAccounts()).toEqual([account, second]);
+      expect(store.readActiveAccountId()).toBe(7);
+      expect(recovered).toHaveBeenCalledTimes(1);
+    });
   });
+
+  test('signing in again while unread does not overwrite the other accounts', async () => {
+    await saveTwoAccounts();
+
+    keychain.state.failReads = true;
+    await launch(async (store) => {
+      // The app shows the sign-in screen and the user signs in to one account.
+      store.writeStoredAccounts([again]);
+      await flush();
+      expect(JSON.parse(keychain.valueFor(ACCOUNTS_KEY) ?? 'null')).toEqual([account, second]);
+
+      keychain.state.failReads = false;
+      await expect(store.retryStoredAccountsRead()).resolves.toBe(true);
+
+      // The new token for account 7, and account 9 is back.
+      expect(store.readStoredAccounts()).toEqual([again, second]);
+    });
+
+    expect(JSON.parse(keychain.valueFor(ACCOUNTS_KEY) ?? 'null')).toEqual([again, second]);
+    expect(await AsyncStorage.getItem(FALLBACK_KEY)).toBeNull();
+  });
+
+  test('a sign-in made while unread is merged at the next launch too', async () => {
+    await saveTwoAccounts();
+
+    keychain.state.failReads = true;
+    await launch((store) => {
+      store.writeStoredAccounts([again]);
+    });
+    expect(JSON.parse(keychain.valueFor(ACCOUNTS_KEY) ?? 'null')).toEqual([account, second]);
+
+    // Still signed in when the keychain stays unreadable...
+    await launch((store) => {
+      expect(store.readStoredAccounts()).toEqual([again]);
+      expect(store.isStoredAccountsUnread()).toBe(true);
+    });
+
+    // ...and complete again once it answers.
+    keychain.state.failReads = false;
+    await launch((store) => {
+      expect(store.readStoredAccounts()).toEqual([again, second]);
+    });
+    expect(JSON.parse(keychain.valueFor(ACCOUNTS_KEY) ?? 'null')).toEqual([again, second]);
+  });
+
+  test('the first write after the keychain recovers keeps what it holds', async () => {
+    await saveTwoAccounts();
+
+    keychain.state.failReads = true;
+    await launch(async (store) => {
+      keychain.state.failReads = false;
+      store.writeStoredAccounts([again]);
+      await flush();
+
+      expect(store.isStoredAccountsUnread()).toBe(false);
+      expect(store.readStoredAccounts()).toEqual([again, second]);
+    });
+    expect(JSON.parse(keychain.valueFor(ACCOUNTS_KEY) ?? 'null')).toEqual([again, second]);
+  });
+
+  test('a keychain that never answers is unread, and hydration still finishes', async () => {
+    await saveTwoAccounts();
+
+    keychain.state.hangReads = true;
+    jest.useFakeTimers();
+    try {
+      await jest.isolateModulesAsync(async () => {
+        jest.doMock('@react-native-async-storage/async-storage', () => ({
+          __esModule: true,
+          default: AsyncStorage,
+        }));
+        const store = require('../src/accounts/accountStore');
+        const hydration = store.hydrateStoredAccounts();
+        await jest.advanceTimersByTimeAsync(15_000);
+        await hydration;
+
+        expect(store.isStoredAccountsUnread()).toBe(true);
+        expect(store.readStoredAccounts()).toEqual([]);
+      });
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(JSON.parse(keychain.valueFor(ACCOUNTS_KEY) ?? 'null')).toEqual([account, second]);
+  });
+});
+
+test('a session written by an older build after this one is kept, with the other accounts', async () => {
+  await launch((store) => {
+    store.writeStoredAccounts([account, second]);
+  });
+
+  // The user went back to a build that only knows AsyncStorage and signed in there.
+  const fromOlderBuild = { ...account, deviceToken: 'device-token-7-older-build' };
+  await AsyncStorage.setItem(ACCOUNTS_KEY, JSON.stringify([fromOlderBuild]));
+
+  await launch((store) => {
+    expect(store.readStoredAccounts()).toEqual([fromOlderBuild, second]);
+  });
+
+  expect(JSON.parse(keychain.valueFor(ACCOUNTS_KEY) ?? 'null')).toEqual([fromOlderBuild, second]);
+  expect(await AsyncStorage.getItem(ACCOUNTS_KEY)).toBeNull();
 });
 
 test('signing out removes the accounts from the keychain and from plain storage', async () => {

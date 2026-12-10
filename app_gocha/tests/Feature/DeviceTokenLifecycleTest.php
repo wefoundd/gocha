@@ -289,4 +289,110 @@ class DeviceTokenLifecycleTest extends TestCase
 
         $this->assertSame(0, $user->tokens()->count());
     }
+
+    public function test_a_retired_token_does_not_get_its_long_expiry_back_from_a_stale_model(): void
+    {
+        $user = User::factory()->create();
+        $token = $this->expiringToken($user);
+
+        $this->travel(2)->days();
+
+        // Loaded by one request before a parallel request retired the token.
+        $stale = PersonalAccessToken::findToken($token);
+        $graceEnd = now()->addMinutes(10);
+        PersonalAccessToken::query()->whereKey($stale->getKey())->update([
+            'rotated_at' => now(),
+            'expires_at' => $graceEnd,
+        ]);
+
+        app(DeviceTokenService::class)->recordUse($stale);
+
+        $this->assertEqualsWithDelta(
+            $graceEnd->timestamp,
+            PersonalAccessToken::findToken($token)->expires_at->timestamp,
+            2,
+        );
+
+        $this->travel(11)->minutes();
+        $this->newBuild('GET', '/api/me', $token)->assertUnauthorized();
+    }
+
+    public function test_rotation_keeps_at_most_one_unconfirmed_successor(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->legacyToken($user);
+
+        $first = $this->newBuild('POST', '/api/auth/token/rotate', $old)->json('deviceToken');
+        $second = $this->newBuild('POST', '/api/auth/token/rotate', $old)->json('deviceToken');
+
+        $this->assertNull(PersonalAccessToken::findToken($first));
+        $this->assertNotNull(PersonalAccessToken::findToken($second));
+        $this->assertSame(2, $user->tokens()->count());
+    }
+
+    public function test_unused_sibling_successors_die_when_one_successor_is_confirmed(): void
+    {
+        $user = User::factory()->create();
+        $service = app(DeviceTokenService::class);
+        $old = $this->legacyToken($user);
+        $oldModel = PersonalAccessToken::findToken($old);
+
+        // Two successors of one token, as two holders of it (the device and
+        // someone who copied the token) could each obtain through a switch.
+        $mine = $service->issue($user, null, $oldModel)->plainTextToken;
+        $theirs = $service->issue($user, null, $oldModel)->plainTextToken;
+
+        $this->shippedBuild('GET', '/api/me', $mine)->assertOk();
+
+        $this->assertNull(PersonalAccessToken::findToken($theirs));
+        $this->shippedBuild('GET', '/api/me', $theirs)->assertUnauthorized();
+        $this->shippedBuild('GET', '/api/me', $mine)->assertOk();
+    }
+
+    public function test_sign_out_revokes_unused_siblings_but_not_a_successor_in_use(): void
+    {
+        $user = User::factory()->create();
+        $service = app(DeviceTokenService::class);
+
+        $old = $this->legacyToken($user);
+        $oldModel = PersonalAccessToken::findToken($old);
+        $mine = $service->issue($user, null, $oldModel)->plainTextToken;
+        $sibling = $service->issue($user, null, $oldModel)->plainTextToken;
+
+        $service->revokeCurrent($mine);
+
+        $this->assertNull(PersonalAccessToken::findToken($mine));
+        $this->assertNull(PersonalAccessToken::findToken($sibling));
+        $this->assertNull(PersonalAccessToken::findToken($old));
+
+        // A successor that is in use belongs to a live session: revoking the
+        // retired token it replaced must not take it down.
+        $old = $this->legacyToken($user);
+        $inUse = $service->issue($user, null, PersonalAccessToken::findToken($old))->plainTextToken;
+        $this->shippedBuild('GET', '/api/me', $inUse)->assertOk();
+
+        $service->revokeCurrent($old);
+
+        $this->assertNull(PersonalAccessToken::findToken($old));
+        $this->shippedBuild('GET', '/api/me', $inUse)->assertOk();
+    }
+
+    public function test_rotation_kill_switch_stops_hints_and_rotation_but_not_sliding(): void
+    {
+        config(['gocha.auth.device_tokens.rotation_enabled' => false]);
+
+        $user = User::factory()->create();
+        $legacy = $this->legacyToken($user);
+        $expiring = $this->expiringToken($user);
+
+        $this->newBuild('GET', '/api/me', $legacy)->assertOk()->assertHeaderMissing(self::HINT);
+        $this->newBuild('POST', '/api/auth/token/rotate', $legacy)->assertOk()->assertJsonPath('rotated', false);
+
+        $this->travel(100)->days();
+        $this->newBuild('GET', '/api/me', $expiring)->assertOk()->assertHeaderMissing(self::HINT);
+        $this->travel(100)->days();
+        $this->newBuild('GET', '/api/me', $expiring)->assertOk();
+        $this->newBuild('GET', '/api/me', $legacy)->assertOk();
+        $this->assertSame(2, $user->tokens()->count());
+    }
 }

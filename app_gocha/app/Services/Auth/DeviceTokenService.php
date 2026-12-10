@@ -105,6 +105,14 @@ class DeviceTokenService
                     'expires_at' => $now->copy()->addMinutes($this->graceMinutes()),
                 ]);
 
+            // Successors of the same token that nobody used are not ours: a
+            // lost response, or someone else holding the old token.
+            PersonalAccessToken::query()
+                ->where('rotated_from_id', $accessToken->rotated_from_id)
+                ->whereKeyNot($accessToken->getKey())
+                ->whereNull('last_used_at')
+                ->delete();
+
             $accessToken->forceFill(['last_used_at' => $now])->save();
         }
 
@@ -113,7 +121,14 @@ class DeviceTokenService
 
             // One write a day is enough for a window measured in months.
             if ($accessToken->expires_at->lt($slidTo->copy()->subDay())) {
-                $accessToken->forceFill(['expires_at' => $slidTo])->save();
+                // Decided in the database, not from this (possibly stale)
+                // model: a token retired by a parallel request must keep its
+                // short grace expiry.
+                PersonalAccessToken::query()
+                    ->whereKey($accessToken->getKey())
+                    ->whereNull('rotated_at')
+                    ->whereNotNull('expires_at')
+                    ->update(['expires_at' => $slidTo]);
             }
         }
     }
@@ -124,6 +139,10 @@ class DeviceTokenService
      */
     public function needsRotation(PersonalAccessToken $accessToken): bool
     {
+        if (! $this->rotationEnabled()) {
+            return false;
+        }
+
         if (! $this->isDeviceToken($accessToken) || $accessToken->rotated_at !== null) {
             return false;
         }
@@ -139,6 +158,11 @@ class DeviceTokenService
     /**
      * Issues the successor of a token that is due. The current token stays
      * fully valid until the successor is first used. Null when not due.
+     *
+     * A token has at most one unconfirmed successor from rotation: an earlier
+     * one that was never used is replaced, so retries cannot pile up
+     * credentials. (Clients rotate one at a time and only tokens they still
+     * hold, so the replaced one is never a token in use.)
      */
     public function rotate(PersonalAccessToken $current): ?NewAccessToken
     {
@@ -147,13 +171,18 @@ class DeviceTokenService
             return null;
         }
 
+        PersonalAccessToken::query()
+            ->where('rotated_from_id', $current->getKey())
+            ->whereNull('last_used_at')
+            ->delete();
+
         return $this->create($user, true, $current);
     }
 
     /**
-     * Explicit sign-out: deletes the token together with a predecessor it has
-     * not confirmed yet and any successors nobody used, so no sibling
-     * credential outlives the sign-out.
+     * Explicit sign-out: deletes the token, the token it replaced, and every
+     * successor of either that nobody used yet (its own unused successors and
+     * its unused siblings), so no unconfirmed credential outlives the sign-out.
      */
     public function revokeCurrent(?string $plainTextToken): void
     {
@@ -171,12 +200,15 @@ class DeviceTokenService
             return;
         }
 
+        $family = array_values(array_filter([$accessToken->getKey(), $accessToken->rotated_from_id]));
+
         PersonalAccessToken::query()
-            ->where('rotated_from_id', $accessToken->getKey())
+            ->whereIn('rotated_from_id', $family)
+            ->whereNull('last_used_at')
             ->delete();
 
         PersonalAccessToken::query()
-            ->whereIn('id', array_filter([$accessToken->getKey(), $accessToken->rotated_from_id]))
+            ->whereIn('id', $family)
             ->delete();
     }
 
@@ -225,6 +257,12 @@ class DeviceTokenService
     private function isDeviceToken(PersonalAccessToken $accessToken): bool
     {
         return str_starts_with((string) $accessToken->name, 'device:');
+    }
+
+    /** Server kill switch for rotation. Sliding expiry is not affected. */
+    private function rotationEnabled(): bool
+    {
+        return (bool) config('gocha.auth.device_tokens.rotation_enabled', true);
     }
 
     private function idleDays(): int

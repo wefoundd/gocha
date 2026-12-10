@@ -4,6 +4,8 @@ Scope: Sanctum device tokens (`device:<uuid>`), native token storage, `/auth/swi
 
 Rule above all others (`.cursor/rules/auth-session-stability.mdc`): only a confirmed 401/419 from `/api/me` or an explicit sign-out ends a session. Nothing here may sign a user out because of a lost response, 429, 5xx, timeout, storage error or a race.
 
+Owner decisions (approved, relayed by the lead engineer on 2026-12-10): switching to a linked account requires that account's device token, with the `GOCHA_SWITCH_REQUIRES_DEVICE_TOKEN` kill switch kept; new builds are signed out after 180 idle days; Keychain items survive an uninstall and are `ThisDeviceOnly`.
+
 ## 1. Who takes part
 
 | Client | Sends `X-Gocha-Token-Rotation: 1` | Token it holds | Result |
@@ -36,11 +38,16 @@ Why a dedicated endpoint and confirm-on-first-use, instead of handing a new toke
 
 - **Lost response** (timeout, network drop, app killed, disk write failed): the client still holds the old token and it is still fully valid, because nobody used the successor. The client rotates again later. The orphan successor was never seen by anyone and expires by itself.
 - **Parallel requests**: requests already in flight with the old token finish inside the grace period. The client runs one rotation at a time per token (single flight) and waits 5 minutes after a failure, so there is no chain of competing successors.
+- **One unconfirmed successor.** A rotate call replaces an earlier successor of the same token that was never used, and confirming a successor deletes its unused siblings. So retries cannot pile up credentials, and a copy of the old token cannot keep a successor alive past retirement. The client only rotates a token that a saved account still holds, so a late hint for a token it already replaced never reaches the API.
 - **No reuse detection.** Presenting a retired token returns 401 for that token only. Revoking the whole family on reuse would sign out the legitimate device after a backup restore, which breaks the rule above.
 
 Multiple accounts: each saved account has its own token and rotates independently. The hint belongs to the token that made the request (active account through `apiRequest`, other accounts through the 30 s unread poll). The client stores the successor on the account whose stored token equals the old token and whose id equals `userId` in the response; if that account was removed or re-issued meanwhile the successor is dropped. The active bearer is swapped only if it still equals the old token.
 
 Sliding expiry and confirmation run from Sanctum's `TokenAuthenticated` event and from `DeviceTokenService::resolveUser`, so every route that accepts a device token behaves the same.
+
+Kill switch: `GOCHA_TOKEN_ROTATION_ENABLED=false` stops the hint and makes the rotate endpoint answer `{rotated: false}`. Sliding expiry keeps running, so nobody is signed out by turning it off.
+
+**Rollback hazard.** Once new builds hold expiring tokens, rolling the API *code* back to a version without this change stops the slide: Sanctum still enforces `expires_at`, nothing extends it, and those users are signed out 180 days after their last slide. Roll back with the kill switch, not by reverting the code. If the code must be reverted, first run `UPDATE personal_access_tokens SET expires_at = NULL WHERE name LIKE 'device:%' AND rotated_at IS NULL`.
 
 ## 4. Existing tokens
 
@@ -60,6 +67,10 @@ One-time migration at hydration: read AsyncStorage; if the old plain value exist
 
 Every secure value is wrapped as `{"s": <sequence>, "v": "<value>"}`. If a secure write fails at runtime the value goes to an AsyncStorage fallback key with the same envelope, so the session survives a restart; at the next launch the copy with the highest sequence wins and is moved back into the secure store. A storage problem costs some security for a while, never the session.
 
+**Unread is not empty.** If the secure store throws or does not answer (1.5 s per try, 4 tries at launch), the saved accounts are *unknown*. The app may show the sign-in screen, but it keeps retrying (with backoff, and whenever the app returns to the foreground) and shows the accounts as soon as they can be read. Nothing is written over the secure copy while it is unread: a sign-in made in that state goes to the plain fallback, flagged, and is merged with the secure copy later (all accounts kept, the newer token wins).
+
+**Older build after this one.** If a raw AsyncStorage value written by an older build is found next to a secure copy with different content, the older build ran more recently: both lists are merged, with the older build's entries winning.
+
 Known limits the owner should know:
 
 - Keychain items survive an app uninstall on iOS, so a reinstall on the same phone comes back signed in. We do not wipe on "first launch", because inferring first launch from an unreadable AsyncStorage would sign people out.
@@ -72,7 +83,7 @@ Known limits the owner should know:
 - **`POST /auth/switch`** needs a valid device token owned by the target account (`deviceToken`; if `userId` is also sent it must match the owner). Being linked is no longer enough: `{userId}` alone returns 403 `DEVICE_TOKEN_REQUIRED` unless it is the caller's own id. Shipped builds send the stored token whenever they have one, so switching between accounts signed in on the device keeps working. What stops working: switching to an account that was only linked on another device and never signed in on this one; the new client opens the add-account sign-in instead. Owner kill switch: `GOCHA_SWITCH_REQUIRES_DEVICE_TOKEN=false` restores the link-only path.
 - Switch no longer deletes the presented token at once for token clients (a lost response used to strand the account). The new token is issued as its successor and the old one is retired on first use, as in section 3. Cookie-session (web) requests keep the immediate revoke, because there the bearer is shadowed by the session and would never be confirmed.
 - **`POST /auth/clear-session`** is the supported route. `GET` stays for shipped builds, marked deprecated, and is ignored for browser requests that are not same-origin (`Sec-Fetch-Site`), which closes cross-site forced sign-out by navigation. Native clients do not send that header and are unaffected.
-- Explicit sign-out revokes the token, its unconfirmed predecessor and any unused successors.
+- Explicit sign-out revokes the token, the token it replaced, and every unused successor of either (its own and its siblings). A successor that is in use is left alone.
 - **Rate limits** (per minute): `auth/token/rotate` 12 per token; `auth/device-token` 20 per user (was only the global 60); `auth/switch` 30 per IP (unchanged); OTP request/verify and review login unchanged; logout and clear-session stay on the global limiter so sign-out is never blocked by a tight limit.
 
 Not covered here: websocket auth review (belongs to realtime tasks 1A-04/06) and rotating the web's localStorage tokens.

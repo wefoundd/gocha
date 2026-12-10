@@ -9,7 +9,11 @@ import {
   type ReactNode,
 } from 'react';
 
-import { clearAllStoredAccounts, readStoredAccounts } from '../accounts/accountStore';
+import {
+  clearAllStoredAccounts,
+  readStoredAccounts,
+  subscribeToRecoveredAccounts,
+} from '../accounts/accountStore';
 import { clearAccountState } from '../chat/accountScopedKv';
 import {
   ApiError,
@@ -253,6 +257,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     void refreshRef.current({ background: true });
   }, [activeAccountId]);
+
+  // Saved accounts that could not be read at launch became readable: check
+  // the session again now that there is a token to check it with.
+  useEffect(
+    () =>
+      subscribeToRecoveredAccounts(() => {
+        setTimeout(() => {
+          if (!signingOutRef.current) {
+            void refreshRef.current({ background: userRef.current !== null });
+          }
+        }, 0);
+      }),
+    [],
+  );
 
   const clearError = useCallback(() => setError(null), []);
 

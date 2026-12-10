@@ -7,6 +7,7 @@ const state = (global.__gochaKeychainMock = global.__gochaKeychainMock || {
   store: new Map(),
   failWrites: false,
   failReads: false,
+  hangReads: false,
   writes: 0,
 });
 
@@ -26,6 +27,9 @@ module.exports = {
     return { service: options.service, storage: 'mock' };
   },
   getGenericPassword: async (options = {}) => {
+    if (state.hangReads) {
+      return new Promise(() => undefined);
+    }
     if (state.failReads) {
       throw new Error('keychain read failed');
     }
@@ -45,6 +49,7 @@ module.exports = {
       state.store.clear();
       state.failWrites = false;
       state.failReads = false;
+      state.hangReads = false;
       state.writes = 0;
     },
     /** The plain value stored for a memoryKv key, without its envelope. */

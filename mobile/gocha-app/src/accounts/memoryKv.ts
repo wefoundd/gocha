@@ -1,11 +1,52 @@
 import {
+  isPersistedKvUnread,
   loadPersistedKv,
   persistKvRemove,
   persistKvSet,
   persistKvSetDurably,
+  retryPersistedKvRead,
+  setPersistedKvRecoveryListener,
 } from './persistentKv';
 
 const memory = new Map<string, string>();
+const recoveryListeners = new Set<(key: string) => void>();
+
+// A key whose disk read failed at launch was read after all (or a write found
+// more on disk than the app knew): take the value without writing it back.
+setPersistedKvRecoveryListener((key, value) => {
+  if (value === null) {
+    memory.delete(key);
+  } else {
+    memory.set(key, value);
+  }
+  for (const listener of recoveryListeners) {
+    listener(key);
+  }
+});
+
+/** Called with the key after its in-memory value was replaced from disk. */
+export function subscribeToMemoryKvRecovery(listener: (key: string) => void): () => void {
+  recoveryListeners.add(listener);
+  return () => {
+    recoveryListeners.delete(listener);
+  };
+}
+
+/**
+ * True when the stored value of a key is unknown: its disk read failed or
+ * timed out. That is different from the key being empty. Never on web.
+ */
+export function memoryKvIsUnread(key: string): boolean {
+  return !hasLocalStorage() && isPersistedKvUnread(key);
+}
+
+/** Tries the disk read again. Resolves true once the key is read. */
+export function memoryKvRetryRead(key: string): Promise<boolean> {
+  if (hasLocalStorage()) {
+    return Promise.resolve(true);
+  }
+  return retryPersistedKvRead(key, () => memory.get(key) ?? null).catch(() => false);
+}
 
 function hasLocalStorage(): boolean {
   try {

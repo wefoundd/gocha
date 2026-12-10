@@ -25,6 +25,9 @@ return [
         // send X-Gocha-Token-Rotation. Shipped builds and web keep tokens that
         // never expire.
         'device_tokens' => [
+            // False stops the rotation hint and POST /auth/token/rotate.
+            // Expiring tokens keep sliding, so nobody is signed out.
+            'rotation_enabled' => env('GOCHA_TOKEN_ROTATION_ENABLED', true),
             'idle_days' => 180,
             'rotate_after_days' => 14,
             'grace_minutes' => 10,

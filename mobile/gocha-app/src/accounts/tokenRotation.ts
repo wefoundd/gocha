@@ -109,7 +109,20 @@ export function rotateDeviceToken(oldToken: string): Promise<boolean> {
   if (running) {
     return running;
   }
-  if ((retryNotBefore.get(oldToken) ?? 0) > Date.now()) {
+  const now = Date.now();
+  // Forget waits that are over, so tokens long gone do not accumulate here.
+  for (const [token, notBefore] of retryNotBefore) {
+    if (notBefore <= now) {
+      retryNotBefore.delete(token);
+    }
+  }
+  if (retryNotBefore.has(oldToken)) {
+    return Promise.resolve(false);
+  }
+  // Only tokens a saved account still holds. After a successful rotation a
+  // late hint for the old token must not ask again: the API would replace the
+  // successor this device just stored.
+  if (!readStoredAccounts().some((account) => account.deviceToken === oldToken)) {
     return Promise.resolve(false);
   }
 

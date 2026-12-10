@@ -7,9 +7,13 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { AppState } from 'react-native';
 
 import {
+  isStoredAccountsUnread,
   readActiveAccountId,
+  retryStoredAccountsRead,
+  subscribeToRecoveredAccounts,
   readStoredAccounts,
   mergeLinkedAccounts,
   updateStoredAccountDeviceToken,
@@ -91,58 +95,102 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
     return subscribeToRotatedAccounts((next) => setAccounts(next));
   }, []);
 
+  // The Keychain could not be read at launch. Keep trying while the app is
+  // open and whenever it comes to the foreground, and show the saved accounts
+  // as soon as they are readable.
+  useEffect(() => {
+    const unsubscribe = subscribeToRecoveredAccounts(() => {
+      const recovered = readStoredAccounts();
+      const activeId = readActiveAccountId() ?? recovered[0]?.userId ?? null;
+      setActiveDeviceToken(
+        recovered.find((entry) => entry.userId === activeId)?.deviceToken || null,
+      );
+      setAccounts(recovered);
+      setActiveAccountId(activeId);
+    });
+    if (!isStoredAccountsUnread()) {
+      return unsubscribe;
+    }
+
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
+    let stopped = false;
+    const retry = () => {
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      void retryStoredAccountsRead().then((read) => {
+        if (read || stopped) {
+          return;
+        }
+        attempt += 1;
+        timer = setTimeout(retry, Math.min(60_000, 2000 * 2 ** Math.min(attempt, 5)));
+      });
+    };
+    const appState = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && isStoredAccountsUnread()) {
+        attempt = 0;
+        retry();
+      }
+    });
+    retry();
+
+    return () => {
+      stopped = true;
+      if (timer) {
+        clearTimeout(timer);
+      }
+      appState.remove();
+      unsubscribe();
+    };
+  }, []);
+
   const replaceAccounts = useCallback((next: StoredAccount[]) => {
     writeStoredAccounts(next);
     setAccounts(next);
     return next;
   }, []);
 
-  const forgetAccount = useCallback((userId: number) => {
-    setAccounts((prev) => {
-      const next = prev.filter((entry) => entry.userId !== userId);
-      writeStoredAccounts(next);
-      return next;
-    });
-  }, []);
+  // Every writer below starts from the store, never from React state: token
+  // rotation updates the store first, and a list rebuilt from an older render
+  // would write a retired token back over its successor.
+  const forgetAccount = useCallback(
+    (userId: number) => {
+      replaceAccounts(readStoredAccounts().filter((entry) => entry.userId !== userId));
+    },
+    [replaceAccounts],
+  );
 
-  const registerAccount = useCallback((account: StoredAccount) => {
-    setAccounts((prev) => {
-      const without = prev.filter((entry) => entry.userId !== account.userId);
-      const next = [...without, account];
-      writeStoredAccounts(next);
-      return next;
-    });
-    setActiveAccountId(account.userId);
-    writeActiveAccountId(account.userId);
-    setActiveDeviceToken(account.deviceToken || null);
-  }, []);
+  const registerAccount = useCallback(
+    (account: StoredAccount) => {
+      const without = readStoredAccounts().filter((entry) => entry.userId !== account.userId);
+      replaceAccounts([...without, account]);
+      setActiveAccountId(account.userId);
+      writeActiveAccountId(account.userId);
+      setActiveDeviceToken(account.deviceToken || null);
+    },
+    [replaceAccounts],
+  );
 
   const hydrateLinkedAccounts = useCallback(
     async (current?: StoredAccount | null) => {
       try {
         const linked = await fetchLinkedAccounts();
-        setAccounts((prev) => {
-          const next = mergeLinkedAccounts(prev, linked, current);
-          writeStoredAccounts(next);
-          return next;
-        });
+        replaceAccounts(mergeLinkedAccounts(readStoredAccounts(), linked, current));
       } catch {
         // Keep the locally stored accounts if the network call fails.
       }
     },
-    [],
+    [replaceAccounts],
   );
 
   const persistAccountLink = useCallback(
     async (counterpartDeviceToken: string) => {
       const linked = await apiLinkAccount(counterpartDeviceToken);
-      setAccounts((prev) => {
-        const next = mergeLinkedAccounts(prev, linked);
-        writeStoredAccounts(next);
-        return next;
-      });
+      replaceAccounts(mergeLinkedAccounts(readStoredAccounts(), linked));
     },
-    [],
+    [replaceAccounts],
   );
 
   const removeAccount = useCallback(

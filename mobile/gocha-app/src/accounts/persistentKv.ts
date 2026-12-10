@@ -9,31 +9,40 @@ import * as Keychain from 'react-native-keychain';
  * Keystore-encrypted store (Android). Everything else stays in AsyncStorage.
  * See docs/design/auth-tokens.md section 6.
  *
- * The rule for the secure path: a storage problem may cost security for a
- * while, never the session. A value is only removed from one place after it
- * was read back from the other.
+ * Rules for the secure path:
+ * - A storage problem may cost security for a while, never the session. A
+ *   value is only removed from one place after it was read back from the other.
+ * - "Could not read" is not "empty". Until the secure store has answered, the
+ *   key is unread: nothing is written over it, and what is written meanwhile
+ *   is merged with what the secure store turns out to hold.
  */
 
 const LOAD_TIMEOUT_MS = 3000;
+const SECURE_READ_TIMEOUT_MS = 1500;
+/** Waits between secure read attempts at launch, before giving up for now. */
+const SECURE_READ_RETRY_DELAYS_MS = [250, 750, 1500];
 
 /** The saved accounts, which include each account's device token. */
-const SECURE_KEYS = new Set(['gocha.accounts.v1']);
+const ACCOUNTS_KEY = 'gocha.accounts.v1';
+const SECURE_KEYS = new Set([ACCOUNTS_KEY]);
 const SECURE_USERNAME = 'gocha';
 
 function secureService(key: string): string {
   return `ai.gocha.kv.${key}`;
 }
 
-/** Plain copy written only when the secure store refuses a write. */
+/** Plain copy written only when the secure store cannot take a write. */
 function fallbackKey(key: string): string {
   return `${key}.fallback`;
 }
 
 /**
  * Secure values carry a sequence so that, when a plain fallback copy and a
- * secure copy both exist after a failure, the newer one is known.
+ * secure copy both exist after a failure, the newer one is known. `u` marks a
+ * fallback written while the secure copy was unread: it was built without
+ * knowing what the secure copy holds, so the two are merged, not replaced.
  */
-type Envelope = { s: number; v: string };
+type Envelope = { s: number; v: string; u?: boolean };
 
 let lastSequence = 0;
 
@@ -50,7 +59,7 @@ function parseEnvelope(raw: string | null | undefined): Envelope | null {
     const parsed = JSON.parse(raw) as Partial<Envelope> | null;
     if (parsed && typeof parsed.s === 'number' && typeof parsed.v === 'string') {
       lastSequence = Math.max(lastSequence, parsed.s);
-      return { s: parsed.s, v: parsed.v };
+      return { s: parsed.s, v: parsed.v, u: parsed.u === true };
     }
   } catch {
     // Not an envelope.
@@ -58,14 +67,49 @@ function parseEnvelope(raw: string | null | undefined): Envelope | null {
   return null;
 }
 
+/**
+ * Combines two saved-account lists that were written without knowledge of
+ * each other: every account of either list is kept, and for an account in
+ * both the newer list's entry (and token) wins.
+ */
+function mergeAccountLists(older: string, newer: string): string {
+  try {
+    const olderList = JSON.parse(older || '[]') as Array<{ userId: number }>;
+    const newerList = JSON.parse(newer || '[]') as Array<{ userId: number }>;
+    if (!Array.isArray(olderList) || !Array.isArray(newerList)) {
+      return newer;
+    }
+    const known = new Set(newerList.map((entry) => entry.userId));
+    return JSON.stringify([...newerList, ...olderList.filter((entry) => !known.has(entry.userId))]);
+  } catch {
+    return newer;
+  }
+}
+
+function mergeValues(key: string, older: string, newer: string): string {
+  return key === ACCOUNTS_KEY ? mergeAccountLists(older, newer) : newer;
+}
+
+function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('Storage did not answer in time.')), ms);
+  });
+  return Promise.race([work, timeout]).finally(() => clearTimeout(timer));
+}
+
+/** Resolves null when the key is absent; throws when the store cannot say. */
 async function readSecure(key: string): Promise<Envelope | null> {
-  const found = await Keychain.getGenericPassword({ service: secureService(key) });
+  const found = await withTimeout(
+    Keychain.getGenericPassword({ service: secureService(key) }),
+    SECURE_READ_TIMEOUT_MS,
+  );
   return found ? parseEnvelope(found.password) : null;
 }
 
 /** Throws unless the value can be read back exactly as written. */
 async function writeSecure(key: string, envelope: Envelope): Promise<void> {
-  const raw = JSON.stringify(envelope);
+  const raw = JSON.stringify({ s: envelope.s, v: envelope.v });
   const service = secureService(key);
   const result = await Keychain.setGenericPassword(SECURE_USERNAME, raw, {
     service,
@@ -84,13 +128,33 @@ async function writeSecure(key: string, envelope: Envelope): Promise<void> {
 }
 
 async function removePlainCopies(key: string): Promise<void> {
-  // Best effort: a leftover plain copy is older than the secure one and loses on load.
+  // Best effort: a leftover fallback is older than the secure copy and loses on load.
   await AsyncStorage.removeItem(key).catch(() => undefined);
   await AsyncStorage.removeItem(fallbackKey(key)).catch(() => undefined);
 }
 
-/** Rejects only when the value reached neither the secure store nor the fallback. */
-async function storeSecurely(key: string, value: string): Promise<void> {
+/** Secure keys whose secure copy has been read (or replaced) in this launch. */
+const secureRead = new Set<string>();
+
+let recoveryListener: ((key: string, value: string | null) => void) | null = null;
+
+/**
+ * Called when a secure key that could not be read at launch becomes readable
+ * and the value the app should now use differs from what it was given.
+ */
+export function setPersistedKvRecoveryListener(
+  listener: ((key: string, value: string | null) => void) | null,
+): void {
+  recoveryListener = listener;
+}
+
+/** True while a secure key's stored value is unknown (read failed or timed out). */
+export function isPersistedKvUnread(key: string): boolean {
+  return SECURE_KEYS.has(key) && !secureRead.has(key);
+}
+
+/** The secure store is known; rejects only if the value reached no storage at all. */
+async function storeKnown(key: string, value: string): Promise<void> {
   const envelope: Envelope = { s: nextSequence(), v: value };
   try {
     await writeSecure(key, envelope);
@@ -101,9 +165,64 @@ async function storeSecurely(key: string, value: string): Promise<void> {
   await removePlainCopies(key);
 }
 
+/**
+ * What the app should use given every copy found, and whether that value
+ * still has to be written to the secure store.
+ *
+ * `legacy` is the raw value older builds keep in AsyncStorage. Next to a
+ * secure copy it means either an interrupted cleanup (same content) or that
+ * an older build ran after this one and wrote a newer session; then both are
+ * kept, with the older build's entries winning.
+ */
+function resolveCopies(
+  key: string,
+  secure: Envelope | null,
+  fallback: Envelope | null,
+  legacy: string | null,
+): { value: string | null; store: boolean; cleanPlain: boolean } {
+  let value: string | null = secure ? secure.v : null;
+  let store = false;
+
+  if (legacy !== null && legacy !== value) {
+    value = value === null ? legacy : mergeValues(key, value, legacy);
+    store = true;
+  }
+  if (fallback && (!secure || fallback.s > secure.s)) {
+    value = value === null || !fallback.u ? fallback.v : mergeValues(key, value, fallback.v);
+    store = true;
+  }
+  return { value, store, cleanPlain: !store && (legacy !== null || fallback !== null) };
+}
+
+/** A write while the secure copy is unread must not destroy what it holds. */
+async function storeUnread(key: string, value: string): Promise<void> {
+  let secure: Envelope | null;
+  try {
+    secure = await readSecure(key);
+  } catch {
+    const envelope: Envelope = { s: nextSequence(), v: value, u: true };
+    await AsyncStorage.setItem(fallbackKey(key), JSON.stringify(envelope));
+    return;
+  }
+  secureRead.add(key);
+  const merged = secure ? mergeValues(key, secure.v, value) : value;
+  await storeKnown(key, merged);
+  if (merged !== value) {
+    recoveryListener?.(key, merged);
+  }
+}
+
+function storeSecurely(key: string, value: string): Promise<void> {
+  return secureRead.has(key) ? storeKnown(key, value) : storeUnread(key, value);
+}
+
 async function removeSecurely(key: string): Promise<void> {
   // Plain copies first: if the secure reset fails they must not resurrect the value.
   await removePlainCopies(key);
+  if (!secureRead.has(key)) {
+    // Unread: it may hold accounts this launch never showed. Leave it alone.
+    return;
+  }
   try {
     if (await Keychain.resetGenericPassword({ service: secureService(key) })) {
       return;
@@ -119,16 +238,37 @@ async function removeSecurely(key: string): Promise<void> {
 // writes to one key can land out of order. Queue them so disk matches memory.
 let writes: Promise<void> = Promise.resolve();
 
-function enqueue(write: () => Promise<void>): Promise<void> {
-  const result = writes.then(write);
-  writes = result.catch(() => undefined);
+function enqueue<T>(work: () => Promise<T>): Promise<T> {
+  const result = writes.then(work);
+  writes = result.then(
+    () => undefined,
+    () => undefined,
+  );
   return result;
 }
 
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function readSecureWithRetries(key: string): Promise<Envelope | null> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await readSecure(key);
+    } catch (error) {
+      if (attempt >= SECURE_READ_RETRY_DELAYS_MS.length) {
+        throw error;
+      }
+      await wait(SECURE_READ_RETRY_DELAYS_MS[attempt]);
+    }
+  }
+}
+
 /**
- * Picks the newest copy of a secure key and schedules whatever is needed to
- * leave it in the secure store only. This is also the one-time migration of
- * accounts saved by builds that kept them in AsyncStorage.
+ * Loads a secure key. This is also the one-time migration of accounts saved
+ * by builds that kept them in AsyncStorage. If the secure store cannot be
+ * read even after retries the key stays unread (see isPersistedKvUnread) and
+ * a plain copy, if any, is used for now.
  */
 async function loadSecureKey(
   key: string,
@@ -136,37 +276,38 @@ async function loadSecureKey(
 ): Promise<string | null> {
   const legacy = plain[key] ?? null;
   const fallback = parseEnvelope(plain[fallbackKey(key)]);
-  let secure: Envelope | null = null;
+  let secure: Envelope | null;
   try {
-    secure = await readSecure(key);
+    secure = await readSecureWithRetries(key);
   } catch {
-    // Unreadable secure storage: use a plain copy if there is one.
+    return fallback ? fallback.v : legacy;
   }
+  secureRead.add(key);
 
-  if (secure && (!fallback || secure.s >= fallback.s)) {
-    if (legacy !== null || fallback) {
-      enqueue(() => removePlainCopies(key)).catch(() => undefined);
-    }
-    return secure.v;
+  const resolved = resolveCopies(key, secure, fallback, legacy);
+  const value = resolved.value;
+  if (resolved.store && value !== null) {
+    // Queued before any later write to this key, so it cannot overwrite a newer value.
+    enqueue(() => storeKnown(key, value)).catch(() => undefined);
+  } else if (resolved.cleanPlain) {
+    enqueue(() => removePlainCopies(key)).catch(() => undefined);
   }
-
-  const value = fallback ? fallback.v : legacy;
-  if (value === null) {
-    return null;
-  }
-  // Runs before any later write to this key, so it cannot overwrite a newer value.
-  enqueue(() => storeSecurely(key, value)).catch(() => undefined);
   return value;
 }
 
-async function loadAll(keys: string[]): Promise<Record<string, string | null>> {
-  const secureKeys = keys.filter((key) => SECURE_KEYS.has(key));
-  let plain: Record<string, string | null> = {};
+async function readPlain(keys: string[]): Promise<Record<string, string | null>> {
   try {
-    plain = await AsyncStorage.getMany([...keys, ...secureKeys.map(fallbackKey)]);
+    return await withTimeout(AsyncStorage.getMany(keys), LOAD_TIMEOUT_MS);
   } catch {
-    // Secure keys can still be read below.
+    // Behaves like an empty AsyncStorage; secure keys are still read below.
+    return {};
   }
+}
+
+/** Resolves with what is on disk. Keys that could not be read are left out as null. */
+export async function loadPersistedKv(keys: string[]): Promise<Record<string, string | null>> {
+  const secureKeys = keys.filter((key) => SECURE_KEYS.has(key));
+  const plain = await readPlain([...keys, ...secureKeys.map(fallbackKey)]);
 
   const result: Record<string, string | null> = {};
   for (const key of keys) {
@@ -175,17 +316,43 @@ async function loadAll(keys: string[]): Promise<Record<string, string | null>> {
   return result;
 }
 
-/** Resolves with what is on disk, or nothing if storage does not answer in time. */
-export async function loadPersistedKv(keys: string[]): Promise<Record<string, string | null>> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const timeout = new Promise<Record<string, string | null>>((resolve) => {
-    timer = setTimeout(() => resolve({}), LOAD_TIMEOUT_MS);
-  });
-  try {
-    return await Promise.race([loadAll(keys), timeout]);
-  } finally {
-    clearTimeout(timer);
+/**
+ * Tries again to read a secure key that was unread. Resolves true once the
+ * key is read. If the value to use differs from what the app has, the
+ * recovery listener is called with it.
+ */
+export function retryPersistedKvRead(
+  key: string,
+  current: () => string | null,
+): Promise<boolean> {
+  if (!isPersistedKvUnread(key)) {
+    return Promise.resolve(true);
   }
+  // Queued behind pending writes, so the fallback read below includes them.
+  return enqueue(async () => {
+    if (secureRead.has(key)) {
+      return true;
+    }
+    let secure: Envelope | null;
+    try {
+      secure = await readSecure(key);
+    } catch {
+      return false;
+    }
+    const plain = await readPlain([key, fallbackKey(key)]);
+    secureRead.add(key);
+
+    const resolved = resolveCopies(key, secure, parseEnvelope(plain[fallbackKey(key)]), plain[key] ?? null);
+    if (resolved.store && resolved.value !== null) {
+      await storeKnown(key, resolved.value).catch(() => undefined);
+    } else if (resolved.cleanPlain) {
+      await removePlainCopies(key);
+    }
+    if (resolved.value !== current()) {
+      recoveryListener?.(key, resolved.value);
+    }
+    return true;
+  });
 }
 
 /**

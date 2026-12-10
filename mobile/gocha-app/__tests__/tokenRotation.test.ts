@@ -220,6 +220,19 @@ test('runs one rotation per token at a time and backs off after a failure', asyn
   expect(tokens(modules)).toEqual({ 7: 'ada-new', 9: 'bob-old' });
 });
 
+test('a late hint for a token that was already replaced does not ask the API again', async () => {
+  const modules = await launch();
+  fetchMock.mockResolvedValueOnce(respond(200, { rotated: true, deviceToken: 'ada-new', userId: 7 }));
+  await expect(modules.rotation.rotateDeviceToken('ada-old')).resolves.toBe(true);
+
+  // A response to a request sent before the rotation still says "due". Asking
+  // again would make the API replace the successor this device just stored.
+  await expect(modules.rotation.rotateDeviceToken('ada-old')).resolves.toBe(false);
+
+  expect(fetchMock).toHaveBeenCalledTimes(1);
+  expect(tokens(modules)).toEqual({ 7: 'ada-new', 9: 'bob-old' });
+});
+
 test('a rotation hint on any response rotates the token that made the request', async () => {
   const modules = await launch();
   modules.rotation.installTokenRotation();
