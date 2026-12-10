@@ -310,7 +310,7 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
 - **jest.config.js:** RN preset, Ionicons and AsyncStorage mocked.
 - **Type check:** `npm run typecheck:baseline` fails if `tsc` errors rise above `tsc-baseline.txt` (50 after the 1A-01 tsconfig fix; was 199). CI runs it. Lower the number when you fix errors; never raise it. See the app README.
 - **`npm run lint`** no longer lints build output (`.eslintignore`); a few real lint errors remain and lint is not in CI yet.
-- **CI:** `.github/workflows/ci.yml` runs `php artisan test`, Jest and the tsc baseline on every PR and push to `main`. It never deploys.
+- **CI:** `.github/workflows/ci.yml` runs `php artisan test`, Jest and the tsc baseline on every PR and on pushes to `main` and `phase/**`. It never deploys.
 
 ### Build and run
 - **Web:**

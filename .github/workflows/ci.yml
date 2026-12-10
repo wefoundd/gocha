@@ -2,10 +2,12 @@ name: CI
 
 # Test gate only. This workflow never deploys and needs no secrets.
 on:
+  # No branch filter: runs on PRs into main, phase/** and any other branch.
   pull_request:
   push:
     branches:
       - main
+      - 'phase/**'
   workflow_dispatch:
 
 permissions:
