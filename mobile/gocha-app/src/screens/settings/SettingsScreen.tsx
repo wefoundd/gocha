@@ -11,6 +11,8 @@ import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootTabParamList, SettingsStackParamList } from '../../navigation/types';
 import { useAccounts } from '../../context/AccountsContext';
+import { useAccountSettings } from '../../context/AccountSettingsContext';
+import type { AccountSettingsPatch } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { languageLabel } from '../../i18n/languages';
@@ -27,11 +29,11 @@ export function SettingsScreen() {
   const { accounts } = useAccounts();
   const { user, signOut, deleteAccount, setAiFeaturesEnabled } = useAuth();
   const { t } = useLanguage();
-  const [readReceipts, setReadReceipts] = useState(true);
+  const { settings, updateSettings } = useAccountSettings();
+  const [settingsError, setSettingsError] = useState<string | null>(null);
+  // No last-seen feature exists yet (nothing shows when anyone was last online),
+  // so this switch is not saved. It stays web-only until that feature is built.
   const [lastSeen, setLastSeen] = useState(true);
-  const [pushNotifications, setPushNotifications] = useState(true);
-  const [messagePreview, setMessagePreview] = useState(true);
-  const [notificationSound, setNotificationSound] = useState(true);
   const [aiSaving, setAiSaving] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -47,6 +49,15 @@ export function SettingsScreen() {
       setAiError(formatApiError(err, 'Could not update AI features.'));
     } finally {
       setAiSaving(false);
+    }
+  }
+
+  async function handleSettingChange(patch: AccountSettingsPatch) {
+    setSettingsError(null);
+    try {
+      await updateSettings(patch);
+    } catch (err) {
+      setSettingsError(formatApiError(err, 'Could not save that setting. Please try again.'));
     }
   }
 
@@ -278,9 +289,6 @@ export function SettingsScreen() {
         </Pressable>
       </View>
 
-      {/* Not saved or enforced yet; kept off the store builds (guideline 2.1). */}
-      {Platform.OS === 'web' ? (
-        <>
       <SectionLabel>{t('settings.privacy')}</SectionLabel>
       <View
         style={[
@@ -294,18 +302,38 @@ export function SettingsScreen() {
         <SettingsToggleRow
           icon="shield-checkmark-outline"
           label="Read receipts"
-          value={readReceipts}
-          onValueChange={setReadReceipts}
+          value={settings.privacy.readReceipts}
+          onValueChange={(readReceipts) => void handleSettingChange({ privacy: { readReceipts } })}
         />
-        <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
-        <SettingsToggleRow
-          icon="person-outline"
-          label="Last seen"
-          value={lastSeen}
-          onValueChange={setLastSeen}
-        />
+        <Text
+          style={{
+            color: theme.colors.mutedForeground,
+            fontFamily: theme.typography.sans,
+            fontSize: 13,
+            lineHeight: 18,
+            paddingBottom: 12,
+          }}>
+          When off, people don't see when you've read their messages, and you don't see when they've read
+          yours.
+        </Text>
+        {/* No last-seen feature yet; kept off the store builds (guideline 2.1). */}
+        {Platform.OS === 'web' ? (
+          <>
+            <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+            <SettingsToggleRow
+              icon="person-outline"
+              label="Last seen"
+              value={lastSeen}
+              onValueChange={setLastSeen}
+            />
+          </>
+        ) : null}
       </View>
 
+      {/* Saved to the account, but nothing sends pushes until 1A-08; kept off the
+          store builds until then (guideline 2.1). */}
+      {Platform.OS === 'web' ? (
+        <>
       <SectionLabel>{t('settings.notifications')}</SectionLabel>
       <View
         style={[
@@ -319,25 +347,28 @@ export function SettingsScreen() {
         <SettingsToggleRow
           icon="notifications-outline"
           label="Push notifications"
-          value={pushNotifications}
-          onValueChange={setPushNotifications}
+          value={settings.notifications.messages}
+          onValueChange={(messages) => void handleSettingChange({ notifications: { messages } })}
         />
         <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
         <SettingsToggleRow
           icon="chatbox-outline"
           label="Show message preview"
-          value={messagePreview}
-          onValueChange={setMessagePreview}
+          value={settings.notifications.previews}
+          onValueChange={(previews) => void handleSettingChange({ notifications: { previews } })}
         />
         <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
         <SettingsToggleRow
           icon="volume-medium-outline"
           label="Notification sound"
-          value={notificationSound}
-          onValueChange={setNotificationSound}
+          value={settings.notifications.sound}
+          onValueChange={(sound) => void handleSettingChange({ notifications: { sound } })}
         />
       </View>
         </>
+      ) : null}
+      {settingsError ? (
+        <Text style={{ color: theme.colors.destructive, marginBottom: 16 }}>{settingsError}</Text>
       ) : null}
 
       <SectionLabel>{t('settings.ai')}</SectionLabel>

@@ -1758,3 +1758,35 @@ export async function updateStatusMedia(
 export async function deleteStatus(statusId: number): Promise<void> {
   await apiRequest(`${API_PATHS.statuses}/${statusId}`, { method: 'DELETE' });
 }
+
+/** Privacy and notification settings saved on the server (1A-11). */
+export type AccountSettings = {
+  privacy: {
+    readReceipts: boolean;
+    discoverable: boolean;
+  };
+  notifications: {
+    messages: boolean;
+    previews: boolean;
+    sound: boolean;
+  };
+};
+
+export type AccountSettingsPatch = {
+  privacy?: Partial<AccountSettings['privacy']>;
+  notifications?: Partial<AccountSettings['notifications']>;
+};
+
+export async function fetchAccountSettings(): Promise<AccountSettings> {
+  const payload = await apiRequest<{ settings: AccountSettings }>(API_PATHS.meSettings);
+  return payload.settings;
+}
+
+/** Sends only the settings that changed; the reply is the full saved state. */
+export async function updateAccountSettings(patch: AccountSettingsPatch): Promise<AccountSettings> {
+  const payload = await apiRequest<{ settings: AccountSettings }>(API_PATHS.meSettings, {
+    method: 'PUT',
+    body: JSON.stringify(patch),
+  });
+  return payload.settings;
+}

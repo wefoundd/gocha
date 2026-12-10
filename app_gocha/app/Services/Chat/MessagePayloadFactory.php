@@ -48,7 +48,7 @@ class MessagePayloadFactory
             'senderName' => $senderName,
             'senderAvatarLabel' => self::avatarLabel($senderName),
             'isOutgoing' => $senderUserId === (int) $viewer->id,
-            'status' => $this->receiptStatus($message),
+            'status' => $this->receiptStatus($message, $viewer),
             'post' => $this->groupPosts->payload($message, $viewer),
             ...$this->mediaPayload($message),
         ];
@@ -117,10 +117,11 @@ class MessagePayloadFactory
         return $payload;
     }
 
-    private function receiptStatus(Message $message): string
+    private function receiptStatus(Message $message, User $viewer): string
     {
+        // Someone with read receipts off does not see other people's either (1A-11).
         if ($message->read_at) {
-            return 'read';
+            return $viewer->sendsReadReceipts() ? 'read' : 'delivered';
         }
 
         if ($message->delivered_at) {

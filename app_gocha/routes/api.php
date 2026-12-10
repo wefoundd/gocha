@@ -4,6 +4,7 @@ use App\Services\Auth\FirebasePhoneAuthService;
 use App\Http\Controllers\Api\AccountDeletionController;
 use App\Http\Controllers\Api\SafetyController;
 use App\Http\Controllers\Api\AccountLinkController;
+use App\Http\Controllers\Api\AccountSettingsController;
 use App\Http\Controllers\Api\Admin\AdminBusinessListingController;
 use App\Http\Controllers\Api\Admin\AdminVerificationController;
 use App\Http\Controllers\Api\AuthOtpController;
@@ -94,6 +95,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/accounts/unlink', [AccountLinkController::class, 'destroy']);
 
     Route::get('/me', [ProfileController::class, 'me']);
+    Route::get('/me/settings', [AccountSettingsController::class, 'show']);
+    Route::put('/me/settings', [AccountSettingsController::class, 'update']);
     Route::post('/account/delete', [AccountDeletionController::class, 'destroy'])
         ->middleware('throttle:5,1');
     Route::post('/profile/accept-terms', [ProfileController::class, 'acceptTerms']);
