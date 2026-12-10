@@ -186,16 +186,19 @@ class BusinessListingController extends Controller
         return response()->json(['import' => $imported]);
     }
 
+    /**
+     * Retired: Google Places policy only allows storing place_id, so Gocha no
+     * longer fetches or stores Google reviews. Kept as a no-op so shipped app
+     * builds that still show "Pull Google reviews" get a valid response.
+     */
     public function syncReviews(Request $request, BusinessListing $businessListing): JsonResponse
     {
         $this->authorizeOwner($request, $businessListing);
 
-        $result = $this->businesses->syncGoogleReviews($businessListing);
-
         return response()->json([
-            'listing' => $businessListing->fresh()->toOwnerPayload(),
-            'reviews' => $result['reviews'],
-            'syncedAt' => $result['syncedAt'],
+            'listing' => $businessListing->toOwnerPayload(),
+            'reviews' => [],
+            'syncedAt' => null,
         ]);
     }
 

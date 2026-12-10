@@ -1,0 +1,11 @@
+# Build output, caches and native vendor folders. ESLint checks source only.
+node_modules/
+web/dist/
+.vite/
+coverage/
+android/**/build/
+android/.gradle/
+ios/build/
+ios/Pods/
+vendor/
+*.jsbundle

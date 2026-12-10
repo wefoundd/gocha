@@ -1,0 +1,74 @@
+name: CI
+
+# Test gate only. This workflow never deploys and needs no secrets.
+on:
+  # No branch filter: runs on PRs into main, phase/** and any other branch.
+  pull_request:
+  push:
+    branches:
+      - main
+      - 'phase/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API tests (Laravel)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: app_gocha
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: mbstring, pdo_sqlite, sqlite3, gd, fileinfo, bcmath, intl
+          coverage: none
+          tools: composer:v2
+
+      - name: Cache Composer downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/composer/files
+          key: composer-${{ runner.os }}-${{ hashFiles('app_gocha/composer.lock') }}
+          restore-keys: composer-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: composer install --no-interaction --no-progress --prefer-dist
+
+      # phpunit.xml sets APP_KEY, SQLite :memory:, array/sync drivers and a
+      # dummy OpenAI key, so no .env or secrets are needed.
+      - name: Run tests
+        run: php artisan test
+
+  app:
+    name: App tests + type check
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile/gocha-app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: mobile/gocha-app/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Jest
+        run: npm test -- --ci
+
+      - name: Type check (must not exceed tsc-baseline.txt)
+        run: npm run typecheck:baseline

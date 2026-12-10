@@ -8,7 +8,9 @@ import {
   overlayMenu,
   PRIMARY,
   radii,
+  sizes,
   spacing,
+  text,
   webUiMonoFamily,
   webUiSansFamily,
   type GochaTheme,
@@ -23,7 +25,10 @@ export type {
   ThemeOverlayMenu,
   ThemeRadii,
   ThemeShadow,
+  ThemeSizes,
   ThemeSpacing,
+  ThemeText,
+  ThemeTextStyle,
   ThemeTypography,
 } from './palette';
 
@@ -60,7 +65,9 @@ export const lightTheme: GochaTheme = {
     opacity: 0.25,
   },
   typography: webTypography,
+  text,
   spacing,
+  sizes,
   overlayMenu,
 };
 
@@ -78,7 +85,9 @@ export const darkTheme: GochaTheme = {
     opacity: 0.6,
   },
   typography: webTypography,
+  text,
   spacing,
+  sizes,
   overlayMenu,
 };
 
