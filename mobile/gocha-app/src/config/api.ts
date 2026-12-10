@@ -21,6 +21,7 @@ export const API_PATHS = {
   unlinkAccount: '/api/accounts/unlink',
   authSwitch: '/api/auth/switch',
   deviceToken: '/api/auth/device-token',
+  tokenRotate: '/api/auth/token/rotate',
   me: '/api/me',
   meSettings: '/api/me/settings',
   accountDelete: '/api/account/delete',

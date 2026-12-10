@@ -72,12 +72,41 @@ class AccountLinkTest extends TestCase
             'user_id_high' => max($alice->id, $bob->id),
         ]);
 
+        // 1A-18: a link alone is no longer proof. The switch needs the
+        // target account's own device token.
         $this->actingAs($alice)
             ->postJson('/api/auth/switch', ['userId' => $bob->id])
+            ->assertForbidden()
+            ->assertJsonPath('code', 'DEVICE_TOKEN_REQUIRED');
+
+        $this->assertSame($alice->id, auth('web')->id());
+
+        $bobToken = app(DeviceTokenService::class)->issue($bob)->plainTextToken;
+
+        $this->actingAs($alice)
+            ->postJson('/api/auth/switch', ['userId' => $bob->id, 'deviceToken' => $bobToken])
             ->assertOk()
             ->assertJsonPath('user.id', $bob->id);
 
         $this->assertSame($bob->id, auth('web')->id());
+    }
+
+    public function test_link_only_switch_can_be_restored_by_config(): void
+    {
+        config(['gocha.auth.switch_requires_device_token' => false]);
+
+        $alice = User::factory()->create();
+        $bob = User::factory()->create();
+
+        AccountLink::query()->create([
+            'user_id_low' => min($alice->id, $bob->id),
+            'user_id_high' => max($alice->id, $bob->id),
+        ]);
+
+        $this->actingAs($alice)
+            ->postJson('/api/auth/switch', ['userId' => $bob->id])
+            ->assertOk()
+            ->assertJsonPath('user.id', $bob->id);
     }
 
     public function test_device_token_switch_persists_a_two_way_link(): void

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import type { AccountChannel, OtpAuthMode } from '../../api/client';
+import type { AccountChannel, OtpAuthMode } from '../api/client';
 import { useAccounts } from '../context/AccountsContext';
 import { consumeStartSignIn } from '../profileCards/postAuthIntent';
 import { AuthWelcomeScreen } from '../screens/auth/AuthWelcomeScreen';

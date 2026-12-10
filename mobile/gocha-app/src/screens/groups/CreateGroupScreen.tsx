@@ -134,12 +134,14 @@ export function CreateGroupScreen() {
       />
 
       <SettingsToggleRow
+        icon="globe-outline"
         label="Public group (discoverable in search)"
         value={isPublic}
         onValueChange={setIsPublic}
       />
 
       <SettingsToggleRow
+        icon="location-outline"
         label="Show in Around Me recommendations"
         value={showInAroundMe}
         onValueChange={handleAroundMeToggle}

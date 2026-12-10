@@ -46,6 +46,10 @@ return [
     |
     */
 
+    // Keep null. This is an absolute age from created_at applied to every
+    // token and would sign out every shipped build. Device tokens use a
+    // sliding expires_at instead: config/gocha.php auth.device_tokens and
+    // docs/design/auth-tokens.md.
     'expiration' => null,
 
     /*

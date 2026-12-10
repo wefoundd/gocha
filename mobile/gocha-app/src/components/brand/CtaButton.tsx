@@ -36,13 +36,13 @@ export function CtaButton({
     <Pressable
       accessibilityRole="button"
       disabled={isDisabled}
-      style={({ pressed }) => [
+      style={(state) => [
         fullWidth && styles.fullWidth,
         {
           opacity: isDisabled ? 0.55 : 1,
-          transform: pressed && !isDisabled ? [{ scale: 0.96 }] : undefined,
+          transform: state.pressed && !isDisabled ? [{ scale: 0.96 }] : undefined,
         },
-        style,
+        typeof style === 'function' ? style(state) : style,
       ]}
       {...props}>
       <View

@@ -2,7 +2,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-APP_DIR="$ROOT/mobile/gocha-app"
+# GOCHA_WEB_SRC_DIR: build another checkout of the app (the staging deploy uses it).
+APP_DIR="${GOCHA_WEB_SRC_DIR:-$ROOT/mobile/gocha-app}"
 REMOTE_HOST="${GOCHA_DEPLOY_HOST:-212.47.68.106}"
 REMOTE_USER="${GOCHA_DEPLOY_USER:-root}"
 REMOTE_PATH="${GOCHA_WEB_APP_PATH:-/var/www/html/gocha/public}"

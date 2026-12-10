@@ -136,10 +136,13 @@ class ConversationController extends Controller
             ->filter()
             ->values();
         $statusFlags = $this->statuses->summariesForUsers($user, $otherIds);
+        $this->preloadLatestIncoming($conversations, $user);
 
         $conversations = $conversations
             ->map(fn (Conversation $conversation) => $this->toConversationPayload($conversation, $user, $statusFlags))
             ->values();
+        // Laravel keeps the controller instance on the route; never reuse this in a later request.
+        $this->latestIncoming = [];
 
         if (! $paginated) {
             return response()->json(['conversations' => $conversations]);
@@ -872,6 +875,46 @@ class ConversationController extends Controller
             ->all();
     }
 
+    /** @var array<int, Message|null> Latest visible incoming message per conversation id, for list previews. */
+    private array $latestIncoming = [];
+
+    /**
+     * Load the preview message for every listed chat in two queries instead of
+     * one per chat. Same rule as the single-chat lookup in toConversationPayload.
+     *
+     * @param  \Illuminate\Support\Collection<int, Conversation>  $conversations
+     */
+    private function preloadLatestIncoming($conversations, User $viewer): void
+    {
+        $this->latestIncoming = [];
+        $ids = $conversations
+            ->filter(fn (Conversation $conversation) => $conversation->last_message_body !== null
+                && (int) $conversation->last_message_sender_user_id !== (int) $viewer->id)
+            ->pluck('id')
+            ->all();
+        if ($ids === []) {
+            return;
+        }
+
+        $blocked = $this->blockedUserIdsFor($viewer);
+        $latestIds = Message::query()
+            ->selectRaw('MAX(id) as latest_id')
+            ->whereIn('conversation_id', $ids)
+            ->where('sender_user_id', '!=', $viewer->id)
+            ->when($blocked !== [], fn ($query) => $query->whereNotIn('sender_user_id', $blocked))
+            ->whereNull('deleted_at')
+            ->groupBy('conversation_id')
+            ->pluck('latest_id');
+
+        $messages = $latestIds->isEmpty()
+            ? collect()
+            : Message::query()->whereIn('id', $latestIds)->get()->keyBy('conversation_id');
+
+        foreach ($ids as $id) {
+            $this->latestIncoming[(int) $id] = $messages->get($id);
+        }
+    }
+
     private function isBlockedDirectConversation(Conversation $conversation, User $user): bool
     {
         if (! $conversation->isDirectMessage()) {
@@ -902,19 +945,24 @@ class ConversationController extends Controller
         $displayName = $conversation->displayNameFor($viewer);
         $preview = $conversation->last_message_body ?? 'No messages yet';
         if ($preview !== 'No messages yet' && $conversation->last_message_sender_user_id !== $viewer->id) {
-            // Never preview text from someone the viewer has blocked.
+            // Never preview text from someone the viewer has blocked, or a
+            // message its sender deleted for everyone.
             $blocked = $this->blockedUserIdsFor($viewer);
-            $lastIncoming = $conversation->relationLoaded('messages')
+            $lastIncoming = array_key_exists((int) $conversation->id, $this->latestIncoming)
+                ? $this->latestIncoming[(int) $conversation->id]
+                : ($conversation->relationLoaded('messages')
                 ? $conversation->messages
                     ->where('sender_user_id', '!=', $viewer->id)
                     ->whereNotIn('sender_user_id', $blocked)
+                    ->whereNull('deleted_at')
                     ->sortByDesc('id')
                     ->first()
                 : $conversation->messages()
                     ->where('sender_user_id', '!=', $viewer->id)
                     ->when($blocked !== [], fn ($query) => $query->whereNotIn('sender_user_id', $blocked))
+                    ->whereNull('deleted_at')
                     ->orderByDesc('id')
-                    ->first();
+                    ->first());
             if ($lastIncoming) {
                 $preview = $this->translations->decorateCached($lastIncoming, $viewer)['text'];
                 if (trim((string) $preview) === '') {

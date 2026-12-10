@@ -72,6 +72,77 @@ def enableProguardInReleaseBuilds = false
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
+/**
+ * Release signing (the Play upload key, alias `gocha-upload`). One source is used,
+ * in this order:
+ *   1. Environment variables: GOCHA_ANDROID_KEYSTORE (path; relative paths are
+ *      resolved from android/app), GOCHA_ANDROID_KEYSTORE_PASSWORD,
+ *      GOCHA_ANDROID_KEY_ALIAS (default gocha-upload) and GOCHA_ANDROID_KEY_PASSWORD
+ *      (default: the store password). scripts/build-android-release.sh sets these.
+ *   2. android/keystore.properties (gitignored; copy keystore.properties.example).
+ *      Its storeFile is resolved from the android/ folder.
+ * The keystore and its passwords live in Infisical, never in the repo.
+ *
+ * A release build with no usable keystore fails (verifyReleaseSigning). It never
+ * falls back to the debug key: Play rejects debug-signed bundles, and a
+ * debug-signed APK cannot update the store app on a phone.
+ */
+def releaseSigning = [storeFile: null, storePassword: null, keyAlias: null, keyPassword: null, source: null]
+def keystorePropertiesFile = rootProject.file("keystore.properties")
+if (System.getenv("GOCHA_ANDROID_KEYSTORE")) {
+    releaseSigning.source = "GOCHA_ANDROID_KEYSTORE"
+    releaseSigning.storeFile = file(System.getenv("GOCHA_ANDROID_KEYSTORE"))
+    releaseSigning.storePassword = System.getenv("GOCHA_ANDROID_KEYSTORE_PASSWORD")
+    releaseSigning.keyAlias = System.getenv("GOCHA_ANDROID_KEY_ALIAS")
+    releaseSigning.keyPassword = System.getenv("GOCHA_ANDROID_KEY_PASSWORD")
+} else if (keystorePropertiesFile.exists()) {
+    def keystoreProperties = new Properties()
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+    def storePath = keystoreProperties.getProperty("storeFile")?.trim()
+    releaseSigning.source = "android/keystore.properties"
+    releaseSigning.storeFile = storePath ? rootProject.file(storePath) : null
+    releaseSigning.storePassword = keystoreProperties.getProperty("storePassword")
+    releaseSigning.keyAlias = keystoreProperties.getProperty("keyAlias")?.trim()
+    releaseSigning.keyPassword = keystoreProperties.getProperty("keyPassword")
+}
+releaseSigning.keyAlias = releaseSigning.keyAlias ?: "gocha-upload"
+releaseSigning.keyPassword = releaseSigning.keyPassword ?: releaseSigning.storePassword
+
+def releaseSigningProblem = null
+if (releaseSigning.source == null) {
+    releaseSigningProblem = "No release keystore is configured."
+} else if (releaseSigning.storeFile == null || !releaseSigning.storeFile.isFile()) {
+    releaseSigningProblem = "The release keystore from ${releaseSigning.source} was not found" +
+        (releaseSigning.storeFile ? " at ${releaseSigning.storeFile}." : " (storeFile is empty).")
+} else if (!releaseSigning.storePassword) {
+    releaseSigningProblem = "The release keystore password is missing in ${releaseSigning.source}" +
+        " (GOCHA_ANDROID_KEYSTORE_PASSWORD or storePassword)."
+}
+
+def verifyReleaseSigning = tasks.register("verifyReleaseSigning") {
+    group = "verification"
+    description = "Fails a release build that has no upload keystore instead of signing it with the debug key."
+    def problem = releaseSigningProblem
+    doFirst {
+        if (problem != null) {
+            throw new org.gradle.api.GradleException(
+                "Release signing is not set up. ${problem}\n" +
+                "Release builds are never signed with the debug key. Either:\n" +
+                "  - export GOCHA_ANDROID_KEYSTORE (absolute path) and GOCHA_ANDROID_KEYSTORE_PASSWORD" +
+                " (optional: GOCHA_ANDROID_KEY_ALIAS, GOCHA_ANDROID_KEY_PASSWORD), or\n" +
+                "  - copy android/keystore.properties.example to android/keystore.properties and fill it in.\n" +
+                "The upload keystore and passwords are in Infisical (project gocha). Debug builds are not affected."
+            )
+        }
+    }
+}
+// Run the check before any release work starts (JS bundling or the Android build).
+tasks.configureEach { task ->
+    if (task.name == "preReleaseBuild" || task.name.startsWith("createBundleRelease")) {
+        task.dependsOn(verifyReleaseSigning)
+    }
+}
+
 android {
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
@@ -93,19 +164,13 @@ android {
             keyPassword 'android'
         }
         release {
-            // Names must differ from the signingConfig properties below: a local
-            // called `keyAlias` shadows the setter, so `keyAlias keyAlias` is
-            // parsed as calling the String and the release build dies.
-            def releaseStorePath = System.getenv("GOCHA_ANDROID_KEYSTORE")
-            def releaseStorePassword = System.getenv("GOCHA_ANDROID_KEYSTORE_PASSWORD")
-            def releaseKeyAlias = System.getenv("GOCHA_ANDROID_KEY_ALIAS") ?: "gocha-upload"
-            def releaseKeyPassword = System.getenv("GOCHA_ANDROID_KEY_PASSWORD") ?: releaseStorePassword
-
-            if (releaseStorePath) {
-                storeFile = file(releaseStorePath)
-                storePassword = releaseStorePassword
-                keyAlias = releaseKeyAlias
-                keyPassword = releaseKeyPassword
+            // Filled from `releaseSigning` above. When it is incomplete,
+            // verifyReleaseSigning stops the build before anything is signed.
+            if (releaseSigningProblem == null) {
+                storeFile = releaseSigning.storeFile
+                storePassword = releaseSigning.storePassword
+                keyAlias = releaseSigning.keyAlias
+                keyPassword = releaseSigning.keyPassword
             }
         }
     }
@@ -114,8 +179,8 @@ android {
             signingConfig signingConfigs.debug
         }
         release {
-            def releaseSigning = signingConfigs.release
-            signingConfig releaseSigning.storeFile != null ? releaseSigning : signingConfigs.debug
+            // Release is signed with the upload key only. No debug-key fallback.
+            signingConfig signingConfigs.release
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }

@@ -118,7 +118,7 @@ class AuthOtpController extends Controller
             $request->session()->regenerate();
         }
 
-        $deviceToken = $this->deviceTokens->issue($user);
+        $deviceToken = $this->deviceTokens->issue($user, $request);
 
         return response()->json([
             'user' => $user->load('activeBusinessListing')->toAuthPayload(),
@@ -128,9 +128,11 @@ class AuthOtpController extends Controller
     }
 
     /**
-     * Switches the authenticated session to another linked account, or to the
-     * owner of a stored device token. Device-token switches also persist a
-     * two-way account link so the pair is available on every device.
+     * Switches the authenticated session to the owner of a stored device
+     * token. The token is the proof that this device may act as the target
+     * account: being linked is not enough (docs/design/auth-tokens.md).
+     * Device-token switches also persist a two-way account link so the pair
+     * shows up in the account list on every device.
      */
     public function switchSession(Request $request): JsonResponse
     {
@@ -144,31 +146,64 @@ class AuthOtpController extends Controller
             $actor = $this->deviceTokens->resolveUser($request->bearerToken());
         }
 
-        $target = null;
         $presentedDeviceToken = $validated['deviceToken'] ?? null;
+        $hasPresentedToken = is_string($presentedDeviceToken) && $presentedDeviceToken !== '';
         $requestedUserId = isset($validated['userId']) ? (int) $validated['userId'] : null;
+        $requireProof = (bool) config('gocha.auth.switch_requires_device_token', true);
 
-        if ($requestedUserId && $actor && ($requestedUserId === $actor->id || $this->accountLinks->areLinked($actor->id, $requestedUserId))) {
-            $target = User::query()->find($requestedUserId);
-            if (! $target) {
-                return response()->json([
-                    'code' => 'ACCOUNT_NOT_FOUND',
-                    'message' => 'That account no longer exists.',
-                ], 404);
+        if (! $hasPresentedToken && ! $requestedUserId) {
+            throw ValidationException::withMessages([
+                'userId' => ['Provide a device token for the account to switch to.'],
+            ]);
+        }
+
+        $target = null;
+        $provenToken = null;
+
+        if ($hasPresentedToken) {
+            $candidate = $this->deviceTokens->findValid($presentedDeviceToken);
+            // A token for a different account than the one asked for proves nothing.
+            if ($candidate && (! $requestedUserId || $requestedUserId === $candidate->tokenable->id)) {
+                $provenToken = $candidate;
+                $target = $candidate->tokenable;
+                $this->deviceTokens->recordUse($candidate);
+
+                if ($actor && $actor->id !== $target->id) {
+                    $this->accountLinks->link($actor, $target);
+                }
             }
-        } elseif (is_string($presentedDeviceToken) && $presentedDeviceToken !== '') {
-            $target = $this->deviceTokens->resolveUser($presentedDeviceToken);
-            if (! $target) {
+        }
+
+        if (! $target && $requestedUserId && $actor) {
+            $linked = $requestedUserId !== $actor->id
+                && $this->accountLinks->areLinked($actor->id, $requestedUserId);
+
+            // The caller is already authenticated as this account, or the
+            // owner turned the link-only switch back on.
+            if ($requestedUserId === $actor->id || ($linked && ! $requireProof)) {
+                $target = User::query()->find($requestedUserId);
+                if (! $target) {
+                    return response()->json([
+                        'code' => 'ACCOUNT_NOT_FOUND',
+                        'message' => 'That account no longer exists.',
+                    ], 404);
+                }
+            } elseif ($linked && ! $hasPresentedToken) {
+                return response()->json([
+                    'code' => 'DEVICE_TOKEN_REQUIRED',
+                    'message' => 'Sign in to this account on this device to switch to it.',
+                ], 403);
+            }
+        }
+
+        if (! $target) {
+            if ($hasPresentedToken) {
                 return response()->json([
                     'code' => 'INVALID_DEVICE_TOKEN',
                     'message' => 'This account needs to sign in again.',
                 ], 401);
             }
 
-            if ($actor && $actor->id !== $target->id) {
-                $this->accountLinks->link($actor, $target);
-            }
-        } elseif ($requestedUserId) {
             if (! $actor) {
                 return response()->json([
                     'code' => 'UNAUTHENTICATED',
@@ -180,23 +215,24 @@ class AuthOtpController extends Controller
                 'code' => 'ACCOUNT_NOT_LINKED',
                 'message' => 'Those accounts are not linked.',
             ], 403);
-        } else {
-            throw ValidationException::withMessages([
-                'userId' => ['Provide a linked user id or a device token.'],
-            ]);
         }
 
         Auth::guard('web')->login($target);
 
-        if ($request->hasSession()) {
+        // Token clients keep the presented token until the new one is first
+        // used, so a lost response cannot strand the account. Cookie sessions
+        // never authenticate with the bearer, so there it is revoked at once.
+        $stateful = $request->hasSession();
+        if ($stateful) {
             $request->session()->regenerate();
         }
 
-        if (is_string($presentedDeviceToken) && $presentedDeviceToken !== '') {
+        $replaces = $stateful ? null : $provenToken;
+        $deviceToken = $this->deviceTokens->issue($target, $request, $replaces);
+
+        if ($hasPresentedToken && ! $replaces) {
             $this->deviceTokens->revokeCurrent($presentedDeviceToken);
         }
-
-        $deviceToken = $this->deviceTokens->issue($target);
 
         return response()->json([
             'user' => $target->load('activeBusinessListing')->toAuthPayload(),
@@ -212,7 +248,7 @@ class AuthOtpController extends Controller
             abort(401, 'Sign in required.');
         }
 
-        $deviceToken = $this->deviceTokens->issue($user);
+        $deviceToken = $this->deviceTokens->issue($user, $request);
 
         return response()->json([
             'deviceToken' => $deviceToken->plainTextToken,
@@ -220,8 +256,23 @@ class AuthOtpController extends Controller
         ]);
     }
 
+    /**
+     * POST is the supported method. GET stays for shipped builds; a browser
+     * request from another site is ignored so a link or redirect cannot sign
+     * anyone out. Native clients do not send Sec-Fetch-Site.
+     */
     public function clearSession(Request $request): JsonResponse
     {
+        if ($request->isMethod('GET')) {
+            $fetchSite = strtolower((string) $request->headers->get('Sec-Fetch-Site', ''));
+            if ($fetchSite !== '' && ! in_array($fetchSite, ['same-origin', 'none'], true)) {
+                return response()->json([
+                    'code' => 'FORBIDDEN',
+                    'message' => 'Use POST to clear the session.',
+                ], 403);
+            }
+        }
+
         // The account leaving this device stops getting pushes on it (docs/design/push.md).
         $this->pushTokens->forgetOnSignOut($request, $this->deviceTokens->resolveUser($request->bearerToken()) ?? $request->user());
         $this->deviceTokens->revokeCurrent($request->bearerToken());
