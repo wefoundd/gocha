@@ -15,6 +15,23 @@ return [
         'otp_signin_request_message' => 'A sign-in code has been sent to your email.',
         'otp_signup_request_message' => 'A verification code has been sent to your email.',
         'sms_per_phone_per_day' => 8,
+
+        // Switching to another account needs that account's own device token;
+        // being linked is not enough. False restores the link-only switch.
+        'switch_requires_device_token' => env('GOCHA_SWITCH_REQUIRES_DEVICE_TOKEN', true),
+
+        // Device token lifecycle, see docs/design/auth-tokens.md. Expiry and
+        // rotation only apply to tokens issued to (or rotated by) clients that
+        // send X-Gocha-Token-Rotation. Shipped builds and web keep tokens that
+        // never expire.
+        'device_tokens' => [
+            'idle_days' => 180,
+            'rotate_after_days' => 14,
+            'grace_minutes' => 10,
+            'legacy_prune_days' => 365,
+            'rotate_per_minute' => 12,
+            'issue_per_minute' => 20,
+        ],
     ],
 
     // App Store guideline 1.2: user content safety. Terms are masked in

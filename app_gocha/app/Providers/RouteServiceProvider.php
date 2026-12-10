@@ -58,6 +58,21 @@ class RouteServiceProvider extends ServiceProvider
             return Limit::perMinute(20)->by($request->ip());
         });
 
+        // Keyed by the token itself: several devices of one user, or several
+        // accounts on one device, must not eat each other's allowance.
+        RateLimiter::for('token-rotate', function (Request $request) {
+            $bearer = (string) $request->bearerToken();
+
+            return Limit::perMinute((int) config('gocha.auth.device_tokens.rotate_per_minute', 12))
+                ->by($bearer !== '' ? 'token:'.hash('sha256', $bearer) : 'ip:'.$request->ip());
+        });
+
+        // Every call mints a credential, so it gets its own, tighter limit.
+        RateLimiter::for('device-token-issue', function (Request $request) {
+            return Limit::perMinute((int) config('gocha.auth.device_tokens.issue_per_minute', 20))
+                ->by($request->user()?->id ?: $request->ip());
+        });
+
         $this->routes(function () {
             Route::middleware('api')
                 ->prefix('api')

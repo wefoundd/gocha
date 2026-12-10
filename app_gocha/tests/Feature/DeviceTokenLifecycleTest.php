@@ -1,0 +1,292 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\User;
+use App\Services\Auth\DeviceTokenService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
+use Illuminate\Testing\TestResponse;
+use Laravel\Sanctum\PersonalAccessToken;
+use Tests\TestCase;
+
+/**
+ * 1A-17 (docs/design/auth-tokens.md). The rule these tests protect: no token
+ * a client still depends on stops working because of rotation, and shipped
+ * builds (which send no capability header) are never expired or rotated.
+ */
+class DeviceTokenLifecycleTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const HINT = 'X-Gocha-Token-Rotate';
+
+    /** A request as a real token client sends it: fresh guard, own headers. */
+    private function send(string $method, string $uri, string $token, bool $rotationCapable): TestResponse
+    {
+        $this->app['auth']->forgetGuards();
+        $this->flushHeaders();
+
+        $headers = ['Authorization' => 'Bearer '.$token];
+        if ($rotationCapable) {
+            $headers['X-Gocha-Token-Rotation'] = '1';
+        }
+
+        return $this->withHeaders($headers)->json($method, $uri);
+    }
+
+    private function shippedBuild(string $method, string $uri, string $token): TestResponse
+    {
+        return $this->send($method, $uri, $token, false);
+    }
+
+    private function newBuild(string $method, string $uri, string $token): TestResponse
+    {
+        return $this->send($method, $uri, $token, true);
+    }
+
+    /** A token as issued before this change, or to a shipped build today. */
+    private function legacyToken(User $user): string
+    {
+        return app(DeviceTokenService::class)->issue($user)->plainTextToken;
+    }
+
+    /** A token as issued to a rotation-capable client. */
+    private function expiringToken(User $user): string
+    {
+        $request = Request::create('/', 'POST');
+        $request->headers->set('X-Gocha-Token-Rotation', '1');
+
+        return app(DeviceTokenService::class)->issue($user, $request)->plainTextToken;
+    }
+
+    public function test_shipped_builds_are_never_hinted_rotated_or_expired(): void
+    {
+        $user = User::factory()->create();
+        $token = $this->legacyToken($user);
+
+        $this->travel(3)->years();
+
+        $this->shippedBuild('GET', '/api/me', $token)
+            ->assertOk()
+            ->assertHeaderMissing(self::HINT);
+
+        // Even if such a client reached the endpoint, nothing is rotated.
+        $this->shippedBuild('POST', '/api/auth/token/rotate', $token)
+            ->assertOk()
+            ->assertJsonPath('rotated', false);
+
+        $this->assertSame(1, $user->tokens()->count());
+        $this->assertNull(PersonalAccessToken::findToken($token)->expires_at);
+
+        $this->travel(3)->years();
+
+        $this->shippedBuild('GET', '/api/me', $token)->assertOk();
+    }
+
+    public function test_tokens_get_an_expiry_only_for_rotation_capable_clients(): void
+    {
+        $user = User::factory()->create();
+        $token = $this->legacyToken($user);
+
+        $shipped = $this->shippedBuild('POST', '/api/auth/device-token', $token)->assertOk()->json('deviceToken');
+        $this->assertNull(PersonalAccessToken::findToken($shipped)->expires_at);
+
+        $capable = $this->newBuild('POST', '/api/auth/device-token', $token)->assertOk()->json('deviceToken');
+        $expiresAt = PersonalAccessToken::findToken($capable)->expires_at;
+        $this->assertNotNull($expiresAt);
+        $this->assertEqualsWithDelta(now()->addDays(180)->timestamp, $expiresAt->timestamp, 5);
+    }
+
+    public function test_grandfathered_token_is_rotated_on_next_use_by_a_new_build(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->legacyToken($user);
+
+        $this->newBuild('GET', '/api/me', $old)
+            ->assertOk()
+            ->assertHeader(self::HINT, 'due');
+
+        $new = $this->newBuild('POST', '/api/auth/token/rotate', $old)
+            ->assertOk()
+            ->assertJsonPath('rotated', true)
+            ->assertJsonPath('userId', $user->id)
+            ->json('deviceToken');
+
+        $this->assertNotSame($old, $new);
+        $this->assertNotNull(PersonalAccessToken::findToken($new)->expires_at);
+
+        // First use of the successor retires the old token after a grace period.
+        $this->newBuild('GET', '/api/me', $new)
+            ->assertOk()
+            ->assertJsonPath('user.id', $user->id)
+            ->assertHeaderMissing(self::HINT);
+
+        // Requests that were already in flight with the old token still work.
+        $this->travel(5)->minutes();
+        $this->newBuild('GET', '/api/me', $old)->assertOk()->assertHeaderMissing(self::HINT);
+
+        $this->travel(6)->minutes();
+        $this->newBuild('GET', '/api/me', $old)
+            ->assertUnauthorized()
+            ->assertJsonPath('code', 'UNAUTHENTICATED');
+        $this->newBuild('GET', '/api/me', $new)->assertOk();
+    }
+
+    public function test_old_token_keeps_working_when_the_rotation_response_is_lost(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->legacyToken($user);
+
+        // The response never reaches the client: the successor is never used.
+        $this->newBuild('POST', '/api/auth/token/rotate', $old)->assertJsonPath('rotated', true);
+
+        $this->travel(30)->days();
+        $this->newBuild('GET', '/api/me', $old)->assertOk()->assertHeader(self::HINT, 'due');
+
+        // The retry gets a working successor.
+        $retry = $this->newBuild('POST', '/api/auth/token/rotate', $old)
+            ->assertJsonPath('rotated', true)
+            ->json('deviceToken');
+
+        $this->newBuild('GET', '/api/me', $retry)->assertOk();
+        $this->travel(11)->minutes();
+        $this->newBuild('GET', '/api/me', $old)->assertUnauthorized();
+        $this->newBuild('GET', '/api/me', $retry)->assertOk();
+    }
+
+    public function test_rotation_is_only_due_after_the_rotation_age(): void
+    {
+        $user = User::factory()->create();
+        $token = $this->expiringToken($user);
+
+        $this->newBuild('GET', '/api/me', $token)->assertOk()->assertHeaderMissing(self::HINT);
+        $this->newBuild('POST', '/api/auth/token/rotate', $token)->assertOk()->assertJsonPath('rotated', false);
+        $this->assertSame(1, $user->tokens()->count());
+
+        $this->travel(15)->days();
+
+        $this->newBuild('GET', '/api/me', $token)->assertOk()->assertHeader(self::HINT, 'due');
+        $this->newBuild('POST', '/api/auth/token/rotate', $token)->assertOk()->assertJsonPath('rotated', true);
+    }
+
+    public function test_expiry_slides_with_use_and_an_idle_token_returns_401(): void
+    {
+        $user = User::factory()->create();
+        $token = $this->expiringToken($user);
+
+        // 300 days in total, but never idle for 180.
+        $this->travel(100)->days();
+        $this->newBuild('GET', '/api/me', $token)->assertOk();
+        $this->travel(100)->days();
+        $this->newBuild('GET', '/api/me', $token)->assertOk();
+        $this->travel(100)->days();
+        $this->newBuild('GET', '/api/me', $token)->assertOk();
+
+        $this->travel(181)->days();
+        $this->newBuild('GET', '/api/me', $token)
+            ->assertUnauthorized()
+            ->assertJsonPath('code', 'UNAUTHENTICATED');
+        $this->assertNull(app(DeviceTokenService::class)->resolveUser($token));
+    }
+
+    public function test_each_account_on_a_device_rotates_independently(): void
+    {
+        $alice = User::factory()->create();
+        $bob = User::factory()->create();
+        $aliceOld = $this->legacyToken($alice);
+        $bobToken = $this->legacyToken($bob);
+
+        $aliceNew = $this->newBuild('POST', '/api/auth/token/rotate', $aliceOld)
+            ->assertJsonPath('userId', $alice->id)
+            ->json('deviceToken');
+        $this->newBuild('GET', '/api/me', $aliceNew)->assertJsonPath('user.id', $alice->id);
+
+        $this->travel(11)->minutes();
+
+        $this->newBuild('GET', '/api/me', $aliceOld)->assertUnauthorized();
+        // Bob's token on the same device is untouched and still due.
+        $this->newBuild('GET', '/api/me', $bobToken)
+            ->assertOk()
+            ->assertJsonPath('user.id', $bob->id)
+            ->assertHeader(self::HINT, 'due');
+    }
+
+    public function test_sign_out_revokes_the_token_and_its_unconfirmed_family(): void
+    {
+        $user = User::factory()->create();
+        $old = $this->legacyToken($user);
+        $new = $this->newBuild('POST', '/api/auth/token/rotate', $old)->json('deviceToken');
+
+        // Signing out with the old token also kills the unused successor.
+        $this->newBuild('POST', '/api/auth/logout', $old)->assertOk();
+        $this->assertNull(PersonalAccessToken::findToken($old));
+        $this->assertNull(PersonalAccessToken::findToken($new));
+
+        // Signing out with a successor also kills the token it replaces.
+        $old = $this->legacyToken($user);
+        $new = $this->newBuild('POST', '/api/auth/token/rotate', $old)->json('deviceToken');
+        $this->newBuild('POST', '/api/auth/logout', $new)->assertOk();
+        $this->assertNull(PersonalAccessToken::findToken($old));
+        $this->assertNull(PersonalAccessToken::findToken($new));
+    }
+
+    public function test_issuing_a_token_no_longer_deletes_old_tokens_that_are_still_in_use(): void
+    {
+        $user = User::factory()->create();
+        $token = $this->legacyToken($user);
+
+        $this->travel(2)->years();
+        $this->shippedBuild('GET', '/api/me', $token)->assertOk();
+
+        // Used to delete every device token created over a year ago.
+        $this->legacyToken($user);
+
+        $this->shippedBuild('GET', '/api/me', $token)->assertOk();
+    }
+
+    public function test_rotation_is_rate_limited_per_token_and_a_429_does_not_end_the_session(): void
+    {
+        $user = User::factory()->create();
+        $token = $this->legacyToken($user);
+        $other = $this->legacyToken(User::factory()->create());
+
+        for ($i = 0; $i < 12; $i++) {
+            $this->newBuild('POST', '/api/auth/token/rotate', $token)->assertOk();
+        }
+
+        $this->newBuild('POST', '/api/auth/token/rotate', $token)
+            ->assertStatus(429)
+            ->assertJsonPath('code', 'RATE_LIMITED');
+
+        // The limited token is still a valid session, and other tokens are not limited.
+        $this->newBuild('GET', '/api/me', $token)->assertOk()->assertJsonPath('user.id', $user->id);
+        $this->newBuild('POST', '/api/auth/token/rotate', $other)->assertOk();
+    }
+
+    public function test_device_token_issue_is_rate_limited(): void
+    {
+        $user = User::factory()->create();
+        $token = $this->legacyToken($user);
+
+        for ($i = 0; $i < 20; $i++) {
+            $this->shippedBuild('POST', '/api/auth/device-token', $token)->assertOk();
+        }
+
+        $this->shippedBuild('POST', '/api/auth/device-token', $token)->assertStatus(429);
+        $this->shippedBuild('GET', '/api/me', $token)->assertOk();
+    }
+
+    public function test_cookie_sessions_are_not_rotated(): void
+    {
+        $user = User::factory()->create();
+
+        $this->actingAs($user)
+            ->withHeaders(['X-Gocha-Token-Rotation' => '1'])
+            ->postJson('/api/auth/token/rotate')
+            ->assertOk()
+            ->assertJsonPath('rotated', false);
+
+        $this->assertSame(0, $user->tokens()->count());
+    }
+}
