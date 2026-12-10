@@ -268,6 +268,8 @@ export type AppMeta = {
   account: {
     phoneSignInEnabled: boolean;
   };
+  /** Where the realtime socket is. Null or absent: realtime is off and the app polls. */
+  realtime?: unknown;
 };
 
 export type OtpVerifyResult = {
@@ -1018,6 +1020,8 @@ export type ConversationPreferencesInput = Partial<ConversationFlagsRecord>;
 
 export type ConversationMessageRecord = {
   id: string;
+  /** Position in the conversation. Null or absent from a server without sequences. */
+  sequence?: number | null;
   type: string;
   text: string | null;
   originalText?: string | null;

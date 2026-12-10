@@ -54,6 +54,7 @@ export const API_PATHS = {
   conversationTyping: (conversationId: number) =>
     `/api/conversations/${conversationId}/typing`,
   inboxUnread: '/api/inbox/unread',
+  broadcastingAuth: '/api/broadcasting/auth',
   statuses: '/api/statuses',
   catchUp: '/api/catch-up',
   gochaAiChat: '/api/gocha-ai/chat',

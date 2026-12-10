@@ -36,7 +36,12 @@ import { StatusRing } from '../../components/status/StatusRing';
 import { openStatusViewer } from '../../navigation/rootNavigation';
 import { statusRingTone } from '../../status/statusLogic';
 import type { ActionSheetItem } from '../../components/chat/ActionSheet';
-import { useChat } from '../../chat/ChatContext';
+import {
+  useChat,
+  useChatMessages,
+  useChatTyping,
+  useRealtimeLive,
+} from '../../chat/ChatContext';
 import {
   disappearingSettingSummary,
   formatDurationLabelShort,
@@ -51,6 +56,11 @@ import { formatLongDate } from '../../utils/formatDateTime';
 import { useGochaTheme } from '../../theme';
 import type { ChatsStackParamList, RootTabParamList } from '../../navigation/types';
 
+const MESSAGE_POLL_MS = 4_000;
+const TYPING_POLL_MS = 2_000;
+/** Safety net while the realtime socket is live. */
+const LIVE_MESSAGE_POLL_MS = 45_000;
+
 export function ChatDetailScreen() {
   const navigation = useNavigation();
   const tabNavigation =
@@ -62,7 +72,9 @@ export function ChatDetailScreen() {
   const chatApi = useChat();
   const chatId = route.params.chatId;
   const chat = chatApi.getChat(chatId);
-  const messages = chatApi.messagesFor(chatId);
+  const messages = useChatMessages(chatId);
+  const typingNames = useChatTyping(chatId);
+  const realtimeLive = useRealtimeLive();
   const listRef = useRef<FlatList<ChatMessage>>(null);
   const [draft, setDraft] = useState(() => chatApi.getChatDraft(chatId));
   const draftRef = useRef(draft);
@@ -92,8 +104,11 @@ export function ChatDetailScreen() {
   }, [chatId]);
 
   useEffect(() => {
+    // Realtime events for the chat on screen are applied at once and mark it read.
+    chatApi.setChatOpen(chatId, true);
     void chatApi.ensureMessagesLoaded(chatId);
     chatApi.openChat(chatId);
+    return () => chatApi.setChatOpen(chatId, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId]);
 
@@ -114,22 +129,32 @@ export function ChatDetailScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chatId, chat]);
 
+  // Polling is the fallback. While the realtime socket is live, messages arrive
+  // by event and the poll is only a slow safety net; when the socket is down
+  // (or realtime is not configured) the usual fast intervals apply.
   useEffect(() => {
-    const interval = setInterval(() => {
-      void chatApi.refreshMessagesForChat(chatId);
-    }, 4000);
+    const interval = setInterval(
+      () => {
+        void chatApi.refreshMessagesForChat(chatId);
+      },
+      realtimeLive ? LIVE_MESSAGE_POLL_MS : MESSAGE_POLL_MS,
+    );
     return () => clearInterval(interval);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatId]);
+  }, [chatId, realtimeLive]);
 
   useEffect(() => {
+    if (realtimeLive) {
+      // Typing arrives by event; there is nothing to poll.
+      return;
+    }
     void chatApi.refreshTypingForChat(chatId);
     const interval = setInterval(() => {
       void chatApi.refreshTypingForChat(chatId);
-    }, 2000);
+    }, TYPING_POLL_MS);
     return () => clearInterval(interval);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatId]);
+  }, [chatId, realtimeLive]);
 
   useLayoutEffect(() => {
     if (!tabNavigation) {
@@ -154,7 +179,7 @@ export function ChatDetailScreen() {
 
   // Hooks must stay above the `!chat` early return: the chat can load after the
   // first render (new chat, search result, deep link) and React then throws.
-  const showTypingIndicator = !searchOpen && chatApi.isChatTyping(chatId);
+  const showTypingIndicator = !searchOpen && typingNames.length > 0;
 
   useEffect(() => {
     if (showTypingIndicator && !searchOpen) {
@@ -244,7 +269,7 @@ export function ChatDetailScreen() {
       )
     : messages;
   const typingLabel = showTypingIndicator
-    ? formatTypingLabel(chatApi.typingLabelNames(chatId), t)
+    ? formatTypingLabel(typingNames, t)
     : '';
 
   function handleSend(payload: string | ComposerSendPayload) {

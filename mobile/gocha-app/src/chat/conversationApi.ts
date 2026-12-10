@@ -21,8 +21,10 @@ import {
   type GroupPostInput,
   type UploadProgressHandler,
 } from '../api/client';
+import { fetchConversationMessagePage, fetchConversationPage } from '../api/chatSyncApi';
 import { chatFlagsFromRecord, chatFlagsOf, DEFAULT_CHAT_FLAGS } from './chatPreferencesStore';
 import { mapMessageRecord } from './messageMapping';
+import type { MessagePage, MessagePageQuery } from './messageSync';
 import { isOrderAssistantChat } from './orderAssistant';
 import type { ChatFlags, ChatRecord } from './types';
 import { formatIsoNumericDate } from '../utils/formatDateTime';
@@ -104,6 +106,79 @@ export async function loadConversations(
   );
 }
 
+const CONVERSATION_PAGE_SIZE = 100;
+
+/**
+ * The conversation list, a page at a time (docs/design/realtime.md, section 5).
+ *
+ * `since` null: every page, the whole list (`complete` is true).
+ * `since` set to the newest activity seen by the last full pass (a server
+ * time, so device clocks do not matter): stop at the first page whose last
+ * row is older. `complete` is then false and the rows are only the recently
+ * active ones. A server that does not page answers with the whole list.
+ */
+export async function loadConversationPages(
+  existing: ChatRecord[],
+  cachedFlags: Record<string, ChatFlags> = {},
+  since: number | null = null,
+): Promise<{ chats: ChatRecord[]; complete: boolean; newestActivityAt: number | null }> {
+  const byId = new Map(existing.map((chat) => [chat.id, chat]));
+  const chats: ChatRecord[] = [];
+  let newestActivityAt: number | null = null;
+  let cursor: string | undefined;
+
+  for (;;) {
+    const page = await fetchConversationPage({ limit: CONVERSATION_PAGE_SIZE, cursor });
+    let oldestOnPage = Infinity;
+    for (const record of page.conversations) {
+      const activityAt = record.lastActivityAt ? new Date(record.lastActivityAt).getTime() : NaN;
+      if (!Number.isNaN(activityAt)) {
+        newestActivityAt = Math.max(newestActivityAt ?? 0, activityAt);
+      }
+      oldestOnPage = Math.min(oldestOnPage, Number.isNaN(activityAt) ? 0 : activityAt);
+      chats.push(
+        mapConversationRecord(record, byId.get(String(record.id)), cachedFlags[String(record.id)]),
+      );
+    }
+
+    if (!page.paging?.hasMore || !page.paging.nextCursor) {
+      return { chats, complete: true, newestActivityAt };
+    }
+    if (since !== null && oldestOnPage < since) {
+      return { chats, complete: false, newestActivityAt };
+    }
+    cursor = page.paging.nextCursor;
+  }
+}
+
+/** One page of a chat's messages, mapped for the viewer. See `messageSync.ts`. */
+export async function loadMessagePage(
+  chatId: string,
+  query: MessagePageQuery,
+  viewerUserId?: number | null,
+): Promise<MessagePage> {
+  const page = await fetchConversationMessagePage(Number(chatId), query);
+  return {
+    messages: page.messages.map((record) => mapMessageRecord(record, viewerUserId)),
+    paging: page.paging
+      ? {
+          hasMore: page.paging.hasMore,
+          oldestSequence: page.paging.oldestSequence,
+          newestSequence: page.paging.newestSequence,
+        }
+      : null,
+  };
+}
+
+/**
+ * Tells the server this device has received its incoming messages, so senders
+ * see "delivered". Messages that arrive by socket are not fetched, and the
+ * server marks delivery when the list is read: one row is enough.
+ */
+export async function acknowledgeDelivery(): Promise<void> {
+  await fetchConversationPage({ limit: 1 });
+}
+
 export async function loadConversation(chatId: string): Promise<ChatRecord> {
   const record = await fetchConversation(Number(chatId));
   return mapConversationRecord(record);
@@ -133,6 +208,19 @@ export function mergeConversationLists(
   });
 
   return [assistant, ...apiChats, ...keep];
+}
+
+/** Replace the rows that came back and add the new ones; every other row is left alone. */
+export function upsertConversationRows(current: ChatRecord[], rows: ChatRecord[]): ChatRecord[] {
+  if (rows.length === 0) {
+    return current;
+  }
+  const byId = new Map(rows.map((chat) => [chat.id, chat]));
+  const known = new Set(current.map((chat) => chat.id));
+  return [
+    ...current.map((chat) => byId.get(chat.id) ?? chat),
+    ...rows.filter((chat) => !known.has(chat.id)),
+  ];
 }
 
 export async function loadConversationMessages(

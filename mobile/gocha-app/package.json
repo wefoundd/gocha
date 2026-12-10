@@ -30,6 +30,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "expo-font": "^57.0.1",
     "firebase": "^11.10.0",
+    "pusher-js": "^8.6.0",
     "react": "19.2.3",
     "react-dom": "^19.2.3",
     "react-native": "0.87.0",
