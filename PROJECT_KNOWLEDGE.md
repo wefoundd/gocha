@@ -308,8 +308,9 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
 ### Tests and type checking
 - **Jest:** 40 files in `__tests__/` (141 tests passing at the last run). Run with `npm test` or `npx jest __tests__/x.test.ts`.
 - **jest.config.js:** RN preset, Ionicons and AsyncStorage mocked.
-- **`npx tsc --noEmit`** is NOT clean (about 199 errors, mostly the missing DOM lib). Compare error counts before and after a change rather than expecting zero.
-- **`npm run lint`** is also noisy: it probably lints the build output.
+- **Type check:** `npm run typecheck:baseline` fails if `tsc` errors rise above `tsc-baseline.txt` (50 after the 1A-01 tsconfig fix; was 199). CI runs it. Lower the number when you fix errors; never raise it. See the app README.
+- **`npm run lint`** no longer lints build output (`.eslintignore`); a few real lint errors remain and lint is not in CI yet.
+- **CI:** `.github/workflows/ci.yml` runs `php artisan test`, Jest and the tsc baseline on every PR and push to `main`. It never deploys.
 
 ### Build and run
 - **Web:**
@@ -386,7 +387,7 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
 ## 8. Workflow for any change
 1. `git pull`, then branch from `main` (`feature/…`, `fix/…`).
 2. Make the change on both the backend and the app when needed, keeping web/native parity (check the `.web` twins).
-3. Run `php artisan test` (from `app_gocha/`), `npm test` and `npm run build:web` (from `mobile/gocha-app/`). Make sure tsc errors don't increase.
+3. Run `php artisan test` (from `app_gocha/`), `npm test` and `npm run build:web` (from `mobile/gocha-app/`). Run `npm run typecheck:baseline` (tsc errors must not rise above the baseline).
 4. Commit, push and open a PR to `main`.
 5. Deploy only when asked: `scripts/deploy-to-contabo.sh`, then the README smoke checks.
 6. Native changes need a version bump and a store build (section 5).
