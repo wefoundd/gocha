@@ -187,14 +187,32 @@ incoming.unlink()
 print("injected_env_keys=" + ",".join(sorted(updates)))
 PY
 fi
-# Maintenance mode only around the migration, so no request runs against a half-migrated
-# schema. API calls get a 503 with Retry-After for these few seconds; the web shell is static
-# and stays up. The trap brings the site back even when the migration fails.
-trap 'php artisan up || true' EXIT
-php artisan down --retry=15 || true
-php artisan migrate --force
-php artisan up
-trap - EXIT
+# Maintenance mode only when a migration is pending, and only around it, so no request runs
+# against a half-migrated schema. API calls get a 503 with Retry-After for those few seconds;
+# the web shell is static and stays up. A deploy with nothing to migrate has no 503 window.
+# If the site was already in maintenance mode before this deploy, it is left that way.
+MIGRATIONS_PENDING=1
+if MIGRATE_STATUS="$(php artisan migrate:status --no-ansi 2>&1)"; then
+  if ! grep -Eq 'Pending[[:space:]]*$' <<<"$MIGRATE_STATUS"; then
+    MIGRATIONS_PENDING=0
+  fi
+fi
+# A failed status check (for example no migrations table yet) counts as pending.
+ALREADY_DOWN=0
+if [[ -f storage/framework/down ]]; then
+  ALREADY_DOWN=1
+fi
+if [[ "$MIGRATIONS_PENDING" -eq 1 && "$ALREADY_DOWN" -eq 0 ]]; then
+  # The trap brings the site back even when the migration fails.
+  trap 'php artisan up || true' EXIT
+  php artisan down --retry=15 || true
+  php artisan migrate --force
+  php artisan up
+  trap - EXIT
+else
+  echo "maintenance_window=skipped pending=$MIGRATIONS_PENDING already_down=$ALREADY_DOWN"
+  php artisan migrate --force
+fi
 php artisan storage:link || true
 php artisan config:clear || true
 php artisan gocha:sync-review-login-user || true

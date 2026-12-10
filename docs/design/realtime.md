@@ -162,8 +162,10 @@ Order of work for 1A-02, and the gate:
 
 It is idempotent (safe to re-run after a partial failure). Rehearse on staging with a copy of production.
 
-Deploy window. `scripts/deploy-to-contabo.sh` puts the API in maintenance mode around `migrate` (503 with
-`Retry-After` for a few seconds; the static web shell stays up) and always brings it back. Independently,
+Deploy window. When `php artisan migrate:status` shows a pending migration, `scripts/deploy-to-contabo.sh`
+puts the API in maintenance mode around `migrate` (503 with `Retry-After` for a few seconds; the static
+web shell stays up) and always brings it back. A deploy with nothing to migrate has no 503 window, and a
+maintenance mode that was already on before the deploy is left on. Independently,
 the code works without the columns: sends are stored with no sequence, chat lists, message lists and
 read receipts behave as before, and only cursor requests answer 503. The migration then numbers those
 messages too.
@@ -179,3 +181,9 @@ php artisan gocha:messages-resequence             # number them; safe to repeat
 It renumbers from the first unnumbered message onwards in `id` order, so a message sent before the repair
 ran still ends up after the older ones. Earlier messages keep their sequence. `--conversation=<id>` limits
 it to one chat.
+
+After a repair, messages that already had a number can have moved up. A client that only asks for
+`after=<highest sequence held>` would miss a newly numbered message that landed below its cursor, and
+would keep the old number on its cached copy of a moved one. So the 1A-06 client must not rely on `after=` cursors alone:
+it reconciles the newest page (section 5, step 4) on every catch-up and takes each message's sequence from
+that response.
