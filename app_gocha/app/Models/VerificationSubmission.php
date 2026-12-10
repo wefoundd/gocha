@@ -2,9 +2,9 @@
 
 namespace App\Models;
 
+use App\Services\Media\PrivateMedia;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Facades\Storage;
 
 class VerificationSubmission extends Model
 {
@@ -39,14 +39,18 @@ class VerificationSubmission extends Model
         return $this->belongsTo(User::class, 'reviewed_by_user_id');
     }
 
-    public function toPayload(): array
+    /**
+     * @param  bool  $includeDocument  true only in admin responses: the document
+     *                                 URL is a signed link to a private file (1A-16).
+     */
+    public function toPayload(bool $includeDocument = false): array
     {
         return [
             'id' => $this->id,
             'type' => $this->type,
             'status' => $this->status,
             'businessListingId' => $this->business_listing_id,
-            'documentUrl' => Storage::disk('public')->url($this->document_path),
+            'documentUrl' => $includeDocument ? app(PrivateMedia::class)->verificationUrl($this) : null,
             'reviewedAt' => $this->reviewed_at?->toIso8601String(),
             'rejectionReason' => $this->rejection_reason,
             'createdAt' => $this->created_at?->toIso8601String(),

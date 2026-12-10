@@ -21,7 +21,7 @@ class AdminVerificationController extends Controller
             ->where('status', $status)
             ->orderBy('created_at')
             ->get()
-            ->map(fn (VerificationSubmission $submission) => $submission->toPayload())
+            ->map(fn (VerificationSubmission $submission) => $submission->toPayload(includeDocument: true))
             ->values();
 
         return response()->json(['submissions' => $submissions]);
@@ -32,7 +32,7 @@ class AdminVerificationController extends Controller
         $submission = $this->verifications->approve($verificationSubmission, $request->user());
 
         return response()->json([
-            'submission' => $submission->toPayload(),
+            'submission' => $submission->toPayload(includeDocument: true),
             'message' => 'Verification approved.',
         ]);
     }
@@ -50,7 +50,7 @@ class AdminVerificationController extends Controller
         );
 
         return response()->json([
-            'submission' => $submission->toPayload(),
+            'submission' => $submission->toPayload(includeDocument: true),
             'message' => 'Verification rejected.',
         ]);
     }

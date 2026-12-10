@@ -34,6 +34,9 @@ class ChatVoiceFileMessageTest extends TestCase
     {
         parent::setUp();
         Storage::fake('public');
+        Storage::fake('private');
+        // Signed media URLs carry an expiry; a fixed clock keeps them comparable.
+        $this->freezeTime();
     }
 
     public function test_a_voice_note_is_stored_and_returned_with_its_duration(): void
@@ -53,8 +56,8 @@ class ChatVoiceFileMessageTest extends TestCase
             ->json('message');
 
         $this->assertSame(strlen($this->m4aBytes()), $sent['fileSize']);
-        $this->assertStringEndsWith('.m4a', $sent['mediaUrl']);
-        $this->assertCount(1, Storage::disk('public')->allFiles("conversation-media/{$alice->id}"));
+        $this->assertStringEndsWith('.m4a', (string) parse_url($sent['mediaUrl'], PHP_URL_PATH));
+        $this->assertCount(1, Storage::disk('private')->allFiles("conversation-media/{$alice->id}"));
 
         $this->actingAs($bob)->getJson("/api/conversations/{$conversationId}/messages")
             ->assertOk()
@@ -103,7 +106,7 @@ class ChatVoiceFileMessageTest extends TestCase
 
         $this->assertArrayNotHasKey('durationSec', $sent);
         // The stored name and extension are the server's, never the client's.
-        $this->assertMatchesRegularExpression('~/conversation-media/'.$alice->id.'/[A-Za-z0-9]{40}\.pdf$~', $sent['mediaUrl']);
+        $this->assertMatchesRegularExpression('~/api/media/conversation-media/'.$alice->id.'/[A-Za-z0-9]{40}\.pdf$~', (string) parse_url($sent['mediaUrl'], PHP_URL_PATH));
 
         $this->actingAs($bob)->getJson("/api/conversations/{$conversationId}/messages")
             ->assertJsonPath('messages.0.fileName', 'Quote 2026.PDF')
@@ -153,7 +156,7 @@ class ChatVoiceFileMessageTest extends TestCase
             $this->tempFile("%PDF-1.4\n".str_repeat('x', 100)), 'voice.m4a', 'audio/mp4', null, true,
         ), ['durationSec' => 3])->assertStatus(422)->assertJsonPath('code', 'UNSUPPORTED_FILE_TYPE');
 
-        $this->assertSame([], Storage::disk('public')->allFiles());
+        $this->assertSame([], Storage::disk('private')->allFiles());
         $this->assertDatabaseCount('messages', 0);
     }
 
@@ -222,7 +225,7 @@ class ChatVoiceFileMessageTest extends TestCase
             ->assertForbidden()->assertJsonPath('code', 'USER_BLOCKED');
         $this->sendFile($bob, $conversationId, 'file', UploadedFile::fake()->createWithContent('a.txt', 'hello'))
             ->assertForbidden()->assertJsonPath('code', 'USER_BLOCKED');
-        $this->assertSame([], Storage::disk('public')->allFiles());
+        $this->assertSame([], Storage::disk('private')->allFiles());
 
         // In a group the message is sent, but the person who blocked the sender never gets it.
         Event::fake([MessageCreated::class]);
@@ -316,7 +319,7 @@ class ChatVoiceFileMessageTest extends TestCase
             ->assertJsonPath('message.durationSec', 6)
             ->json('message');
 
-        $this->assertStringEndsWith('.webm', $sent['mediaUrl']);
+        $this->assertStringEndsWith('.webm', (string) parse_url($sent['mediaUrl'], PHP_URL_PATH));
     }
 
     /**
@@ -366,10 +369,10 @@ class ChatVoiceFileMessageTest extends TestCase
             ->assertJsonPath('message.fileName', 'voice-message.m4a')
             ->json('message');
 
-        $files = Storage::disk('public')->allFiles("conversation-media/{$alice->id}");
+        $files = Storage::disk('private')->allFiles("conversation-media/{$alice->id}");
         $this->assertCount(1, $files);
         $this->assertStringEndsWith('.m4a', $files[0]);
-        $stored = Storage::disk('public')->get($files[0]);
+        $stored = Storage::disk('private')->get($files[0]);
         $this->assertSame('ftyp', substr($stored, 4, 4));
         $this->assertSame(strlen($stored), $sent['fileSize']);
     }

@@ -5,14 +5,17 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\BusinessListing;
 use App\Models\VerificationSubmission;
+use App\Services\Media\PrivateMedia;
 use App\Services\Verification\VerificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 
 class VerificationController extends Controller
 {
-    public function __construct(private readonly VerificationService $verifications) {}
+    public function __construct(
+        private readonly VerificationService $verifications,
+        private readonly PrivateMedia $media,
+    ) {}
 
     public function mine(Request $request): JsonResponse
     {
@@ -37,7 +40,7 @@ class VerificationController extends Controller
             'document' => ['required', 'file', 'image', 'max:5120'],
         ]);
 
-        $path = $validated['document']->store('verification/user', 'public');
+        $path = $validated['document']->store('verification/user', $this->media->diskName());
         $submission = $this->verifications->submitUserIdentity($request->user(), $path);
 
         return response()->json([
@@ -59,7 +62,7 @@ class VerificationController extends Controller
             'document' => ['required', 'file', 'image', 'max:5120'],
         ]);
 
-        $path = $validated['document']->store('verification/business', 'public');
+        $path = $validated['document']->store('verification/business', $this->media->diskName());
         $submission = $this->verifications->submitBusinessListing($businessListing, $path);
 
         return response()->json([

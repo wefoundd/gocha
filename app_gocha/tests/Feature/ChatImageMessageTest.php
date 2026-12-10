@@ -14,7 +14,8 @@ class ChatImageMessageTest extends TestCase
 
     public function test_user_can_send_image_message_with_optional_caption(): void
     {
-        Storage::fake('public');
+        Storage::fake('private');
+        $this->freezeTime();
 
         $alice = User::factory()->create();
         $bob = User::factory()->create();

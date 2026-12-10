@@ -101,9 +101,15 @@ class MessagePayloadFactory
         $metadata = is_array($message->metadata) ? $message->metadata : [];
         $mediaPath = is_string($metadata['mediaPath'] ?? null) ? $metadata['mediaPath'] : null;
 
+        $fileName = is_string($metadata['fileName'] ?? null) ? $metadata['fileName'] : null;
+
         $payload = [
-            'mediaUrl' => $this->media->url($mediaPath),
-            'fileName' => is_string($metadata['fileName'] ?? null) ? $metadata['fileName'] : null,
+            // A signed URL (1A-16). Documents download; images and voice notes play inline.
+            'mediaUrl' => $this->media->url(
+                $mediaPath,
+                $type === MessageType::FILE ? ($fileName ?? basename((string) $mediaPath)) : null,
+            ),
+            'fileName' => $fileName,
             'mimeType' => is_string($metadata['mimeType'] ?? null) ? $metadata['mimeType'] : null,
         ];
 
