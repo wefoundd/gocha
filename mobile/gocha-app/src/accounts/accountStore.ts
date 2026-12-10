@@ -2,6 +2,7 @@ import {
   hydrateMemoryKv,
   memoryKvGet,
   memoryKvNeedsHydration,
+  memoryKvPersistAhead,
   memoryKvRemove,
   memoryKvSet,
 } from './memoryKv';
@@ -58,6 +59,14 @@ export function readStoredAccounts(): StoredAccount[] {
 
 export function writeStoredAccounts(accounts: StoredAccount[]): void {
   memoryKvSet(STORAGE_KEY, JSON.stringify(accounts));
+}
+
+/**
+ * Stores an account list on disk before the app starts using it. Rejects if
+ * it could not be stored; the in-memory list is left as it was either way.
+ */
+export function persistStoredAccountsAhead(accounts: StoredAccount[]): Promise<void> {
+  return memoryKvPersistAhead(STORAGE_KEY, JSON.stringify(accounts));
 }
 
 export function readActiveAccountId(): number | null {

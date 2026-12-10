@@ -1,4 +1,9 @@
-import { loadPersistedKv, persistKvRemove, persistKvSet } from './persistentKv';
+import {
+  loadPersistedKv,
+  persistKvRemove,
+  persistKvSet,
+  persistKvSetDurably,
+} from './persistentKv';
 
 const memory = new Map<string, string>();
 
@@ -62,6 +67,19 @@ export function memoryKvSet(key: string, value: string): void {
   } catch {
     // Keep the in-memory copy.
   }
+}
+
+/**
+ * Writes a value to disk without changing what the app currently reads, and
+ * resolves once it is stored (rejects if it could not be stored). Follow up
+ * with memoryKvSet to start using the value.
+ */
+export async function memoryKvPersistAhead(key: string, value: string): Promise<void> {
+  if (!hasLocalStorage()) {
+    await persistKvSetDurably(key, value);
+    return;
+  }
+  localStorage.setItem(key, value);
 }
 
 export function memoryKvRemove(key: string): void {

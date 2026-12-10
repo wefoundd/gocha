@@ -5,4 +5,6 @@ export async function loadPersistedKv(_keys: string[]): Promise<Record<string, s
 
 export function persistKvSet(_key: string, _value: string): void {}
 
+export async function persistKvSetDurably(_key: string, _value: string): Promise<void> {}
+
 export function persistKvRemove(_key: string): void {}
