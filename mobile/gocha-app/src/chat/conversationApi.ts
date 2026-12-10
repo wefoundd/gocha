@@ -12,12 +12,14 @@ import {
   fetchConversations,
   markConversationRead,
   postConversationTyping,
+  sendConversationAttachmentMessage,
   sendConversationImageMessage,
   sendConversationMessage,
   sendGroupPost,
   type ConversationRecord,
   type ConversationTypingUser,
   type GroupPostInput,
+  type UploadProgressHandler,
 } from '../api/client';
 import { chatFlagsFromRecord, chatFlagsOf, DEFAULT_CHAT_FLAGS } from './chatPreferencesStore';
 import { mapMessageRecord } from './messageMapping';
@@ -209,6 +211,22 @@ export async function postImageMessage(
   viewerUserId?: number | null,
 ) {
   const record = await sendConversationImageMessage(Number(chatId), file, options);
+  return mapMessageRecord(record, viewerUserId);
+}
+
+export async function postAttachmentMessage(
+  chatId: string,
+  file: Blob,
+  options: {
+    type: 'voice' | 'file';
+    fileName: string;
+    text?: string;
+    durationSec?: number;
+    onProgress?: UploadProgressHandler;
+  },
+  viewerUserId?: number | null,
+) {
+  const record = await sendConversationAttachmentMessage(Number(chatId), file, options);
   return mapMessageRecord(record, viewerUserId);
 }
 

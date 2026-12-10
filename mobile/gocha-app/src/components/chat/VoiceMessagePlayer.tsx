@@ -3,6 +3,7 @@ import { Pressable, Text, View, StyleSheet } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import type * as NitroSoundModule from 'react-native-nitro-sound';
 
+import { formatVoiceDuration } from '../../chat/attachments';
 import { useGochaTheme } from '../../theme';
 
 /** One recorder/player instance from react-native-nitro-sound. */
@@ -52,6 +53,8 @@ function releaseOwner(owner: PlayerOwner) {
 export function VoiceMessagePlayer({ mediaUrl, durationSec = 0, outgoing }: Props) {
   const { theme } = useGochaTheme();
   const [playing, setPlaying] = useState(false);
+  // Set when playback fails, e.g. a browser WebM recording on an iPhone.
+  const [unplayable, setUnplayable] = useState(false);
   const [speedIndex, setSpeedIndex] = useState(0);
   const playbackRate = PLAYBACK_SPEEDS[speedIndex];
   const pausedRef = useRef(false);
@@ -95,6 +98,7 @@ export function VoiceMessagePlayer({ mediaUrl, durationSec = 0, outgoing }: Prop
     }
     currentOwner = owner;
     pausedRef.current = false;
+    setUnplayable(false);
     setPlaying(true);
 
     const sound = player();
@@ -116,6 +120,7 @@ export function VoiceMessagePlayer({ mediaUrl, durationSec = 0, outgoing }: Prop
       if (currentOwner === owner) {
         currentOwner = null;
         owner.onStopped();
+        setUnplayable(true);
       }
     }
   }
@@ -152,62 +157,72 @@ export function VoiceMessagePlayer({ mediaUrl, durationSec = 0, outgoing }: Prop
       <View style={styles.row}>
         <Ionicons name="play" size={18} color={iconColor} />
         <Text style={{ color: labelColor, fontFamily: theme.typography.mono, fontSize: 13 }}>
-          {durationSec}s
+          {formatVoiceDuration(durationSec)}
         </Text>
       </View>
     );
   }
 
   return (
-    <View style={styles.row}>
-      <Pressable
-        onPress={togglePlay}
-        hitSlop={8}
-        style={styles.playButton}
-        accessibilityRole="button"
-        accessibilityLabel={playing ? 'Pause voice message' : 'Play voice message'}>
-        <Ionicons name={playing ? 'pause' : 'play'} size={18} color={iconColor} />
-      </Pressable>
+    <View style={styles.wrap}>
+      <View style={styles.row}>
+        <Pressable
+          onPress={togglePlay}
+          hitSlop={8}
+          style={styles.playButton}
+          accessibilityRole="button"
+          accessibilityLabel={playing ? 'Pause voice message' : 'Play voice message'}>
+          <Ionicons name={playing ? 'pause' : 'play'} size={18} color={iconColor} />
+        </Pressable>
 
-      <View style={styles.waveform}>
-        {[...Array(12)].map((_, index) => (
-          <View
-            key={index}
-            style={{
-              width: 3,
-              height: 6 + (index % 4) * 4,
-              backgroundColor: playing ? iconColor : `${iconColor}88`,
-              borderRadius: 2,
-            }}
-          />
-        ))}
-      </View>
+        <View style={styles.waveform}>
+          {[...Array(12)].map((_, index) => (
+            <View
+              key={index}
+              style={{
+                width: 3,
+                height: 6 + (index % 4) * 4,
+                backgroundColor: playing ? iconColor : `${iconColor}88`,
+                borderRadius: 2,
+              }}
+            />
+          ))}
+        </View>
 
-      <Text style={{ color: labelColor, fontFamily: theme.typography.mono, fontSize: 13, minWidth: 28 }}>
-        {durationSec}s
-      </Text>
-
-      <Pressable
-        onPress={cycleSpeed}
-        hitSlop={6}
-        style={styles.speedButton}
-        accessibilityRole="button"
-        accessibilityLabel={`Playback speed ${playbackRate}x`}>
-        <Text
-          style={{
-            color: labelColor,
-            fontFamily: theme.typography.mono,
-            fontSize: 12,
-            fontWeight: '600',
-          }}>
-          {playbackRate}x
+        <Text style={{ color: labelColor, fontFamily: theme.typography.mono, fontSize: 13, minWidth: 28 }}>
+          {formatVoiceDuration(durationSec)}
         </Text>
-      </Pressable>
+
+        <Pressable
+          onPress={cycleSpeed}
+          hitSlop={6}
+          style={styles.speedButton}
+          accessibilityRole="button"
+          accessibilityLabel={`Playback speed ${playbackRate}x`}>
+          <Text
+            style={{
+              color: labelColor,
+              fontFamily: theme.typography.mono,
+              fontSize: 12,
+              fontWeight: '600',
+            }}>
+            {playbackRate}x
+          </Text>
+        </Pressable>
+      </View>
+      {unplayable ? (
+        <Text style={{ color: labelColor, fontFamily: theme.typography.sans, fontSize: 12, opacity: 0.85 }}>
+          This recording can't be played on this device.
+        </Text>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  wrap: {
+    gap: 4,
+  },
   row: {
     flexDirection: 'row',
     alignItems: 'center',

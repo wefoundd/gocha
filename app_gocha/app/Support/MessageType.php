@@ -16,10 +16,17 @@ final class MessageType
 
     public const IMAGE = 'image';
 
+    public const VOICE = 'voice';
+
+    public const FILE = 'file';
+
     /** @return list<string> */
     public static function all(): array
     {
-        return [self::TEXT, self::EMOJI, self::IMAGE, self::OFFER, self::POLL, self::RSVP];
+        return [
+            self::TEXT, self::EMOJI, self::IMAGE, self::VOICE, self::FILE,
+            self::OFFER, self::POLL, self::RSVP,
+        ];
     }
 
     /** @return list<string> */
@@ -31,5 +38,20 @@ final class MessageType
     public static function isInteractive(string $type): bool
     {
         return in_array($type, self::interactive(), true);
+    }
+
+    /**
+     * Types sent as one uploaded file in the `file` field.
+     *
+     * @return list<string>
+     */
+    public static function attachments(): array
+    {
+        return [self::VOICE, self::FILE];
+    }
+
+    public static function isAttachment(string $type): bool
+    {
+        return in_array($type, self::attachments(), true);
     }
 }

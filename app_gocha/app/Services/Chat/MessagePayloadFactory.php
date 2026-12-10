@@ -7,7 +7,6 @@ use App\Models\User;
 use App\Services\Locale\MessageTranslationService;
 use App\Services\Locale\TranslationBudget;
 use App\Support\MessageType;
-use Illuminate\Support\Facades\Storage;
 
 /**
  * The message object the API returns, built for one viewer. The realtime
@@ -18,6 +17,7 @@ class MessagePayloadFactory
     public function __construct(
         private readonly MessageTranslationService $translations,
         private readonly GroupPostService $groupPosts,
+        private readonly ChatMediaStorage $media,
     ) {}
 
     /**
@@ -85,21 +85,36 @@ class MessagePayloadFactory
         return $this->translations->decorateCached($message, $viewer);
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * Media fields. Images keep the three fields shipped builds read; voice and
+     * file add `fileSize` (bytes) and voice adds `durationSec`.
+     *
+     * @return array<string, mixed>
+     */
     private function mediaPayload(Message $message): array
     {
-        if ($message->type !== MessageType::IMAGE) {
+        $type = (string) $message->type;
+        if ($type !== MessageType::IMAGE && ! MessageType::isAttachment($type)) {
             return [];
         }
 
         $metadata = is_array($message->metadata) ? $message->metadata : [];
         $mediaPath = is_string($metadata['mediaPath'] ?? null) ? $metadata['mediaPath'] : null;
 
-        return [
-            'mediaUrl' => $mediaPath ? Storage::disk('public')->url($mediaPath) : null,
+        $payload = [
+            'mediaUrl' => $this->media->url($mediaPath),
             'fileName' => is_string($metadata['fileName'] ?? null) ? $metadata['fileName'] : null,
             'mimeType' => is_string($metadata['mimeType'] ?? null) ? $metadata['mimeType'] : null,
         ];
+
+        if (MessageType::isAttachment($type)) {
+            $payload['fileSize'] = is_numeric($metadata['fileSize'] ?? null) ? (int) $metadata['fileSize'] : null;
+        }
+        if ($type === MessageType::VOICE) {
+            $payload['durationSec'] = is_numeric($metadata['durationSec'] ?? null) ? (int) $metadata['durationSec'] : null;
+        }
+
+        return $payload;
     }
 
     private function receiptStatus(Message $message): string

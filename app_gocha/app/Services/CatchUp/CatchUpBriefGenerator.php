@@ -12,6 +12,8 @@ use App\Services\Ai\MeteredOpenAiClient;
 use App\Services\Ai\OpenAiBudgetExceededException;
 use App\Services\Ai\OpenAiCircuitOpenException;
 use App\Services\Alerts\SuperAdminAlerter;
+use App\Support\MessagePreview;
+use App\Support\MessageType;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -207,7 +209,11 @@ class CatchUpBriefGenerator
                 : ($message->sender?->chatDisplayName() ?? 'Member');
             $text = trim((string) $message->body);
             if ($text === '') {
-                $text = '['.$message->type.']';
+                $text = match ($message->type) {
+                    // Named so the summary can say what was shared, not just "[file]".
+                    MessageType::VOICE, MessageType::FILE => '['.MessagePreview::for($message).']',
+                    default => '['.$message->type.']',
+                };
             }
             $lines[] = $who.': '.$text;
         }

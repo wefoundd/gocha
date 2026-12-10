@@ -77,7 +77,20 @@ export type ChatMessage = {
   fileName?: string;
   mediaUrl?: string;
   mimeType?: string;
+  /** Size in bytes of a voice note or file. */
+  fileSize?: number;
   durationSec?: number;
+  /**
+   * Only on a message this device is still uploading (or failed to). Absent on
+   * everything that came from the server.
+   */
+  sendState?: 'sending' | 'failed';
+  /** Upload progress from 0 to 1 while `sendState` is `sending`. */
+  uploadProgress?: number;
+  /** Why the send failed, in words for the sender. */
+  sendError?: string;
+  /** False when sending again cannot work (too large, wrong type, blocked). */
+  canRetry?: boolean;
   sentAt: string;
   sentAtMs?: number;
   expiresAtMs?: number;

@@ -1,6 +1,7 @@
 import type { ConversationMessageRecord } from '../api/client';
 import type { ChatMessage } from './types';
 import { formatIsoClockTime } from '../utils/formatDateTime';
+import { formatVoiceDuration } from './attachments';
 
 function formatTimeLabel(iso: string | null | undefined): string {
   return formatIsoClockTime(iso);
@@ -69,6 +70,8 @@ export function mapMessageRecord(
     mediaUrl: record.mediaUrl ?? undefined,
     fileName: record.fileName ?? undefined,
     mimeType: record.mimeType ?? undefined,
+    fileSize: record.fileSize ?? undefined,
+    durationSec: record.durationSec ?? undefined,
     post: record.post,
   };
 }
@@ -76,13 +79,15 @@ export function mapMessageRecord(
 export function previewForMessage(message: ChatMessage): string {
   switch (message.type) {
     case 'voice':
-      return `Voice message (${message.durationSec ?? 0}s)`;
+      return message.durationSec
+        ? `Voice message (${formatVoiceDuration(message.durationSec)})`
+        : 'Voice message';
     case 'video':
       return message.text?.trim() ? message.text.trim() : 'Video';
     case 'image':
       return message.text?.trim() ? message.text.trim() : 'Photo';
     case 'file':
-      return message.fileName ?? 'File';
+      return message.text?.trim() || message.fileName || 'File';
     case 'sticker':
       return message.stickerKey ?? 'Sticker';
     case 'emoji':
@@ -152,6 +157,7 @@ export function sameMessageList(previous: ChatMessage[], next: ChatMessage[]): b
       message.originalText === other.originalText &&
       message.isTranslated === other.isTranslated &&
       message.status === other.status &&
+      message.mediaUrl === other.mediaUrl &&
       JSON.stringify(message.post ?? null) === JSON.stringify(other.post ?? null)
     );
   });

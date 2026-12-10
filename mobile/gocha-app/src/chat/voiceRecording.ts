@@ -67,6 +67,40 @@ async function ensureMicrophonePermission(): Promise<boolean> {
   return result === PermissionsAndroid.RESULTS.GRANTED;
 }
 
+/**
+ * Recording files that are no longer needed (uploaded, or cancelled).
+ *
+ * The app has no native file-system module, so a finished recording cannot be
+ * deleted from JavaScript. Instead the next recording is written over one of
+ * these files, which keeps voice notes from piling up in the app's storage.
+ * The list lives in memory: a file released just before the app closes stays
+ * until the system clears the app's data.
+ */
+const reusablePaths: string[] = [];
+
+/** Call when a recording's file is finished with: after a successful upload or a cancel. */
+export function releaseVoiceRecording(uri: string | undefined): void {
+  if (!uri || !uri.startsWith('file://')) {
+    return;
+  }
+  let path: string;
+  try {
+    path = decodeURIComponent(uri.slice('file://'.length));
+  } catch {
+    return;
+  }
+  if (!reusablePaths.includes(path)) {
+    reusablePaths.push(path);
+  }
+}
+
+function fileUriFromPath(path: string | undefined): string | undefined {
+  if (!path || !/^(file:\/\/|\/)/.test(path)) {
+    return undefined;
+  }
+  return path.startsWith('/') ? `file://${path}` : path;
+}
+
 function disposeSound(sound: Sound) {
   try {
     sound.dispose();
@@ -86,9 +120,21 @@ export async function createVoiceRecording(): Promise<VoiceRecordingControls | n
   }
 
   const soundLib = nitroSound();
-  const sound = soundLib.createSound();
+  let sound = soundLib.createSound();
+  const reusePath = reusablePaths.pop();
   try {
-    await sound.startRecorder(undefined, voiceAudioSet(soundLib), false);
+    try {
+      await sound.startRecorder(reusePath, voiceAudioSet(soundLib), false);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      if (!reusePath || /permission/i.test(message)) {
+        throw error;
+      }
+      // The old file's folder is gone or not writable: record to a new file instead.
+      disposeSound(sound);
+      sound = soundLib.createSound();
+      await sound.startRecorder(undefined, voiceAudioSet(soundLib), false);
+    }
   } catch (error) {
     disposeSound(sound);
     const message = error instanceof Error ? error.message : String(error);
@@ -140,12 +186,12 @@ export async function createVoiceRecording(): Promise<VoiceRecordingControls | n
       finished = true;
       const durationSec = Math.max(1, Math.round(elapsedMs() / 1000));
       try {
-        const path = await sound.stopRecorder();
-        if (!path || !/^(file:\/\/|\/)/.test(path)) {
+        const uri = fileUriFromPath(await sound.stopRecorder());
+        if (!uri) {
           throw new Error('Voice recording failed.');
         }
         return {
-          uri: path.startsWith('/') ? `file://${path}` : path,
+          uri,
           mimeType: NATIVE_VOICE_MIME_TYPE,
           durationSec,
         };
@@ -160,6 +206,8 @@ export async function createVoiceRecording(): Promise<VoiceRecordingControls | n
       finished = true;
       sound
         .stopRecorder()
+        // A cancelled recording is never sent, so its file can be written over.
+        .then((path) => releaseVoiceRecording(fileUriFromPath(path)))
         .catch(() => undefined)
         .finally(() => disposeSound(sound));
     },
