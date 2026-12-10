@@ -6,6 +6,7 @@ use App\Events\Chat\MessageCreated;
 use App\Models\ConversationParticipant;
 use App\Models\User;
 use App\Models\UserBlock;
+use App\Services\Chat\VoiceTranscoder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Event;
@@ -316,6 +317,38 @@ class ChatVoiceFileMessageTest extends TestCase
             ->json('message');
 
         $this->assertStringEndsWith('.webm', $sent['mediaUrl']);
+    }
+
+    /**
+     * ffmpeg must not guess the input format or open anything but local files:
+     * that guess is what crafted uploads use to read server files or call URLs.
+     */
+    public function test_ffmpeg_is_told_the_format_and_limited_to_local_files(): void
+    {
+        config(['gocha.voice.ffmpeg_path' => '/usr/bin/ffmpeg']);
+        $transcoder = new VoiceTranscoder;
+
+        foreach (['webm', 'ogg'] as $format) {
+            $command = $transcoder->command('/tmp/in.upload', '/tmp/out.m4a', $format);
+            $input = array_search('-i', $command, true);
+
+            $this->assertSame('/usr/bin/ffmpeg', $command[0]);
+            $this->assertSame('/tmp/in.upload', $command[$input + 1]);
+            // Both options only apply to the input when they come before -i.
+            $this->assertSame(['-protocol_whitelist', 'file', '-f', $format], array_slice($command, $input - 4, 4));
+            $this->assertContains('-nostdin', $command);
+            // One input, and the only path written is the target, last.
+            $this->assertCount(1, array_keys($command, '-i', true));
+            $this->assertSame('/tmp/out.m4a', end($command));
+            $this->assertSame(
+                ['/tmp/in.upload', '/tmp/out.m4a'],
+                array_values(array_filter($command, fn (string $arg) => str_starts_with($arg, '/tmp/'))),
+            );
+        }
+
+        // A format the inspector did not detect is never handed to ffmpeg.
+        $this->assertNull($transcoder->toM4a('/tmp/in.upload', 'hls'));
+        $this->assertNull($transcoder->toM4a('/tmp/in.upload', 'concat'));
     }
 
     public function test_a_browser_recording_becomes_m4a_when_ffmpeg_is_installed(): void

@@ -52,7 +52,8 @@ class ChatMediaMessageService
         $localPath = (string) $recording->getRealPath();
 
         // Only the browser formats need converting; phones already send AAC .m4a.
-        $converted = $extension === 'm4a' ? null : $this->transcoder->toM4a($localPath);
+        // The detected extension is also the container name: webm or ogg.
+        $converted = $extension === 'm4a' ? null : $this->transcoder->toM4a($localPath, $extension);
         try {
             if ($converted !== null) {
                 $extension = 'm4a';

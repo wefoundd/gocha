@@ -16,12 +16,39 @@ use Throwable;
  */
 class VoiceTranscoder
 {
+    /** Container formats this converts, as named by ChatUploadInspector (also ffmpeg's demuxer names). */
+    public const INPUT_FORMATS = ['webm', 'ogg'];
+
     /**
+     * The ffmpeg command line. The input format is forced and only local files
+     * may be opened: ffmpeg otherwise guesses the format from the content, and
+     * a crafted upload (for example a playlist) could make it read other files
+     * on the server or fetch URLs. The only path written is $targetPath.
+     *
+     * @return list<string>
+     */
+    public function command(string $sourcePath, string $targetPath, string $format): array
+    {
+        return [
+            (string) config('gocha.voice.ffmpeg_path', 'ffmpeg'),
+            '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
+            '-protocol_whitelist', 'file',
+            '-f', $format,
+            '-i', $sourcePath,
+            '-vn', '-sn', '-dn', '-ac', '1', '-ar', '44100', '-c:a', 'aac', '-b:a', '64k',
+            '-movflags', '+faststart',
+            '-f', 'ipod',
+            $targetPath,
+        ];
+    }
+
+    /**
+     * @param  string  $format  the container ChatUploadInspector detected: one of INPUT_FORMATS
      * @return string|null path of a temporary .m4a file the caller must delete, or null to keep the original
      */
-    public function toM4a(string $sourcePath): ?string
+    public function toM4a(string $sourcePath, string $format): ?string
     {
-        if (! config('gocha.voice.transcode', true)) {
+        if (! config('gocha.voice.transcode', true) || ! in_array($format, self::INPUT_FORMATS, true)) {
             return null;
         }
 
@@ -34,14 +61,7 @@ class VoiceTranscoder
         $target = $base.'.m4a';
 
         try {
-            $process = new Process([
-                (string) config('gocha.voice.ffmpeg_path', 'ffmpeg'),
-                '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
-                '-i', $sourcePath,
-                '-vn', '-ac', '1', '-ar', '44100', '-c:a', 'aac', '-b:a', '64k',
-                '-movflags', '+faststart',
-                $target,
-            ]);
+            $process = new Process($this->command($sourcePath, $target, $format));
             $process->setTimeout((float) config('gocha.voice.transcode_timeout_seconds', 20));
             $process->run();
 
