@@ -33,7 +33,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Gocha uses the microphone when you record a voice message to send in a chat.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>Gocha opens your photo library when you choose a photo or video to send in a chat, post to your status or use as a profile or business picture.</string>
+	<string>Gocha opens your photo library when you choose a photo or video to send in a chat, post to your status, or use as a profile, profile card or business picture.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

@@ -366,9 +366,9 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
   - `ios/GochaApp.xcodeproj/project.pbxproj` (`MARKETING_VERSION`, `CURRENT_PROJECT_VERSION`, 2 places each)
   - `app.json` still says 1.0.0 and is not the source of truth.
   - The Android versionCode must increase for every Play upload, and the iOS build number for every App Store upload.
-- **Android:** `npm run android:bundle` (`scripts/build-android-release.sh`) produces the AAB. The keystore comes from `GOCHA_ANDROID_KEYSTORE*` or `android/keystore.properties`, alias `gocha-upload`. `build.gradle` **silently falls back to the debug key** if no keystore is found, so check the signing.
+- **Android:** `npm run android:bundle` (`scripts/build-android-release.sh`) produces the AAB. The keystore comes from `GOCHA_ANDROID_KEYSTORE*` or `android/keystore.properties`, alias `gocha-upload`. `build.gradle` reads the env vars first, then `android/keystore.properties`. A release build with neither fails with "Release signing is not set up" (`verifyReleaseSigning`); there is no debug-key fallback (1A-22).
 - **Fastlane lanes:** `bundle`, `upload_internal`, `build`, `ios release`.
-- **Store metadata and privacy drafts:** `store/` (see `store/README.md`). Keep `ios/GochaApp/PrivacyInfo.xcprivacy` and the store privacy labels in line with what the app actually collects. Today the manifest declares no collected data, which is inaccurate.
+- **Store metadata and privacy drafts:** `store/` (see `store/README.md`). Keep `ios/GochaApp/PrivacyInfo.xcprivacy` and the store answer sheets (`store/privacy/app-privacy-details.md`, `store/privacy/data-safety-questionnaire.md`) in line with what the app actually collects. Each sheet has a table of answers that change when push, native phone sign-in, calls or AI transcription ship.
 
 ## 6. Protected behaviour (do not regress)
 - **Google Play and App Store review login:**
@@ -389,8 +389,7 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
   - Native tokens are stored in plain AsyncStorage.
   - `/auth/switch` and GET `/auth/clear-session` need no login.
 - **Policy:**
-  - The iOS privacy manifest declares no collected data, which doesn't match reality.
-  - Android signing falls back to the debug key.
+  - The privacy manifest and store answer sheets match the Phase 1A build (1A-22). They must be updated when push, native phone sign-in or calls ship; the tables in `mobile/gocha-app/store/privacy/` list the changes.
 - **Scale:**
   - Message history is the last 200 messages with no pagination; the conversation list is unpaginated.
   - Chat list, message list and send run a fixed number of queries whatever the number of chats, members or messages (checked in 1A-24; `ConversationListPreviewTest` guards the list). The first time an incoming text message is read, its detected language is saved once (`MessageTranslationService::rememberSource`), so the first load of old history writes one row per message.
