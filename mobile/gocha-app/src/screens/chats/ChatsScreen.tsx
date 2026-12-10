@@ -522,7 +522,7 @@ export function ChatsScreen() {
         onSelectAccount={async (userId) => {
           const currentId = activeAccountId ?? user?.id ?? null;
           if (userId === currentId) return;
-          const switched = await switchAccount(userId);
+          const switched = await switchAccount(userId, { promptSignIn: true });
           if (switched) {
             await refresh();
           }

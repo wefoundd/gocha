@@ -315,7 +315,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 | Statuses | Real |
 | Profile cards, public `/c/{slug}` | Real |
 | Global search | Real (SQL `LIKE` on text) |
-| Around Me groups, join requests | Real; falls back to mock `data/mock.ts` groups when the API returns none |
+| Around Me groups, join requests | Real; shows an empty state (or an error with retry) when the API returns none |
 | Discover → Businesses list and detail | **Mock.** It reads `data/mock.ts`; `fetchPublicBusinesses` is never called |
 | Business owner listing flow (create, Google import, submit) and admin approve | Real |
 | Chatting with a business | **Not built.** `chat_enabled` is in the payload but unused in the app |
@@ -402,7 +402,7 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
   - Android signing falls back to the debug key.
 - **Scale:**
   - Message history is the last 200 messages with no pagination; the conversation list is unpaginated.
-  - Payload building may run per-message queries.
+  - Chat list, message list and send run a fixed number of queries whatever the number of chats, members or messages (checked in 1A-24; `ConversationListPreviewTest` guards the list). The first time an incoming text message is read, its detected language is saved once (`MessageTranslationService::rememberSource`), so the first load of old history writes one row per message.
 - **Code:** the giant files (`client.ts`, `ChatContext.tsx`, `ChatDetailScreen.tsx` at 835 lines, `StatusViewerScreen.tsx` at 680, `AuthContext.tsx`) have cross-cutting effects. Make small, targeted edits.
 - **Stale docs:** parts of `PRODUCT_ROADMAP.md` and `PLATFORM_MAP.txt` are outdated (they still say "mock" or "no DB"). `docs/AUDIT.md` has the 2026-11 audit.
 

@@ -22,6 +22,15 @@ class Kernel extends ConsoleKernel
         $schedule->command('gocha:status-prune')
             ->hourly()
             ->withoutOverlapping(10);
+
+        // Expired device tokens are already rejected; this only removes the
+        // rows (retired predecessors, idle tokens) a day after they expired.
+        $schedule->command('sanctum:prune-expired --hours=24')
+            ->daily();
+
+        // Successors from an account switch that the client never stored.
+        $schedule->command('gocha:device-tokens-prune')
+            ->daily();
     }
 
     /**

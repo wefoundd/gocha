@@ -9,6 +9,7 @@ use App\Http\Controllers\Api\Admin\AdminBusinessListingController;
 use App\Http\Controllers\Api\Admin\AdminVerificationController;
 use App\Http\Controllers\Api\AuthOtpController;
 use App\Http\Controllers\Api\AuthReviewLoginController;
+use App\Http\Controllers\Api\AuthTokenController;
 use App\Services\Auth\ReviewLoginService;
 use App\Http\Controllers\Api\BusinessListingController;
 use App\Http\Controllers\Api\CatchUpController;
@@ -113,7 +114,8 @@ Route::post('/auth/review/login', [AuthReviewLoginController::class, 'login'])
 Route::post('/auth/switch', [AuthOtpController::class, 'switchSession'])
     ->middleware('throttle:30,1');
 
-Route::get('/auth/clear-session', [AuthOtpController::class, 'clearSession']);
+// POST is the supported method; GET stays for shipped builds.
+Route::match(['get', 'post'], '/auth/clear-session', [AuthOtpController::class, 'clearSession']);
 Route::post('/auth/logout', [AuthOtpController::class, 'logout']);
 
 Route::middleware('auth:sanctum')->group(function () {
@@ -186,7 +188,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/profile-cards/{profileCard}/grant', [ProfileCardController::class, 'grant']);
     Route::get('/users/{user}/profile-cards', [ProfileCardController::class, 'listedForUser']);
 
-    Route::post('/auth/device-token', [AuthOtpController::class, 'issueDeviceToken']);
+    Route::post('/auth/device-token', [AuthOtpController::class, 'issueDeviceToken'])
+        ->middleware('throttle:device-token-issue');
+    Route::post('/auth/token/rotate', [AuthTokenController::class, 'rotate'])
+        ->middleware('throttle:token-rotate');
 
     Route::post('/businesses/import-google', [BusinessListingController::class, 'importGoogle']);
     Route::post('/businesses', [BusinessListingController::class, 'store']);

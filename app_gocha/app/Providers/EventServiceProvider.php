@@ -18,6 +18,9 @@ class EventServiceProvider extends ServiceProvider
         Registered::class => [
             SendEmailVerificationNotification::class,
         ],
+        \Laravel\Sanctum\Events\TokenAuthenticated::class => [
+            \App\Listeners\RecordDeviceTokenUse::class,
+        ],
     ];
 
     /**

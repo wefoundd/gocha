@@ -1,9 +1,13 @@
 import {
   hydrateMemoryKv,
   memoryKvGet,
+  memoryKvIsUnread,
   memoryKvNeedsHydration,
+  memoryKvPersistAhead,
   memoryKvRemove,
+  memoryKvRetryRead,
   memoryKvSet,
+  subscribeToMemoryKvRecovery,
 } from './memoryKv';
 
 export type StoredAccount = {
@@ -43,6 +47,29 @@ export function hydrateStoredAccounts(): Promise<void> {
   return hydration;
 }
 
+/**
+ * True when the secure store could not be read at launch (Keychain error or
+ * timeout). The saved accounts are then unknown, not absent: the app may show
+ * the sign-in screen, but nothing written meanwhile replaces what is stored.
+ */
+export function isStoredAccountsUnread(): boolean {
+  return hydrated && memoryKvIsUnread(STORAGE_KEY);
+}
+
+/** Tries to read the saved accounts again. Resolves true once they are read. */
+export function retryStoredAccountsRead(): Promise<boolean> {
+  return memoryKvRetryRead(STORAGE_KEY);
+}
+
+/** Called after the saved accounts were replaced by what the disk holds. */
+export function subscribeToRecoveredAccounts(listener: () => void): () => void {
+  return subscribeToMemoryKvRecovery((key) => {
+    if (key === STORAGE_KEY) {
+      listener();
+    }
+  });
+}
+
 export function readStoredAccounts(): StoredAccount[] {
   try {
     const raw = memoryKvGet(STORAGE_KEY);
@@ -58,6 +85,14 @@ export function readStoredAccounts(): StoredAccount[] {
 
 export function writeStoredAccounts(accounts: StoredAccount[]): void {
   memoryKvSet(STORAGE_KEY, JSON.stringify(accounts));
+}
+
+/**
+ * Stores an account list on disk before the app starts using it. Rejects if
+ * it could not be stored; the in-memory list is left as it was either way.
+ */
+export function persistStoredAccountsAhead(accounts: StoredAccount[]): Promise<void> {
+  return memoryKvPersistAhead(STORAGE_KEY, JSON.stringify(accounts));
 }
 
 export function readActiveAccountId(): number | null {
@@ -116,7 +151,15 @@ export function mergeLinkedAccounts(
   const byId = new Map(prev.map((entry) => [entry.userId, entry]));
   if (current) {
     const existing = byId.get(current.userId);
-    byId.set(current.userId, existing ? { ...existing, ...current } : current);
+    // The caller captured `current` before a network call. A token already
+    // saved for this account is at least as new (it may have been rotated
+    // meanwhile), so `current` only supplies one when none is saved.
+    byId.set(
+      current.userId,
+      existing
+        ? { ...existing, ...current, deviceToken: existing.deviceToken || current.deviceToken }
+        : current,
+    );
   }
   for (const item of linked) {
     byId.set(item.id, toStoredFromSwitcher(item, byId.get(item.id)));

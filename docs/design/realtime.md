@@ -153,7 +153,9 @@ As built:
   would be cheaper; see 1A-08.
 - **Polling while live.** Messages every 45 s, the list every 60 s, no typing poll.
 
-## 7. Server runtime (1A-02, not done here)
+## 7. Server runtime (1A-02)
+
+Scripts and runbook: `scripts/server/` and `docs/ops/server-runtime.md`. Not applied to the server yet.
 
 Rydit already runs Reverb on this VPS. Gocha's instance must be separate:
 

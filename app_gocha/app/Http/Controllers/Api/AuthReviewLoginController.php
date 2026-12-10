@@ -72,7 +72,7 @@ class AuthReviewLoginController extends Controller
             $request->session()->regenerate();
         }
 
-        $deviceToken = $this->deviceTokens->issue($user);
+        $deviceToken = $this->deviceTokens->issue($user, $request);
 
         return response()->json([
             'user' => $user->load('activeBusinessListing')->toAuthPayload(),

@@ -417,6 +417,7 @@ export function BusinessListingFormScreen() {
       )}
 
       <SettingsToggleRow
+        icon="home-outline"
         label="No physical address"
         value={noPhysicalAddress}
         onValueChange={(value) => {

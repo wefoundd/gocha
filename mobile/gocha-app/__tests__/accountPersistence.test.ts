@@ -13,8 +13,16 @@ const account = {
   primaryLoginChannel: 'email',
 };
 
+// The accounts (with their tokens) are kept in the Keychain / Keystore since
+// 1A-17; see secureTokenStorage.test.ts for the move out of AsyncStorage.
+const keychain = require('react-native-keychain').__mock as {
+  reset: () => void;
+  valueFor: (key: string) => string | null;
+};
+
 beforeEach(async () => {
   await AsyncStorage.clear();
+  keychain.reset();
 });
 
 // Each isolated require is a fresh app launch sharing the same "disk".
@@ -39,7 +47,7 @@ test('signing in writes the session to disk', async () => {
   });
   await new Promise((resolve) => setImmediate(resolve));
 
-  expect(JSON.parse((await AsyncStorage.getItem('gocha.accounts.v1')) ?? '[]')).toEqual([account]);
+  expect(JSON.parse(keychain.valueFor('gocha.accounts.v1') ?? '[]')).toEqual([account]);
   expect(await AsyncStorage.getItem('gocha.accounts.active.v1')).toBe('7');
 });
 
@@ -106,5 +114,6 @@ test('signing out removes the session from disk', async () => {
   await new Promise((resolve) => setImmediate(resolve));
 
   expect(await AsyncStorage.getItem('gocha.accounts.v1')).toBeNull();
+  expect(keychain.valueFor('gocha.accounts.v1')).toBeNull();
   expect(await AsyncStorage.getItem('gocha.accounts.active.v1')).toBeNull();
 });
