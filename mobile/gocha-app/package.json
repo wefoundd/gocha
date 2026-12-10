@@ -14,7 +14,9 @@
     "generate:store-assets": "./scripts/generate-store-assets.sh",
     "android:bundle": "./scripts/build-android-release.sh",
     "capture:store-screenshots": "node ./scripts/capture-store-screenshots.mjs",
-    "test": "jest"
+    "test": "jest",
+    "typecheck": "tsc --noEmit -p .",
+    "typecheck:baseline": "./scripts/tsc-baseline.sh"
   },
   "dependencies": {
     "@expo-google-fonts/rajdhani": "^0.4.1",
