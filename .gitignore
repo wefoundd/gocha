@@ -22,3 +22,4 @@ app_gocha/bootstrap/cache/*.php
 # Keys
 *.pem
 .ssh/
+info.txt

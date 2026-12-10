@@ -1,0 +1,431 @@
+# Gocha build plan
+
+Written 2026-12-10 against app v1.0.1. Audience: engineers and coding agents. Read `PROJECT_KNOWLEDGE.md` first; this plan does not repeat it. No dev or server prices appear here on purpose (the owner sets them).
+
+## 0. Summary
+
+Five releases, in this order. Each one ships, gets tested, gathers feedback and is fixed before the next starts.
+
+| Phase | What ships | Build time (1 dev, AI-assisted) |
+|---|---|---|
+| 1A | Reliable core: realtime, push, native photos/voice/files, saved settings, security | 7–9 weeks |
+| 1B | Voice + video calls, 1:1 and group, ringing when the app is closed | 5–7 weeks |
+| 2 | Design system + restyle, group post cards, voice-note transcription, Rydit connection | 7–9 weeks |
+| 3 | Gocha Business: AI onboarding, catalogs, one-card ordering/reservations, Stripe 1% fee, web admin | 10–13 weeks |
+| 4 | Gocha AI: always-on after consent, summaries, retrieval, follow-ups, suggested replies, ordering on confirm | 9–12 weeks |
+
+Feasibility marks used below: **Doable** / **Limits** (doable with limits) / **Depends** (on someone else, named) / **Not possible**.
+
+Task tags: `[Fable]` = `claude-fable-5-2`, `[Opus]` = `claude-opus-5-5`. Rule in section 9.
+
+### Accepted decisions (do not reopen)
+
+1. Phase 1 security = encryption in transit + at rest on the server + encrypted calls. Optional E2E "private chats" (AI off for that chat) come later, not in Phase 1.
+2. Phase 1 is split: 1A core, 1B calls. Released separately.
+3. A small web admin is built (fee, businesses, payouts overview, reports, verifications).
+4. One explicit AI consent screen at sign-up (Apple 5.1.2(i)). Decline = no AI at all. Client's lawyer reviews Privacy Policy wording, group chats in particular.
+5. Business onboarding = website reading + menu/price-list photo or PDF read by AI; owner always reviews. Apply for Google Business Profile API in parallel. Stop storing Google reviews now (keep `place_id` only).
+6. Calls ring when the app is closed from the first calls release.
+7. Rydit: only verified Rydit drivers with a linked Gocha↔Rydit account can tap Available / Available for $. Ride money goes through Rydit, never Gocha's Stripe.
+8. Order tracking: the business updates status by hand. No live courier map.
+9. Design: primary `#1B00D8`, light + dark, **light default** (today the default is dark: `src/theme/themeStore.ts`).
+10. Client opens Stripe, OpenAI and the call-service account in Gocha's name and pays usage directly.
+
+### Open client questions
+
+| # | Question | Blocks | Default if no answer |
+|---|---|---|---|
+| Q6 | Maximum group-call size (audio, video) | 1B | Proposal: cap video groups small (e.g. 8 with video on), larger groups audio-first. Final numbers come from the 1B load test, not a promise. |
+| Q9 | Is the 1% Gocha fee returned when an order is refunded? | 3 | Build it as an admin setting (refund fee yes/no); Stripe supports both. |
+| Q10 | Is "gocha \| BUSINESS" an approved logo or only a mockup? | 2, 3 | Use the current logo with a plain "Business" label. |
+| Q12 (new) | Are reservations paid (full / deposit) or free? A free reservation earns no fee. | 3 | Support both; fee applies only to paid amounts. |
+| Q13 (new) | Launch countries and currencies for payments | 3 | One country, one currency first. Stripe Connect is not available in every country. |
+| Q14 (new) | Who is allowed to approve a group↔Rydit connection: Rydit platform admin, or each hub admin? | 2 | Rydit platform admin. |
+
+## 1. Phase 1A: reliable core
+
+**Goal.** Everything already in the app works the same on iOS, Android and web, arrives instantly, notifies the user, survives a restart and is stored safely.
+
+**In scope.** Realtime, push, native photo/voice/file sending, voice-note upload, saved settings, security hardening, native phone sign-in, pagination, quality gates, bug fixes.
+
+**Out of scope.** Calls, any redesign, new post types, video messages, reactions, AI changes (except keeping Catch Up healthy), E2E.
+
+### Tasks
+
+Foundation
+- [ ] 1A-01 `[Opus]` Make type checking a real gate: fix `mobile/gocha-app/tsconfig.json` (DOM lib for web files), stop ESLint linting build output, record the new baseline. Add API tests + Jest + tsc to CI (`.github/workflows/`). CI still never deploys the API.
+- [ ] 1A-02 `[Fable]` Server runtime: Redis, queue worker and websocket server under supervisor; `QUEUE_CONNECTION` off `sync`; deploy script restarts workers (`scripts/deploy-to-contabo.sh`, `deploy/nginx/`). The VPS is shared with Rydit, which already runs Reverb, so ports and process names must not collide. Also create a staging environment (separate database and subdomain on the same VPS) for rehearsing migrations. Tests keep `sync` + array drivers.
+- [ ] 1A-03 `[Fable]` Design-system slice 0 (see 6.1): spacing/type/radius tokens actually used, plus `Button`, `ListRow`, `ScreenHeader`, `Sheet`, `TextField`. New 1A/1B screens use them. No existing screen is restyled in Phase 1.
+
+Realtime
+- [ ] 1A-04 `[Fable]` Realtime architecture. Laravel Reverb (lock is Laravel 10.50, PHP 8.3, so it installs) with private per-user and per-conversation channels, authorised with the same checks as `authorizeParticipant`. Events: message created/updated/deleted, group-post change (`GroupPostService::act`), read/delivered, typing, conversation list change. Per-conversation monotonically increasing sequence for ordering. Honour `UserBlock::hiddenUserIdsFor`. **Doable.**
+- [ ] 1A-05 `[Fable]` Sync protocol: `GET messages` gains cursor pagination (`before`, `after`/since-sequence); conversation list paginated. On reconnect or app resume the client fetches everything after its last sequence, so nothing is lost while offline. Polling stays as an automatic fallback when the socket is down (longer interval). Files: `ConversationController.php`, `src/chat/conversationApi.ts`, `messageMapping.ts`.
+- [ ] 1A-06 `[Fable]` Client realtime layer: one socket per active account, reconnect with backoff, dedupe by message id, optimistic send with a client id and retry. Extract a message store out of `src/chat/ChatContext.tsx` so a new message does not re-render every consumer. Remove the 2 s/4 s/8 s polling loops in `ChatDetailScreen.tsx` / `ChatsScreen.tsx` only after the socket path is proven.
+- [ ] 1A-07 `[Opus]` Per-reader delivered/read state for groups is **out**; keep today's receipts, driven by events instead of polling.
+
+Push
+- [ ] 1A-08 `[Fable]` Push architecture. FCM for Android, APNs through FCM for iOS, FCM web push for browsers. `device_push_tokens` table keyed by (device, account): one device holds several accounts, each gets pushes, and the payload names the target account so a tap opens the right one. Token refresh, removal on sign-out / account delete / unlink, pruning of dead tokens from FCM errors. Sent from queued jobs. Skipped for blocked senders and muted chats. **Doable**; iOS web push only works for a site added to the Home Screen (**Limits**, Apple).
+- [ ] 1A-09 `[Fable]` Move mute, hidden and locked chat flags to the server (today they are local only in `src/chat/chatPreferencesStore.ts`), otherwise push cannot respect them. Hidden/locked chats send a push with no sender or text.
+- [ ] 1A-10 `[Opus]` Notification UI: permission prompt at a sensible moment (not first launch), Android channels, badge = unread count, tap-through deep link, in-app banner when another chat gets a message.
+- [ ] 1A-11 `[Opus]` Settings → notification and privacy toggles saved to the API and applied by the server (`POST /profile/...`, settings screens). Covers the "toggles not saved" finding.
+
+Native media and voice
+- [ ] 1A-12 `[Opus]` Native image + document picking and camera (`src/chat/pickMedia.ts`, flip `MEDIA_PICKING_SUPPORTED`), with `Info.plist` usage strings and Android permissions. This also fixes giveaway photos and status media on native.
+- [ ] 1A-13 `[Opus]` Native voice recording and playback (`src/chat/voiceRecording.ts`, `components/chat/VoiceMessagePlayer.tsx` + `.web` twin), one audio format that plays on all three platforms (decide in the task: AAC/m4a is the safe choice; web recordings may need server transcoding).
+- [ ] 1A-14 `[Fable]` New message types `voice` and `file` end to end (`app/Support/MessageType.php`, `sendMessage`, `ChatMediaMessageService`, `src/chat/types.ts`, `messageMapping.ts`, `MessageBubble.tsx`, `ChatContext.sendVoiceMessage`, which today only appends locally). Upload with progress, retry and size/MIME limits; server validates real file type.
+- [ ] 1A-15 `[Opus]` Persist on native what is lost on restart today: drafts, chat preferences, lists/labels, disappearing settings, theme mode (`chat/*Store.ts`, `theme/themeStore.ts` → `memoryKv` + `hydrateMemoryKv`).
+
+Security
+- [ ] 1A-16 `[Fable]` Private media. Verification documents (`VerificationController.php` stores to `public`) and chat media (`ChatMediaMessageService.php`, `GroupPostService.php`) move to a private disk; served through an authorised endpoint or short-lived signed URLs. Includes the production migration of existing files and a period where old URLs still resolve for signed-in participants. Verification documents become admin-only.
+- [ ] 1A-17 `[Fable]` Token lifecycle without logging anyone out. Sliding expiry + silent rotation for device tokens (`DeviceTokenService.php`, `config/sanctum.php`), native tokens moved from AsyncStorage to Keychain/Keystore with a one-time migration (`accounts/persistentKv.ts`). Existing tokens are grandfathered and rotated on next use. Must obey `.cursor/rules/auth-session-stability.mdc`: a failed rotation, 429, 5xx or network error never clears the session.
+- [ ] 1A-18 `[Fable]` Auth hardening: `/auth/switch` requires proof of the target account's device token, `GET /auth/clear-session` becomes POST with the old route kept working for shipped builds, per-route rate limits reviewed, websocket auth reviewed.
+- [ ] 1A-19 `[Fable]` Encryption at rest. Recommended form: encrypted database storage and encrypted backups at the server level plus the private media disk, not per-field encryption of `messages.body`. Reason: per-field encryption breaks search (`GlobalSearchController.php` uses SQL `LIKE`) and makes Phase 4 retrieval far harder. **Limits**: protects against stolen disks/backups, not against someone who fully controls the app server. State this plainly to the client. Verify the production MySQL/MariaDB version supports it before committing.
+- [ ] 1A-20 `[Opus]` Stop storing Google reviews: remove the write in `BusinessListingService.php` / `GoogleBusinessImportService.php`, null the `google_reviews` column in a migration, keep `google_place_id`, hide the reviews block in the app. Owner approved removing this shipped behaviour (decision 5).
+
+Parity and store hygiene
+- [ ] 1A-21 `[Opus]` Native phone sign-in (`src/auth/phoneSupport.ts`): store listings advertise it, native lacks it. **Depends** (Firebase: SMS regions, quotas, usage-based cost; iOS needs APNs configured in Firebase).
+- [ ] 1A-22 `[Opus]` `PrivacyInfo.xcprivacy` and both store privacy forms match what the app collects (now including push tokens, audio, photos). Remove the Android debug-key signing fallback in `android/app/build.gradle`.
+- [ ] 1A-23 `[Opus]` Artisan command to grant/revoke admin (`users.is_admin`), replacing hand edits.
+- [ ] 1A-24 `[Opus]` Bug bash on real devices: fix every bug with a clear repro; remove N+1 queries found in `toMessagePayload`. Around Me stops showing mock groups when the API returns none (show an empty state).
+- [ ] 1A-25 `[Opus]` Update `PROJECT_KNOWLEDGE.md`, README smoke checks (add websocket + queue health), version bump, store builds, deploy, smoke checks.
+
+### Third-party services
+Firebase Cloud Messaging (push; no charge for FCM itself at time of writing, verify), Apple Push Notification service (included in the Apple developer account), Firebase Phone Auth SMS (usage-based, check provider pricing). Redis and Reverb are self-hosted on the existing VPS.
+
+### Out of our hands
+- Apple and Google review times and outcomes.
+- OS battery savers can delay non-call pushes on some Android phones (**Limits**).
+- iOS web push needs the user to add the site to the Home Screen.
+- Client must give APNs key access (Apple developer account) and Firebase project access.
+
+### Release gate
+- `php artisan test`, `npm test`, `npm run build:web` green; tsc at zero or not above the 1A-01 baseline.
+- New tests: realtime channel authorisation, sync after gap, push token lifecycle with two accounts on one device, private media access (non-participant gets 403), token rotation keeps the session, review login tests untouched and passing.
+- Manual QA on a real iPhone, a real Android phone and web: two devices messaging with one offline then back; app killed → push arrives → tap opens the right chat and account; photo, file and voice note each way across all three platforms; restart keeps settings; review login on Sign in and Create account.
+- Staging check of the media and token migrations on a copy of production data before running them live.
+- Deploy, README smoke checks, then TestFlight + Play internal track for the client before public release.
+
+**Duration: 7–9 weeks.**
+
+## 2. Phase 1B: calls
+
+**Goal.** Voice and video calls, 1:1 and group, that connect quickly, ring when the app is closed and survive weak networks.
+
+**In scope.** Call service integration, call signalling, CallKit (iOS), Android incoming-call notification, VoIP push, encrypted media, group calls, call history, Calls tab on all platforms (today it is a web-only placeholder in `src/navigation/RootNavigator.tsx`).
+
+**Out of scope.** Recording, screen sharing, live captions, calling phone numbers, AI in calls, very large video rooms.
+
+### Tasks
+- [ ] 1B-01 `[Fable]` Spike (3–4 days, before anything else): chosen call service (LiveKit proposed) with React Native 0.87 / React 19 on iOS, Android and web; confirm its end-to-end media encryption works on all three in our setup; managed cloud vs self-host decision (recommend managed: a media server on the shared VPS will not give reliable call quality). Output: go/no-go and a short design note.
+- [ ] 1B-02 `[Fable]` Call backend: `calls` + `call_participants` tables, state machine (ringing → accepted / declined / missed / cancelled / ended, busy), short-lived room tokens minted only for conversation participants, respect blocks, timeouts, idempotent accept from several devices of one user, webhooks from the call service for room/participant end. Call events also delivered over Reverb.
+- [ ] 1B-03 `[Fable]` iOS ringing: PushKit VoIP push → CallKit incoming call. Every VoIP push must report a call to CallKit or iOS stops delivering them. Audio session handling, answering from the lock screen, a call ending elsewhere dismisses the ring.
+- [ ] 1B-04 `[Fable]` Android ringing: high-priority FCM data message → full-screen incoming-call notification + foreground service; answer/decline from the lock screen; Bluetooth/earpiece/speaker routing.
+- [ ] 1B-05 `[Fable]` Call client: join/leave, mute, camera on/off/flip, speaker, reconnect on network switch (Wi-Fi ↔ mobile), adaptive quality, "poor connection" indicator. Web twin where DOM mechanics differ.
+- [ ] 1B-06 `[Fable]` Group calls: start from a group, join an ongoing call from the chat banner, active-speaker layout, paged video grid, automatic audio-only fallback for weak clients, size cap from Q6.
+- [ ] 1B-07 `[Fable]` Encrypted calls: transport encryption always; end-to-end media encryption turned on if 1B-01 confirms it on all platforms, with key exchange over our authenticated channel. If it fails on one platform, ship transport-encrypted and say so.
+- [ ] 1B-08 `[Opus]` Screens on the design-system slice: incoming, outgoing, in-call, group grid, call history list (Calls tab on native too), missed-call rows in chat, call buttons in chat headers.
+- [ ] 1B-09 `[Opus]` Permission strings (mic, camera, Bluetooth), background modes, Play Console declarations (foreground service type, full-screen intent), i18n strings, privacy form updates.
+- [ ] 1B-10 `[Fable]` Load and network test: 1:1 and group calls under packet loss and low bandwidth; measure the largest group that stays good. This produces the Q6 numbers.
+- [ ] 1B-11 `[Opus]` Docs, version bump, store builds, deploy, smoke checks.
+
+### Feasibility
+- 1:1 and small-group calls with ringing when closed on iOS and Android: **Doable**.
+- Web rings only while the tab/app is open; a browser notification is possible while the browser is running: **Limits** (browsers).
+- "Smooth like Zoom": **Limits**. Good quality on normal networks for 1:1 and small groups. No promise for very large video calls or very poor networks.
+- End-to-end encrypted media on all three platforms: **Depends** (call-service SDK; confirmed or dropped in 1B-01).
+
+### Third-party services
+Call service such as LiveKit Cloud (usage-based, check provider pricing). APNs VoIP (Apple account). FCM.
+
+### Out of our hands
+- Apple rules for VoIP push/CallKit; Google Play approval for full-screen-intent and foreground-service use.
+- Some Android makers kill background apps aggressively; ringing can be late on those phones.
+- The user's network and device.
+- Call-service uptime.
+
+### Release gate
+- Automated: call state machine tests (double accept, decline race, caller cancels, callee offline, blocked user), token minting authorisation.
+- Manual matrix on real devices: iOS↔Android↔web, each as caller and callee; app in foreground, background, killed, phone locked; Wi-Fi, mobile data, switch mid-call; headset/Bluetooth; incoming normal phone call during a Gocha call; group call join/leave churn; two accounts on one device.
+- 30-minute soak call without drop or audio drift.
+- Store review passes with the new permissions and declarations.
+
+**Duration: 5–7 weeks.**
+
+## 3. Phase 2: design, group posts, Rydit
+
+**Goal.** One consistent, compact look; purpose-built group posts on one reusable card; Gocha groups connected to Rydit.
+
+**In scope.** Design system + restyle, light default, structured card, giveaway/ride/poll/RSVP cards on it, voice-note transcription, Rydit connection.
+
+**Out of scope.** Business features, payments, AI assistant features beyond transcription, video messages (candidate for a Phase 2 point release if the client asks).
+
+### Tasks
+
+Design (order matters: system first, screens after)
+- [ ] 2-01 `[Fable]` Design system foundation (6.1): final tokens for light and dark, light default, type scale, the remaining base components, accessibility and RTL rules, a component gallery screen for visual QA.
+- [ ] 2-02 `[Fable]` The reusable structured card (6.2) and its server contract: one `message.post` shape with slots, used by every interactive type. Existing `offer`/`poll`/`rsvp` payloads keep working for shipped app versions.
+- [ ] 2-03 `[Opus]` Restyle screens onto the system, in batches: chats + chat detail, Catch Up, Discover, settings, auth/onboarding/consent, statuses, profile cards. Replace hard-coded spacing/fonts and hand-made back buttons. Replace hard-coded English with `t()` keys as each screen is touched (`src/i18n/strings.ts`, all 31 language maps).
+- [ ] 2-04 `[Opus]` Store screenshots and listing art refreshed after the restyle.
+
+Group posts
+- [ ] 2-05 `[Opus]` Move giveaway (offer), poll and RSVP onto the structured card (`components/chat/GroupPostCards.tsx`, `GroupPostComposer.tsx`). Giveaway: photo, title, description, pickup/delivery row, "Mark as taken", compact TAKEN row. Most of the server side exists already.
+- [ ] 2-06 `[Fable]` New `ride` post type (community ride, no payment): origin, destination, date, time, seats; actions "I'm in" / "Leave" / close. Server rules through `GroupPostService::act` with the row lock (seat count cannot oversell). Group only, same as other posts.
+- [ ] 2-07 `[Opus]` Composer for the new types, card previews in the chat list and in push text.
+
+Voice notes
+- [ ] 2-08 `[Fable]` Voice-note transcription: queued job after upload, stored on the message, shown under the player, then translated by the existing `MessageTranslationService`. Gated by `allowsAiProcessing()` for the sender and the viewer; metered through `MeteredOpenAiClient` with its own budget. Placed here, not 1A, so Phase 1 stays reliability-only and voice upload has one release to settle. It is needed before Phase 3 (business chat) and Phase 4 (summaries). **Limits**: accuracy varies with language and noise.
+
+Rydit (work in three repos: this one, `rydit-admin`, `rydit-regular`)
+- [ ] 2-09 `[Fable]` Connector design + contract. Server-to-server API between Gocha and Rydit, authenticated with a per-environment secret and signed requests, plus signed webhooks Rydit → Gocha with replay protection and idempotency keys. Do **not** reuse Rydit's `bot/v1/authenticate`: as read, it returns a user token for any phone number with no secret (flag to the owner as a Rydit issue to fix separately).
+- [ ] 2-10 `[Fable]` Account linking. A Gocha user links their Rydit account with a one-time code confirmed inside Rydit (or an OTP to the Rydit phone number). Gocha stores `rydit_user_id`, driver status and link time; unlink from either side. Driver "verified" is read live from Rydit, never cached as truth.
+- [ ] 2-11 `[Fable]` Group connection. Group settings → "Connect to Rydit" with Receive rides / Send rides → request. Maps to Rydit's existing hub + join-request model (`routes/hub.php`, `HubJoinRequest`). Approval screen on the Rydit admin side (who approves: Q14).
+- [ ] 2-12 `[Fable]` Ride sync. Receive: a Rydit booking in bidding state is posted by a "Rydit Assistant" system sender as a ride card. "Available" = bid at the offered price, "Available for $__" = bid at the driver's price, both through Rydit's bid endpoint (`create_bid/{booking}`), allowed only for linked + verified drivers; the server enforces it, the button state is only a hint. Webhooks update the card: bids, accepted (Rydit `accept_bid`), cancelled, expired, completed → compact done state. Send: a member posts a ride request that creates a Rydit booking (`get-quote` → `create_booking`) under their linked Rydit account. Payment happens entirely in Rydit.
+- [ ] 2-13 `[Opus]` Rydit-side routine work: connection-requests list with approve/decline in the admin, link-account screen in `rydit-regular`, chips "Post another ride" / "Show open rides" in Gocha.
+- [ ] 2-14 `[Opus]` Docs, version bump, store builds, deploy of both systems, smoke checks on both.
+
+### Feasibility
+- Design system, cards, community rides, transcription: **Doable**.
+- Rydit connection: **Doable** (we own both systems), with **Limits**: it needs changes and a release in both Rydit repos, and the Rydit app goes through store review too.
+- Non-drivers or unlinked users bidding: **Not possible** by design (decision 7).
+
+### Third-party services
+OpenAI transcription (usage-based, check provider pricing). None new for Rydit.
+
+### Out of our hands
+Store review for Gocha and Rydit apps. Logo answer (Q10). Rydit production data quality (which drivers count as verified).
+
+### Release gate
+- Visual QA of every restyled screen in light + dark, one RTL language, small and large phones, web at desktop and mobile widths.
+- Old app versions still render posts created by the new version and the reverse.
+- Rydit staging end to end: link, connect group, approve, ride appears, bid, accept, cancel, complete; unlinked user and unverified driver are refused by the server; duplicated and out-of-order webhooks leave a correct card.
+- Protected behaviour re-tested (section 7.3), because the restyle touches auth screens.
+
+**Duration: 7–9 weeks** (design 3–4, posts + transcription 1.5–2, Rydit 2.5–3).
+
+## 4. Phase 3: Gocha Business
+
+**Goal.** Any business can register itself, get an AI-drafted profile and catalog to approve, and take paid orders or reservations from one card in chat. Gocha earns its fee. Admins run it from a web panel.
+
+**In scope.** Self-registration, AI onboarding, catalog, real Discover → Businesses, business chat, one-card ordering + reservations, Stripe Connect, fee, web admin.
+
+**Out of scope.** Live courier tracking, delivery logistics, inventory sync with external POS systems, tax calculation/invoicing, loyalty/discounts, AI placing orders (Phase 4), Gocha Collective.
+
+### Tasks
+
+Business basics
+- [ ] 3-01 `[Opus]` Discover → Businesses on real data: use `fetchPublicBusinesses` (exists, unused), remove `data/mock.ts` usage and the mock "Order assistant" (`chat/orderAssistant.ts`, `seedData.ts`). Search and category filter.
+- [ ] 3-02 `[Opus]` Chat with a business (`chat_enabled`, today unused): start from the business page, business inbox for the owner in business mode. Staff accounts are out; owner only.
+- [ ] 3-03 `[Opus]` Verification document upload UI in the app (API exists), on the private disk from 1A-16.
+
+AI onboarding
+- [ ] 3-04 `[Fable]` Safe website reader: queued fetch with SSRF protection (resolve and block private/internal addresses, re-check on redirects, size/time/page limits, HTML only, obey robots.txt), text + image candidates extracted. Treated as untrusted input everywhere.
+- [ ] 3-05 `[Fable]` Extraction pipeline: from website text and from uploaded menu/price-list photos or PDFs (vision model) → category from `config/business.php`, description, hours, contact, catalog items with prices and currency. Structured output validated by code; every field marked "AI draft" until the owner approves. Prompt-injection safe: page text can never change instructions.
+- [ ] 3-06 `[Opus]` Review/edit/approve flow on the design system: draft profile + catalog editor, owner must confirm before submit; then the existing admin approval (`BusinessListingStatus`).
+- [ ] 3-07 `[Opus]` Photos: owner uploads, or picks from images found on their own website, and ticks a rights statement. No customer photos and no Google-hosted photos are imported.
+- [ ] 3-08 `[Opus]` Google Business Profile API application prepared and submitted for the client (form, use-case text). Import through it is built only after approval.
+
+Catalog, orders, reservations
+- [ ] 3-09 `[Opus]` Catalog model and CRUD: `catalog_items` (name, description, price, currency, photo, available, optional stock), simple options/variants, service items with duration for reservations.
+- [ ] 3-10 `[Fable]` Order + reservation state machines. Order: draft → awaiting payment → paid → received → preparing → out for delivery / ready → delivered / completed; cancelled / refunded branches. Reservation: requested → confirmed / declined → completed / no-show / cancelled. Concurrency: stock decrement and slot capacity under row locks, payment-intent creation idempotent per order, expired unpaid orders release stock/slots. All transitions in one service with an audit trail, like `GroupPostService::act`.
+- [ ] 3-11 `[Fable]` New message types `order` and `reservation` on the structured card: the business (or the customer from the catalog) puts one card in chat → one small sheet (address or date/time, note) → payment sheet → the same card becomes the receipt with a status badge, updated in realtime and by push. Works in DMs with a business (interactive posts are group-only today; this lifts that for these two types only).
+- [ ] 3-12 `[Opus]` Business order screen: list of orders/reservations, one-tap status updates (decision 8), customer order history.
+
+Payments
+- [ ] 3-13 `[Fable]` Stripe Connect design spike (2–3 days): connected-account type, direct charges with `application_fee_amount`, who carries disputes, payout schedule, supported countries (Q13), Apple Pay/Google Pay setup. Direct charges are the right fit: the business is the merchant, Stripe's processing fees come out of the business's side, Gocha receives only its fee. Confirm against current Stripe docs before building.
+- [ ] 3-14 `[Fable]` Stripe build: business onboarding to Stripe (hosted by Stripe), a business cannot take paid orders until Stripe marks it able to charge; PaymentIntent per order with idempotency keys; fee = admin percentage snapshotted on the order at creation, rounded in minor units; webhooks (signature check, idempotent, out-of-order safe) are the only thing that marks an order paid; refunds full/partial with the Q9 fee rule; dispute and payout events recorded; internal ledger table (order, gross, Gocha fee, Stripe fee as reported, net) reconciled against Stripe daily.
+- [ ] 3-15 `[Fable]` Payment sheet on all platforms: Stripe's native sheet with Apple Pay / Google Pay on iOS/Android, Stripe's web element on web (`.web` twin, DOM mechanics only). No card data touches our server. Confirm Stripe's React Native SDK supports RN 0.87 at the start.
+
+Web admin
+- [ ] 3-16 `[Fable]` Admin foundation: decide tool (recommend Laravel Filament at `/admin` on the same host: least code; needs an nginx rule so `/admin` reaches Laravel instead of the SPA), admin login with 2FA, roles (admin / support), audit log of every admin action. `EnsureAdmin` stays the API gate.
+- [ ] 3-17 `[Opus]` Admin pages: fee setting (with history, applies to new orders only), businesses (approve/reject/suspend), verifications (view private documents), reports queue, orders, payouts overview (read from the ledger and Stripe), users (lookup, disable). `AdminReviewScreen.tsx` in the app stays until the owner says remove it.
+- [ ] 3-18 `[Opus]` Docs, store privacy updates (payments, purchases), version bump, builds, deploy, smoke checks.
+
+### Feasibility
+- 1% fee, business pays Stripe fees, fee adjustable in admin: **Doable**.
+- Any-industry registration with AI-drafted profile from website and uploaded menus: **Doable**; **Limits**: quality depends on the website; some sites block automated reading; the owner must review. AI output is never published unreviewed.
+- Pulling catalog/prices/owner photos from a Google Business listing: **Depends** (Google must approve Business Profile API access; the owner must also authorise their listing). Until then: Places data may be shown live but only `place_id` stored, and Google photos cannot be imported. Telling owner photos from customer photos via Places: **Not possible** reliably.
+- One card + one sheet + payment sheet: **Doable**. Apple and Google allow non-store payments for physical goods and real-world services; digital goods would need in-app purchase and are **out**.
+
+### Third-party services
+Stripe Connect (Stripe processing fees paid by the business; any Connect platform fees: check Stripe pricing). OpenAI text + vision (usage-based, check provider pricing). Google Places (usage-based, check provider pricing). Apple Pay / Google Pay (through Stripe).
+
+### Out of our hands
+- Stripe: account approval for Gocha, identity checks for each business, country availability, payout timing, dispute rulings.
+- Google: Business Profile API approval and timing.
+- Apple/Google: review of the payments flow; Apple Pay needs a merchant ID and domain verification in the client's Apple account.
+- Client: Stripe account, Q9, Q12, Q13, legal terms for businesses (merchant terms, refund policy).
+
+### Release gate
+- Automated: state machine and concurrency tests (two buyers, last item; same slot twice; webhook replay and reorder; refund paths), fee maths in minor units including odd amounts, admin authorisation, SSRF test set (private IPs, redirects, DNS tricks).
+- Stripe test mode end to end on iOS (Apple Pay), Android (Google Pay), web (card): pay, fail, 3-D Secure, refund, partial refund, dispute event. Ledger equals Stripe to the cent.
+- Live-mode pilot with one real business and small real payments before public release.
+- Onboarding tried on at least 10 real business websites from different industries and 5 menu photos/PDFs; record what fails.
+- Store review with a demo business available to the review login account.
+
+**Duration: 10–13 weeks** (basics + onboarding 3–4, catalog/orders/card 3–4, Stripe 2.5–3, admin 1.5–2).
+
+## 5. Phase 4: Gocha AI
+
+**Goal.** For users who consented, the assistant works in the background: summaries, finding shared things, follow-up flags, reply suggestions, and ordering that happens only when the user confirms.
+
+**In scope.** Always-on pipeline, summaries incl. voice notes, retrieval of shared files/info, attention flags, suggested replies, business assistant, AI-prepared orders/reservations.
+
+**Out of scope.** AI acting without confirmation, AI reading chats of users who declined, AI in E2E private chats, proprietary model, AI in calls.
+
+### Tasks
+- [ ] 4-01 `[Fable]` Pipeline architecture: event-driven (new message → queued processing) instead of only the 5-minute `gocha:catch-up-generate` sweep; per-user and global budgets, batching, debounce for busy groups, model tiering (cheap model by default), backpressure, circuit breaker and alerts extended from `MeteredOpenAiClient`. Cost dashboard in the web admin.
+- [ ] 4-02 `[Fable]` Consent gating everywhere, kept in one place (`User::allowsAiProcessing()`): a message is processed only if its sender consented; a viewer gets AI output only if they consented; withdrawing consent stops processing and deletes that user's derived data (summaries, embeddings, transcripts on request). Consent screen copy updated for always-on wording after lawyer review; existing users are asked again because the scope changed.
+- [ ] 4-03 `[Fable]` Retrieval: index consented messages, transcripts, file names and extracted text of shared documents per user; search restricted in code to conversations the asking user is in right now (membership checked at query time, not at index time). Vector store choice in a short spike: database vector type if the production DB version has one, otherwise a small managed vector store; production DB version must be checked first.
+- [ ] 4-04 `[Fable]` Prompt-injection safety: all chat, document, website and catalog text is data, never instructions; tools have fixed, narrow schemas; no tool can send a message, pay or change settings without a user tap; output validated (existing `CatchUpBriefValidator` pattern, forbidden-characters rule kept).
+- [ ] 4-05 `[Opus]` Catch Up upgrade on the existing tab: per-chat and overall summaries for private and group chats including voice-note transcripts; "needs attention" and "follow up" sections with reason and jump-to-message.
+- [ ] 4-06 `[Fable]` Attention/follow-up detection: questions to the user left unanswered, promises the user made, dates and deadlines; quality measured on a labelled test set before release; user can dismiss, and dismissals stick.
+- [ ] 4-07 `[Fable]` Suggested replies: generated only for conversations flagged as needing a reply (cost control), up to three short options in the user's language and tone; one tap sends, long-press edits. Never auto-sent.
+- [ ] 4-08 `[Opus]` "Find it" UI: ask in Gocha AI chat or search ("the PDF Sara sent last month") → results that link to the original message. `GochaAiChatService` gains retrieval; it stays read-only.
+- [ ] 4-09 `[Fable]` AI ordering: tools `search_businesses`, `get_catalog`, `draft_order`, `draft_reservation`. The AI produces the same order card as Phase 3 in draft state; the user reviews it and pays in the normal payment sheet. The AI has no tool that charges or confirms. Same state machine, no second path.
+- [ ] 4-10 `[Opus]` Business assistant: answers customer questions from the business's approved profile and catalog only, clearly labelled as automated, hands over to the owner when unsure; owner can turn it off per business.
+- [ ] 4-11 `[Opus]` Settings: AI on/off (maps to consent), what the assistant does, delete my AI data; i18n; store privacy forms; docs; release.
+
+### Feasibility
+- Always-on after one consent, summaries, retrieval, flags, suggestions: **Doable**.
+- Group chats: **Limits**. Only consenting members' messages are processed (already how Catch Up works), so summaries of mixed groups can be incomplete. Final rule depends on the lawyer's review (**Depends**: client's lawyer).
+- "Retrieve anything ever shared": **Limits**. Only content sent after indexing starts plus a bounded backfill; scanned images/PDFs need text extraction and are not perfect.
+- AI completes orders: **Limits**. It prepares; the user always confirms and pays.
+- AI accuracy: **Limits**. Summaries and flags can be wrong; the UI always links to the source message.
+
+### Third-party services
+OpenAI chat, embeddings, transcription, vision (usage-based, check provider pricing). Optional managed vector store (usage-based, check provider pricing) if the database cannot do it.
+
+### Out of our hands
+- Apple review of the AI data-sharing disclosure (5.1.2(i)); Google Play AI-content and data-safety rules.
+- OpenAI availability, rate limits, model changes, and its data-handling terms (client's account).
+- Lawyer's Privacy Policy wording and timing.
+
+### Release gate
+- Automated: consent matrix (sender/viewer consented or not, consent withdrawn mid-way), retrieval never returns content from a conversation the user is not in or has left, injection test set (messages and web pages that try to give orders), budget cut-off behaviour.
+- Quality: fixed evaluation sets for summaries, flags and suggestions in at least English plus two other supported languages, reviewed by a person; thresholds agreed before the release.
+- Cost: one week of production-like traffic in staging to measure spend per active user; budget limits set from it and shown to the client.
+- Manual: AI off for a declined user on all three platforms; AI ordering ends in a normal confirmed, paid order.
+
+**Duration: 9–12 weeks.**
+
+### Later, not scheduled: E2E private chats
+- [ ] L-01 `[Fable]` Optional private chats with end-to-end encryption (established protocol and audited library, never home-made crypto), device keys, multi-device, key backup choices. AI, server search, server-side translation and transcription are off for those chats, and push shows no text. Estimate separately (roughly 6–9 weeks); needs its own decision on web support and message history on new devices.
+
+## 6. Design system plan
+
+Mockups are ideas only. We follow iOS and Material conventions: native-feeling navigation, system sheets, 44 pt / 48 dp touch targets, standard list rows, no decorative gradients or glow, no invented controls. Compact and low-code: few components, many uses.
+
+### 6.1 Tokens and base components
+- Tokens in `src/theme/` (`palette.ts`, `tokens.ts` and `.web` twins): colours (light + dark, primary `#1B00D8`), spacing scale, type scale, radii, elevation. Light is the default; the user's saved choice wins.
+- Slice 0 in 1A (1A-03): `Button`, `ListRow`, `ScreenHeader`, `Sheet`, `TextField`. Phase 2 adds: `Avatar`, `Badge`, `Chip`, `EmptyState`, `Banner`, `SegmentedControl`, `Skeleton`, `StructuredCard`.
+- Rules: no hard-coded colours, spacing or font sizes in new code; every string through `t()`; every component works in RTL, dark and on web; `.web.tsx` only for DOM mechanics.
+- Why slice 0 is in Phase 1 although the redesign is Phase 2: 1A and 1B add about ten new screens (notifications, calls). Building them on primitives once is cheaper than building them twice. Nothing existing is restyled in Phase 1.
+
+### 6.2 The one structured card
+One component and one payload shape for giveaway, ride, Rydit ride, poll, RSVP, order, reservation.
+
+Slots (all optional except title): `media` · `title` · `rows` (2–4 icon + text lines, e.g. place, date/time, price) · `primaryAction` · `secondaryAction` · `statusBadge` · `footnote` · `compact` (the one-line "done" state: TAKEN, Completed, Cancelled).
+
+- The server sends the slots already resolved for the viewer (labels, which actions this viewer may take), extending today's `message.post` viewer flags. The client only renders and calls `act`. New card types then need little or no app release.
+- Every action goes through one server path with a row lock (`GroupPostService::act` pattern), never through client state.
+- Unknown card type on an old app version renders title + rows + "Update Gocha to respond".
+
+### 6.3 Ordering flow (Phase 3)
+One card in chat → one sheet (address or date/time, note) → Stripe / Apple Pay / Google Pay sheet → the card turns into a receipt with a status badge. No extra screens, no cart page, no multi-step wizard.
+
+## 7. Cross-cutting
+
+### 7.1 Testing strategy
+
+**Owner's rule: test only what matters. No tests for UI or small features.**
+
+Write a test only when a bug would lose or leak data, money or a session, or break a business rule:
+- auth, sessions, token rotation, account switching
+- permissions (who may read a chat, a file, a call, an order; blocks)
+- message sync and ordering, idempotency, group-post actions
+- payments, fees, refunds, webhooks, order/reservation state and double booking
+- AI consent gating and AI ordering confirmation
+- Rydit linking and ride/bid rules
+- production data migrations
+
+Do **not** write tests for screens, components, styling, layout, navigation, copy, simple CRUD that follows an existing pattern, or small features. Check those by hand in the manual QA pass.
+
+- API: PHPUnit feature tests in the existing pattern (`RefreshDatabase`, `actingAs`, `assertJsonPath`). Tests run on SQLite while production is MySQL/MariaDB: avoid MySQL-only SQL, and add a MySQL test job in CI before Phase 3, because locking and JSON behaviour differ and Phase 3 depends on row locks.
+- App: Jest only for client core logic that meets the rule above (session/token handling, message store dedupe and sync, offline queue). No UI or snapshot tests.
+- Keep every existing test passing; do not delete them (review login and store-compliance tests are protected).
+- Type check: tsc reports about 199 errors today and is not a gate. 1A-01 fixes the config; until then compare counts before/after and never add errors. After 1A-01 the gate is zero (or the recorded baseline) in CI.
+- Manual QA every release on a real iPhone, a real Android phone and web, using a written checklist kept in `docs/` and extended each phase.
+- Risky changes (migrations, token and media changes, payments) are rehearsed on a staging copy of production first. A staging environment is a prerequisite created in 1A-02.
+
+### 7.2 Release and feedback loop
+Develop → test (gate above) → TestFlight + Play internal track + staging web for the client → fix → public release (staged rollout on Play, phased on iOS) → 1–2 weeks gathering feedback and crash data → improve → only then start the next phase. Each native release needs the version bump in all files listed in `PROJECT_KNOWLEDGE.md` section 5, and the API deploy always ends with the README smoke checks. API changes stay backward compatible with the previous store version, because users update late.
+
+### 7.3 Protected behaviour (re-test every release)
+- Review login: `google-review@gocha.ai` + password on Sign in and Create account, web and native (`src/auth/reviewLogin.ts`, `POST /api/auth/review/login`; tests `__tests__/reviewLoginField.test.ts`, `tests/Feature/AuthReviewLoginTest.php` must not be weakened). The review account needs working demo data for calls, a business and an order in later phases.
+- Session stability: sign-out only on confirmed 401/419 from `/api/me` or explicit sign-out. Token rotation, sockets and push must never sign a user out.
+- Store compliance: account deletion (must now also delete push tokens, call records, AI data, Rydit link; Stripe records are kept as the law requires), block/report (applies to calls, posts, business chat), AI consent, terms.
+- Web/mobile parity. The only accepted differences: web rings only while open; payment and ringing use platform-native mechanics; the admin panel is a web-only staff tool.
+- Provider order in `App.tsx`; `ContentFilter` on all new user text (card titles, catalog items, transcripts); `UserBlock::hiddenUserIdsFor` in every new feature.
+- No shipped behaviour removed, except Google reviews storage (owner-approved).
+
+## 8. Third-party services and cost items
+
+No prices are stated because none were verified for this plan. All are opened in Gocha's name and paid by the client.
+
+| Service | Used for | From phase | Cost type |
+|---|---|---|---|
+| Firebase Cloud Messaging / APNs | Push, VoIP push | 1A | Check provider pricing (APNs is part of the Apple developer account) |
+| Firebase Phone Auth | SMS sign-in on native | 1A | Usage-based, check provider pricing |
+| Call service (e.g. LiveKit Cloud) | Calls | 1B | Usage-based, check provider pricing |
+| OpenAI | Translation, Catch Up (today); transcription (2); onboarding + vision (3); assistant, embeddings (4) | now | Usage-based, check provider pricing. Phase 4 raises usage a lot; measured before release (Phase 4 gate) |
+| Stripe Connect | Payments, fee, payouts | 3 | Processing fees paid by the business; platform-side Connect fees: check Stripe pricing |
+| Google Places API | Address autocomplete, place lookup | now | Usage-based, check provider pricing |
+| Google Business Profile API | Listing import | 3, if approved | Approval needed; check provider pricing |
+| Resend | Email OTP | now | Usage-based, check provider pricing |
+| Managed vector store (optional) | AI retrieval | 4 | Usage-based, check provider pricing |
+| Apple Developer / Google Play accounts | Store releases, Apple Pay merchant ID | now | Existing accounts |
+| Server | Redis, queue worker, websocket server added to the VPS | 1A | Owner prices this. Note: realtime + queues + AI jobs may need more server capacity than today |
+
+## 9. Model routing
+
+Every task carries `[Fable]` (`claude-fable-5-2`) or `[Opus]` (`claude-opus-5-5`).
+
+**Rule.** Give a task to Fable if any one of these is true; otherwise Opus.
+1. A mistake loses or leaks data, money or sessions (auth, tokens, encryption, payments, private files, production migrations).
+2. Correctness depends on timing or concurrency (realtime ordering, reconnection, races, locks, webhooks, idempotency, call state).
+3. It crosses a system boundary we must design (Rydit, Stripe, call service, push providers, native OS call APIs).
+4. It sets a pattern other tasks will copy (architecture, design-system foundation, the card contract, state machines).
+5. It handles untrusted input with real consequences (website fetching, prompt injection, AI tool calls).
+6. It is a spike whose answer decides the approach.
+
+Opus takes work with a known pattern and a small blast radius: screens on the design system, CRUD endpoints like existing ones, i18n, settings persistence, admin CRUD pages, tests in existing patterns, bugs with a clear repro, docs, deploys + smoke checks, store chores.
+
+**Handover rules.** Fable writes a short design note (in `docs/`) before coding an architecture task; Opus builds the routine parts from that note. If an `[Opus]` task turns out to meet a Fable criterion (for example a "simple" screen needs a new sync rule), stop and re-tag it. Every Fable change touching auth, payments or migrations gets a separate review pass before merge.
+
+**Fable task list.** 1A-02, 03, 04, 05, 06, 08, 09, 14, 16, 17, 18, 19 · 1B-01, 02, 03, 04, 05, 06, 07, 10 · 2-01, 02, 06, 08, 09, 10, 11, 12 · 3-04, 05, 10, 11, 13, 14, 15, 16 · 4-01, 02, 03, 04, 06, 07, 09 · L-01.
+
+Changes from the lead engineer's proposed list: all proposed items confirmed. Added: server runtime/queue setup (1A-02), server-side chat flags for push (1A-09), voice/file message types (1A-14), community ride seat locking (2-06), transcription pipeline (2-08), admin foundation with auth/roles/audit (3-16), payment sheet integration (3-15), attention detection and suggested replies (4-06, 4-07), call load test (1B-10). Admin CRUD pages, native pickers/recorder and native phone sign-in stay Opus.
+
+## 10. Total timeline
+
+| Phase | Build | Feedback + fixes after release |
+|---|---|---|
+| 1A | 7–9 weeks | 1–2 weeks |
+| 1B | 5–7 weeks | 1–2 weeks |
+| 2 | 7–9 weeks | 1–2 weeks |
+| 3 | 10–13 weeks | 2 weeks (includes the live payment pilot) |
+| 4 | 9–12 weeks | 1–2 weeks |
+| **Total** | **38–50 weeks** | **6–10 weeks** |
+
+**Overall: 44–60 weeks, about 10 to 14 months**, one developer, AI-assisted, phases in sequence.
+
+Not included, and able to add waiting time we cannot shorten: store reviews and rejections, Stripe account and business verification, Google Business Profile API approval, Play Console declarations for calls, the lawyer's review, and client answers to the open questions. Start these early: APNs/Firebase access (before 1A), call-service account (before 1B), Stripe account + Q9/Q12/Q13 and the Google API application (during Phase 2), lawyer review of the always-on AI wording (during Phase 3).
+
+## 11. Not verified while writing this plan
+
+- Production server: database engine/version (matters for 1A-19 and 4-03), free capacity for Redis/Reverb/queues, how Rydit's Reverb is run on the same VPS.
+- Library support for React Native 0.87 / React 19: call-service SDK, Stripe React Native SDK, native Firebase packages, CallKit/ConnectionService wrappers. Each is checked in its spike or first task.
+- End-to-end call encryption on all three platforms with the chosen call service.
+- Current Stripe Connect rules for direct charges per account type and country, and current provider pricing for every service.
+- Rydit: how "verified driver" is stored, whether `bot/v1/authenticate` is protected somewhere outside the controller and route file, and Rydit's payment provider details (its `.env.example` references Square). Rydit's code was read at route/model level only.
+- Behaviour of the current app on real devices (the audit did not test on devices either).
