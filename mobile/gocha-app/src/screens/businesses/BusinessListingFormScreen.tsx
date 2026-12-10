@@ -62,8 +62,6 @@ function buildPayload(
   website: string,
   googleUrl: string,
   googlePlaceId: string | null,
-  logoImportPath: string | null,
-  coverImportPath: string | null,
 ) {
   return {
     name: name.trim(),
@@ -74,8 +72,6 @@ function buildPayload(
     website: normalizeWebsite(website),
     google_business_url: googleUrl.trim() || undefined,
     google_place_id: googlePlaceId || undefined,
-    logo_import_path: logoImportPath || undefined,
-    cover_import_path: coverImportPath || undefined,
   };
 }
 
@@ -99,11 +95,9 @@ export function BusinessListingFormScreen() {
   const [coverPreview, setCoverPreview] = useState<string | null>(null);
   const [pendingCover, setPendingCover] = useState<Blob | null>(null);
   const [pendingCoverName, setPendingCoverName] = useState('cover.jpg');
-  const [coverImportPath, setCoverImportPath] = useState<string | null>(null);
   const [logoPreview, setLogoPreview] = useState<string | null>(null);
   const [pendingLogo, setPendingLogo] = useState<Blob | null>(null);
   const [pendingLogoName, setPendingLogoName] = useState('logo.jpg');
-  const [logoImportPath, setLogoImportPath] = useState<string | null>(null);
   const [industries, setIndustries] = useState<BusinessIndustry[]>([]);
   const [loading, setLoading] = useState(false);
   const [importing, setImporting] = useState(false);
@@ -150,13 +144,11 @@ export function BusinessListingFormScreen() {
       setPendingCover(file);
       setPendingCoverName(picked.fileName);
       setCoverPreview(preview);
-      setCoverImportPath(null);
       return;
     }
     setPendingLogo(file);
     setPendingLogoName(picked.fileName);
     setLogoPreview(preview);
-    setLogoImportPath(null);
   }
 
   async function autoFillFromGoogle() {
@@ -176,24 +168,12 @@ export function BusinessListingFormScreen() {
       if (imported.website) setWebsite(imported.website);
       setGoogleUrl(imported.googleBusinessUrl);
       setGooglePlaceId(imported.googlePlaceId);
-      if (imported.logoPhotoUrl) {
-        setLogoPreview(imported.logoPhotoUrl);
-        setLogoImportPath(imported.logoPhotoPath);
-        setPendingLogo(null);
-      }
-      if (imported.coverPhotoUrl) {
-        setCoverPreview(imported.coverPhotoUrl);
-        setCoverImportPath(imported.coverPhotoPath);
-        setPendingCover(null);
-      }
       const filled: string[] = [];
       if (imported.name) filled.push('name');
       if (imported.category) filled.push('industry');
       if (imported.description) filled.push('description');
       if (imported.address) filled.push('address');
       if (imported.website) filled.push('website');
-      if (imported.logoPhotoUrl) filled.push('logo');
-      if (imported.coverPhotoUrl) filled.push('cover photo');
       if (imported.source === 'places_api') {
         setMessage(
           filled.length > 0
@@ -265,8 +245,6 @@ export function BusinessListingFormScreen() {
         website,
         googleUrl,
         googlePlaceId,
-        pendingLogo ? null : logoImportPath,
-        pendingCover ? null : coverImportPath,
       );
       let listing: OwnerBusinessListing;
       const currentId = activeListingId();
@@ -278,8 +256,6 @@ export function BusinessListingFormScreen() {
       }
       const photoError = await persistPhotos(listing.id);
       setExisting(listing);
-      setLogoImportPath(null);
-      setCoverImportPath(null);
       setMessage(photoError ? `Draft saved. ${photoError}` : 'Draft saved.');
       const routeNames = navigation.getState()?.routeNames ?? [];
       if (routeNames.includes('MyBusinessListings')) {
@@ -318,8 +294,6 @@ export function BusinessListingFormScreen() {
         website,
         googleUrl,
         googlePlaceId,
-        pendingLogo ? null : logoImportPath,
-        pendingCover ? null : coverImportPath,
       );
       let listing: OwnerBusinessListing;
       const currentId = activeListingId();
@@ -332,8 +306,6 @@ export function BusinessListingFormScreen() {
       }
       const photoError = await persistPhotos(listing.id);
       setExisting(listing);
-      setLogoImportPath(null);
-      setCoverImportPath(null);
       setMessage(
         photoError
           ? `Submitted for review. ${photoError}`
@@ -391,7 +363,7 @@ export function BusinessListingFormScreen() {
         </View>
         <Text style={{ color: theme.colors.mutedForeground, fontSize: 13, marginBottom: 8 }}>
           Paste your Google Maps or Google Business profile link. We fill name, industry, address, website,
-          description, logo, and cover photo when Google has them.
+          and description when Google has them. Add your own logo and cover photo below.
         </Text>
         <TextInput
           value={googleUrl}
@@ -489,7 +461,7 @@ export function BusinessListingFormScreen() {
         style={[styles.input, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
       />
 
-      {/* Image pickers are web-only for now; native shows existing images. */}
+      {/* Logo and cover come only from the owner's own upload, never from Google. */}
       {MEDIA_PICKING_SUPPORTED || logoPreview ? (
       <>
       <Text style={[styles.label, { color: theme.colors.mutedForeground }]}>Business logo (optional)</Text>

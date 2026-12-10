@@ -169,7 +169,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - `UserBlock::hiddenUserIdsFor` works in both directions. Respect it in every new chat or search feature.
 - **Business:**
   - `BusinessListingService`.
-  - `GoogleBusinessImportService` imports from a Maps URL plus the Places API, It no longer fetches or stores Google reviews (Places policy: only `place_id` may be stored). `POST /businesses/mine/{id}/sync-reviews` is a no-op kept for shipped builds, and payloads always return `googleReviews: []`. Imported name, address, website, category, description and photos are still persisted when the owner saves.
+  - `GoogleBusinessImportService` imports from a Maps URL plus the Places API, It no longer fetches or stores Google reviews (Places policy: only `place_id` may be stored). `POST /businesses/mine/{id}/sync-reviews` is a no-op kept for shipped builds, and payloads always return `googleReviews: []`. It no longer fetches Google photos either: import prefills only name, address, website, category, description and Maps URL, and logo/cover come only from the owner's upload. Old clients' `logo_import_path`/`cover_import_path` are ignored. `php artisan gocha:purge-google-import-photos [--dry-run]` (run once after deploy) clears listing logos/covers byte-identical to a `business-imports/` file, then deletes that folder.
 - **Other:** `StatusService` (expiry plus hourly `gocha:status-prune`), `ProfileCardService`, `CommunityGroupJoinService`, `GooglePlacesClient`, `VerificationService`.
 
 ### Tests
