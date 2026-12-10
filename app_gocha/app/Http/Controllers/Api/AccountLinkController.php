@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Services\Auth\AccountLinkService;
 use App\Services\Auth\DeviceTokenService;
+use App\Services\Push\PushTokenRegistry;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -13,6 +14,7 @@ class AccountLinkController extends Controller
     public function __construct(
         private readonly AccountLinkService $links,
         private readonly DeviceTokenService $deviceTokens,
+        private readonly PushTokenRegistry $pushTokens,
     ) {}
 
     public function index(Request $request): JsonResponse
@@ -64,7 +66,15 @@ class AccountLinkController extends Controller
         ]);
 
         $actor = $request->user();
-        $this->links->unlink($actor, (int) $validated['userId']);
+        $otherUserId = (int) $validated['userId'];
+        $wasLinked = $this->links->areLinked((int) $actor->id, $otherUserId);
+        $this->links->unlink($actor, $otherUserId);
+
+        // The app drops the unlinked account from this device, so it must stop
+        // getting that account's pushes here (docs/design/push.md).
+        if ($wasLinked) {
+            $this->pushTokens->forget($otherUserId, $this->pushTokens->deviceIdFrom($request));
+        }
 
         return response()->json([
             'accounts' => $this->links->linkedUsers($actor)

@@ -9,6 +9,7 @@ use App\Services\Auth\AccountIdentifierService;
 use App\Services\Auth\AccountLinkService;
 use App\Services\Auth\DeviceTokenService;
 use App\Services\Auth\OtpAuthService;
+use App\Services\Push\PushTokenRegistry;
 use App\Support\AccountChannel;
 use App\Support\AppLanguage;
 use Illuminate\Http\JsonResponse;
@@ -25,6 +26,7 @@ class AuthOtpController extends Controller
         private readonly DeviceTokenService $deviceTokens,
         private readonly AccountIdentifierService $identifiers,
         private readonly AccountLinkService $accountLinks,
+        private readonly PushTokenRegistry $pushTokens,
     ) {}
 
     public function request(Request $request): JsonResponse
@@ -220,6 +222,8 @@ class AuthOtpController extends Controller
 
     public function clearSession(Request $request): JsonResponse
     {
+        // The account leaving this device stops getting pushes on it (docs/design/push.md).
+        $this->pushTokens->forgetOnSignOut($request, $this->deviceTokens->resolveUser($request->bearerToken()) ?? $request->user());
         $this->deviceTokens->revokeCurrent($request->bearerToken());
         $this->invalidateWebSession($request);
 
@@ -230,6 +234,8 @@ class AuthOtpController extends Controller
 
     public function logout(Request $request): JsonResponse
     {
+        // The account leaving this device stops getting pushes on it (docs/design/push.md).
+        $this->pushTokens->forgetOnSignOut($request, $this->deviceTokens->resolveUser($request->bearerToken()) ?? $request->user());
         $this->deviceTokens->revokeCurrent($request->bearerToken());
 
         if (! $request->boolean('device_only')) {

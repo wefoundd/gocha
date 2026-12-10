@@ -15,6 +15,7 @@ use App\Models\StatusItem;
 use App\Models\User;
 use App\Models\VerificationSubmission;
 use App\Services\Chat\ChatMediaStorage;
+use App\Services\Push\PushTokenRegistry;
 use App\Support\CommunityGroupMembershipStatus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -43,6 +44,7 @@ class AccountDeletionService
             $this->handOverCommunityGroups($user);
 
             $user->tokens()->delete();
+            app(PushTokenRegistry::class)->forgetUser((int) $user->id);
 
             LoginOtp::query()
                 ->whereIn('identifier', array_values(array_filter([$user->email, $user->phone])))
