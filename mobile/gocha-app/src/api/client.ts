@@ -1004,7 +1004,17 @@ export type ConversationRecord = {
   hasStatus?: boolean;
   statusUnseen?: boolean;
   isBlocked?: boolean;
+} & Partial<ConversationFlagsRecord>;
+
+/** The viewer's own flags for one chat. Absent from servers older than 1A-09. */
+export type ConversationFlagsRecord = {
+  muted: boolean;
+  mutedUntil: string | null;
+  hidden: boolean;
+  locked: boolean;
 };
+
+export type ConversationPreferencesInput = Partial<ConversationFlagsRecord>;
 
 export type ConversationMessageRecord = {
   id: string;
@@ -1366,6 +1376,21 @@ export async function markConversationRead(conversationId: number): Promise<void
   await apiRequest(`${API_PATHS.conversations}/${conversationId}/read`, {
     method: 'POST',
   });
+}
+
+/** Sets the given flags; the rest stay as they are. Safe to repeat. */
+export async function updateConversationPreferences(
+  conversationId: number,
+  input: ConversationPreferencesInput,
+): Promise<ConversationFlagsRecord> {
+  const payload = await apiRequest<{ preferences: ConversationFlagsRecord }>(
+    `${API_PATHS.conversations}/${conversationId}/preferences`,
+    {
+      method: 'PUT',
+      body: JSON.stringify(input),
+    },
+  );
+  return payload.preferences;
 }
 
 export type CatchUpAttentionItem = {

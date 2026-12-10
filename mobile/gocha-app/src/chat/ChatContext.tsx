@@ -15,7 +15,15 @@ import {
   writeStoredDisappearingOverrides,
   withDisappearingOverrides,
 } from './chatDisappearingStore';
-import { readStoredChatPreferences, writeStoredChatPreferences } from './chatPreferencesStore';
+import {
+  cacheChatFlags,
+  chatFlagsOf,
+  readCachedChatFlags,
+  readStoredChatPreferences,
+  saveChatFlags,
+  withPendingChatFlags,
+  writeStoredChatPreferences,
+} from './chatPreferencesStore';
 import {
   readStoredChatLabels,
   readStoredChatLists,
@@ -90,6 +98,7 @@ import { isOrderAssistantChat, ORDER_ASSISTANT_DEFAULT_NAME } from './orderAssis
 import { useAuth } from '../context/AuthContext';
 import type {
   ChatFilterId,
+  ChatFlags,
   ChatLabel,
   ChatList,
   ChatMessage,
@@ -256,13 +265,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [messages, setMessages] = useState<Record<string, ChatMessage[]>>({
     [orderAssistantChat.id]: orderAssistantMessages,
   });
-  // Lists, labels, disappearing overrides and drafts belong to one account and
-  // are saved per account on the device. `stateAccountId` is whose they are.
+  // Lists, labels, chat settings (with the lock PINs), disappearing overrides
+  // and drafts belong to one account and are saved per account on the device. `stateAccountId` is whose they are.
   const accountId = user?.id ?? null;
   const [stateAccountId, setStateAccountId] = useState<number | null>(accountId);
   const [lists, setLists] = useState<ChatList[]>(() => readStoredChatLists(accountId));
   const [labels, setLabels] = useState<ChatLabel[]>(() => readStoredChatLabels(accountId));
-  const [preferences, setPreferences] = useState<ChatPreferences>(() => readStoredChatPreferences());
+  const [preferences, setPreferences] = useState<ChatPreferences>(() =>
+    readStoredChatPreferences(accountId),
+  );
   const [disappearingOverrides, setDisappearingOverrides] = useState(() =>
     readStoredDisappearingOverrides(accountId),
   );
@@ -271,6 +282,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     setStateAccountId(id);
     setLists(readStoredChatLists(id));
     setLabels(readStoredChatLabels(id));
+    setPreferences(readStoredChatPreferences(id));
     setDisappearingOverrides(readStoredDisappearingOverrides(id));
     setDrafts(readStoredChatDrafts(id));
   }, []);
@@ -299,8 +311,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const lastTypingSentRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
-    writeStoredChatPreferences(preferences);
-  }, [preferences]);
+    writeStoredChatPreferences(stateAccountId, preferences);
+  }, [stateAccountId, preferences]);
 
   useEffect(() => {
     // Accounts saved at launch are loaded before the first render; an account
@@ -360,7 +372,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     try {
       const existing = chatsRef.current.filter((chat) => !isOrderAssistantChat(chat.id));
       const idsAtFetchStart = new Set(chatsRef.current.map((chat) => chat.id));
-      const apiChats = await loadConversations(existing);
+      // Mute, hidden and locked come from the server with each chat. A change
+      // the user made that is still being saved wins over this older answer.
+      const listUserId = userIdRef.current;
+      const apiChats = withPendingChatFlags(
+        listUserId,
+        await loadConversations(existing, readCachedChatFlags(listUserId)),
+      );
+      cacheChatFlags(listUserId, apiChats);
       setChats((prev) => {
         const next = mergeConversationLists(
           orderAssistantChat,
@@ -813,10 +832,35 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     [refreshMessagesForChat],
   );
   const unblockChat = useCallback((chatId: string) => setChatBlocked(chatId, false), [setChatBlocked]);
-  const lockChat = useCallback((chatId: string) => updateChat(chatId, { locked: true }), [updateChat]);
-  const unlockChat = useCallback((chatId: string) => updateChat(chatId, { locked: false }), [updateChat]);
-  const hideChat = useCallback((chatId: string) => updateChat(chatId, { hidden: true }), [updateChat]);
-  const unhideChat = useCallback((chatId: string) => updateChat(chatId, { hidden: false }), [updateChat]);
+  // Mute, hidden and locked are saved on the server so they reach the user's
+  // other devices and push can respect them. The change shows at once and is
+  // undone if the save fails.
+  const setChatFlags = useCallback(
+    (chatId: string, patch: Partial<ChatFlags>) => {
+      const userId = userIdRef.current;
+      const chat = chatsRef.current.find((item) => item.id === chatId);
+      if (!chat) {
+        return;
+      }
+      void saveChatFlags({
+        userId,
+        chatId,
+        current: chatFlagsOf(chat),
+        patch,
+        apply: (id, flags) => {
+          // An answer that arrives after an account switch belongs to the other account.
+          if (userIdRef.current === userId) {
+            updateChat(id, flags);
+          }
+        },
+      });
+    },
+    [updateChat],
+  );
+  const lockChat = useCallback((chatId: string) => setChatFlags(chatId, { locked: true }), [setChatFlags]);
+  const unlockChat = useCallback((chatId: string) => setChatFlags(chatId, { locked: false }), [setChatFlags]);
+  const hideChat = useCallback((chatId: string) => setChatFlags(chatId, { hidden: true }), [setChatFlags]);
+  const unhideChat = useCallback((chatId: string) => setChatFlags(chatId, { hidden: false }), [setChatFlags]);
 
   const muteChat = useCallback(
     (chatId: string, duration: MuteDuration | number) => {
@@ -824,14 +868,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         typeof duration === 'number'
           ? Date.now() + duration * 1000
           : muteUntilFor(duration);
-      updateChat(chatId, { muted: true, muteUntil });
+      setChatFlags(chatId, { muted: true, muteUntil });
     },
-    [updateChat],
+    [setChatFlags],
   );
 
   const unmuteChat = useCallback(
-    (chatId: string) => updateChat(chatId, { muted: false, muteUntil: null }),
-    [updateChat],
+    (chatId: string) => setChatFlags(chatId, { muted: false, muteUntil: null }),
+    [setChatFlags],
   );
 
   const deleteChat = useCallback((chatId: string) => {

@@ -111,7 +111,7 @@ class RealtimeTest extends TestCase
         $this->assertSame([$alice->id, $bob->id], $this->recipients($this->dispatched(MessageCreated::class)));
     }
 
-    public function test_someone_removed_from_a_broadcast_list_is_told_once(): void
+    public function test_someone_removed_from_a_broadcast_list_is_told_nothing(): void
     {
         $alice = User::factory()->create();
         $bob = User::factory()->create();
@@ -124,10 +124,10 @@ class RealtimeTest extends TestCase
 
         $this->actingAs($alice)->deleteJson("/api/conversations/{$broadcastId}/participants/{$bob->id}")->assertOk();
 
-        Event::assertDispatched(ConversationUpdated::class, fn (ConversationUpdated $event) => $event->userIds === [$bob->id]
-            && $event->payload === ['conversationId' => (int) $broadcastId, 'reason' => 'removed']);
-        Event::assertDispatched(ConversationUpdated::class, fn (ConversationUpdated $event) => $event->userIds === [$alice->id]
-            && $event->payload['reason'] === 'participants');
+        // A recipient must never learn that the list exists, not even by its id.
+        $events = $this->dispatched(ConversationUpdated::class);
+        $this->assertSame([$alice->id], $this->recipients($events));
+        $this->assertSame(['participants'], $events->map(fn (ConversationUpdated $event) => $event->payload['reason'])->all());
     }
 
     public function test_a_broadcast_list_message_is_delivered_through_each_private_chat(): void

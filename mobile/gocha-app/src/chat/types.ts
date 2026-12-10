@@ -115,6 +115,15 @@ export type ConversationMember = {
   username?: string | null;
 };
 
+/** A user's own per-chat flags. The server owns them (1A-09). */
+export type ChatFlags = {
+  muted: boolean;
+  /** Epoch ms when a timed mute ends; null = until turned off. */
+  muteUntil: number | null;
+  hidden: boolean;
+  locked: boolean;
+};
+
 export type ChatRecord = {
   id: string;
   name: string;
