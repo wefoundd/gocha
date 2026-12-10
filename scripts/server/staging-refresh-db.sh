@@ -71,7 +71,7 @@ section "Plan"
 log "source (read only):   database '$PROD_DB' (production, $PROD_PATH)"
 log "target (DESTROYED):   database '$STAGING_DB' (staging, $STAGING_PATH)"
 log "steps: staging into maintenance mode, stop the staging workers, drop and recreate '$STAGING_DB',"
-log "       copy '$PROD_DB' into it, start the workers, staging out of maintenance mode"
+log "       copy '$PROD_DB' into it, empty device_push_tokens, start the workers, staging out of maintenance mode"
 log "After the copy staging holds real user data. Uploaded media files are not copied."
 
 if [[ "$DRY" -eq 1 ]]; then
@@ -117,6 +117,14 @@ STARTED="$(date +%s)"
   --routines --triggers --no-tablespaces "$PROD_DB" \
   | "$MYSQL_BIN" --protocol=socket -uroot "$STAGING_DB"
 log "copied '$PROD_DB' into '$STAGING_DB' in $(($(date +%s) - STARTED)) seconds"
+
+# Staging must never push to real devices: drop the copied push tokens (docs/design/push.md).
+# The table only exists once production has the push migration.
+HAS_PUSH_TOKENS="$("$MYSQL_BIN" --protocol=socket -uroot -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$STAGING_DB' AND table_name='device_push_tokens'")"
+if [[ "$HAS_PUSH_TOKENS" == "1" ]]; then
+  "$MYSQL_BIN" --protocol=socket -uroot "$STAGING_DB" -e 'TRUNCATE TABLE device_push_tokens'
+  log "push tokens removed from staging"
+fi
 
 TABLES="$("$MYSQL_BIN" --protocol=socket -uroot -N -B -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$STAGING_DB'")"
 log "tables in staging: $TABLES"

@@ -12,6 +12,7 @@ use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\User;
 use App\Models\UserBlock;
+use App\Services\Push\MessagePushService;
 use App\Support\MessageType;
 use Closure;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
@@ -43,8 +44,10 @@ class ChatRealtime
     /** @var list<Message>|null Messages gathered while collect() is running. */
     private ?array $collected = null;
 
-    public function __construct(private readonly MessagePayloadFactory $payloads)
-    {
+    public function __construct(
+        private readonly MessagePayloadFactory $payloads,
+        private readonly MessagePushService $pushes,
+    ) {
         $this->rethrowFailures = app()->runningUnitTests();
     }
 
@@ -239,6 +242,10 @@ class ChatRealtime
      */
     private function sendCreated(array $messages): void
     {
+        // Push (docs/design/push.md) is queued first and guards itself, so a
+        // broadcast failure cannot lose it and it cannot stop the broadcast.
+        $this->pushes->messagesCreated($messages);
+
         $this->sendMessageEvents(
             $messages,
             fn (Message $message, array $userIds, array $payload) => new MessageCreated($userIds, [

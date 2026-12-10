@@ -23,6 +23,7 @@ use App\Http\Controllers\Api\MediaController;
 use App\Http\Controllers\Api\ProfileCardController;
 use App\Http\Controllers\Api\PlacesController;
 use App\Http\Controllers\Api\ProfileController;
+use App\Http\Controllers\Api\PushTokenController;
 use App\Http\Controllers\Api\StatusController;
 use App\Http\Controllers\Api\VerificationController;
 use App\Http\Controllers\Api\VersionController;
@@ -126,6 +127,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/me', [ProfileController::class, 'me']);
     Route::get('/me/settings', [AccountSettingsController::class, 'show']);
     Route::put('/me/settings', [AccountSettingsController::class, 'update']);
+    Route::put('/me/push-token', [PushTokenController::class, 'update'])
+        ->middleware('throttle:10,1');
+    Route::delete('/me/push-token', [PushTokenController::class, 'destroy']);
     Route::post('/account/delete', [AccountDeletionController::class, 'destroy'])
         ->middleware('throttle:5,1');
     Route::post('/profile/accept-terms', [ProfileController::class, 'acceptTerms']);
