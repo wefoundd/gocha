@@ -110,7 +110,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - Related tables: `message_hides` (delete for me) and `message_responses` (`message_id`, `user_id`, `choice`; unique).
 - **Groups:** `community_groups` (owner, linked conversation, `show_in_around_me`, place fields) and `community_group_memberships` (status pending/approved, role).
 - **Businesses and verification:**
-  - `business_listings`: owner/submitter/reviewer, slug, category, address, website, cover/logo paths, `google_place_id`, `google_reviews` (json), status `draft|pending_review|approved|rejected|unpublished`, `verification_status`, `chat_enabled`.
+  - `business_listings`: owner/submitter/reviewer, slug, category, address, website, cover/logo paths, `google_place_id`, `google_reviews` (json, no longer written; nulled by migration and kept only for rollback), status `draft|pending_review|approved|rejected|unpublished`, `verification_status`, `chat_enabled`.
   - `verification_submissions`: ID documents.
 - **Status:** `status_items` (expires_at) and `status_views`.
 - **AI:** `catch_up_briefs` (summary, attention, plans, priority, source_message_id) and `pipeline_heartbeats`.
@@ -169,7 +169,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - `UserBlock::hiddenUserIdsFor` works in both directions. Respect it in every new chat or search feature.
 - **Business:**
   - `BusinessListingService`.
-  - `GoogleBusinessImportService` imports from a Maps URL plus the Places API, and **stores up to 5 Google reviews** in `google_reviews`. Google's Places policy only allows storing the place_id, so treat this as a compliance risk.
+  - `GoogleBusinessImportService` imports from a Maps URL plus the Places API, It no longer fetches or stores Google reviews (Places policy: only `place_id` may be stored). `POST /businesses/mine/{id}/sync-reviews` is a no-op kept for shipped builds, and payloads always return `googleReviews: []`. Imported name, address, website, category, description and photos are still persisted when the owner saves.
 - **Other:** `StatusService` (expiry plus hourly `gocha:status-prune`), `ProfileCardService`, `CommunityGroupJoinService`, `GooglePlacesClient`, `VerificationService`.
 
 ### Tests
@@ -303,7 +303,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 | Push notifications, realtime, payments, orders | Not built |
 
 ### Admin panel
-There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Settings → Admin review, shown when `user.isAdmin`) uses the `/api/admin/*` routes for reports, business listings and verifications. Admins are set by hand in the database (`users.is_admin`); no command sets the flag.
+There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Settings → Admin review, shown when `user.isAdmin`) uses the `/api/admin/*` routes for reports, business listings and verifications. Admins are set with `php artisan gocha:admin {email}` (add `--revoke` to remove); it sets `users.is_admin` and exits non-zero for an unknown email.
 
 ### Tests and type checking
 - **Jest:** 40 files in `__tests__/` (141 tests passing at the last run). Run with `npm test` or `npx jest __tests__/x.test.ts`.
@@ -375,7 +375,6 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
   - `/auth/switch` and GET `/auth/clear-session` need no login.
 - **Policy:**
   - The iOS privacy manifest declares no collected data, which doesn't match reality.
-  - Google reviews are stored despite Places policy.
   - Android signing falls back to the debug key.
 - **Scale:**
   - Message history is the last 200 messages with no pagination; the conversation list is unpaginated.

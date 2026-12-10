@@ -11,10 +11,6 @@ use Illuminate\Validation\ValidationException;
 
 class BusinessListingService
 {
-    public function __construct(
-        private readonly GoogleBusinessImportService $googleImport,
-    ) {}
-
     public function create(User $user, array $data, bool $submit = true): BusinessListing
     {
         $slug = $this->uniqueSlug($data['name']);
@@ -169,49 +165,6 @@ class BusinessListingService
         $listing->forceFill(['logo_photo_path' => $path])->save();
 
         return $listing->fresh();
-    }
-
-    /**
-     * @return array{reviews: array<int, array<string, mixed>>, syncedAt: string|null, message?: string}
-     */
-    public function syncGoogleReviews(BusinessListing $listing): array
-    {
-        $placeId = $listing->google_place_id;
-
-        if (! $placeId && $listing->google_business_url) {
-            $imported = $this->googleImport->importFromUrl($listing->google_business_url);
-            $placeId = $imported['googlePlaceId'] ?? null;
-            if ($placeId) {
-                $listing->forceFill([
-                    'google_place_id' => $placeId,
-                    'google_business_url' => $imported['googleBusinessUrl'],
-                ])->save();
-            }
-        }
-
-        if (! $placeId) {
-            throw ValidationException::withMessages([
-                'google' => ['Add a Google Business link so Gocha can pull reviews.'],
-            ]);
-        }
-
-        $apiKey = config('gocha.google_places_api_key');
-        if (! $apiKey) {
-            throw ValidationException::withMessages([
-                'google' => ['Google Places API is not configured on the server yet.'],
-            ]);
-        }
-
-        $reviews = $this->googleImport->fetchReviews($placeId, $apiKey);
-        $listing->forceFill([
-            'google_reviews' => $reviews,
-            'google_reviews_synced_at' => now(),
-        ])->save();
-
-        return [
-            'reviews' => $reviews,
-            'syncedAt' => $listing->google_reviews_synced_at?->toIso8601String(),
-        ];
     }
 
     public function submit(User $user, array $data): BusinessListing

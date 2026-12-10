@@ -50,40 +50,6 @@ class GoogleBusinessImportService
     ]);
   }
 
-  /**
-   * @return array<int, array<string, mixed>>
-   */
-  public function fetchReviews(string $googlePlaceId, ?string $apiKey = null): array
-  {
-    $apiKey ??= config('gocha.google_places_api_key');
-    if (! $apiKey) {
-      return [];
-    }
-
-    $response = $this->placesHttp()->get('https://maps.googleapis.com/maps/api/place/details/json', [
-      'place_id' => $googlePlaceId,
-      'fields' => 'reviews,rating,user_ratings_total',
-      'key' => $apiKey,
-    ]);
-
-    if (! $response->ok()) {
-      return [];
-    }
-
-    $reviews = $response->json('result.reviews') ?? [];
-
-    return collect($reviews)
-      ->take(5)
-      ->map(fn (array $review) => [
-        'author' => $review['author_name'] ?? 'Reviewer',
-        'rating' => $review['rating'] ?? null,
-        'text' => $review['text'] ?? '',
-        'relativeTime' => $review['relative_time_description'] ?? null,
-      ])
-      ->values()
-      ->all();
-  }
-
   private function resolveUrl(string $url): string
   {
     if (! Str::startsWith($url, ['http://', 'https://'])) {
