@@ -1,3 +1,4 @@
+import { TOKEN_ROTATION_SUPPORTED } from '../accounts/tokenRotationSupport';
 import { API_BASE_URL, API_PATHS } from '../config/api';
 
 export type BusinessListingSummary = {
@@ -85,6 +86,44 @@ export function setActiveDeviceToken(token: string | null): void {
 
 export function getActiveDeviceToken(): string | null {
   return activeDeviceToken;
+}
+
+/**
+ * Device token rotation (docs/design/auth-tokens.md). Native builds tell the
+ * API they can rotate; the API answers with a hint when the token that made
+ * the request is due. The hint is passed on and nothing else happens here: a
+ * rotation problem must never affect the request or the session.
+ */
+const TOKEN_ROTATION_HEADER = 'X-Gocha-Token-Rotation';
+const TOKEN_ROTATE_HINT_HEADER = 'X-Gocha-Token-Rotate';
+
+let tokenRotationDueHandler: ((deviceToken: string) => void) | null = null;
+
+export function setTokenRotationDueHandler(
+  handler: ((deviceToken: string) => void) | null,
+): void {
+  tokenRotationDueHandler = handler;
+}
+
+function tokenAuthHeaders(deviceToken: string): Record<string, string> {
+  const headers: Record<string, string> = { Authorization: `Bearer ${deviceToken}` };
+  if (TOKEN_ROTATION_SUPPORTED) {
+    headers[TOKEN_ROTATION_HEADER] = '1';
+  }
+  return headers;
+}
+
+function noteTokenRotationHint(response: Response, deviceToken: string | null): void {
+  if (!deviceToken || !tokenRotationDueHandler) {
+    return;
+  }
+  try {
+    if (response.headers?.get?.(TOKEN_ROTATE_HINT_HEADER) === 'due') {
+      tokenRotationDueHandler(deviceToken);
+    }
+  } catch {
+    // Rotation is best effort.
+  }
 }
 
 function readCookie(name: string): string | null {
@@ -187,8 +226,14 @@ async function apiRequestOnce<T>(
     headers['Content-Type'] = 'application/json';
   }
 
-  if (activeDeviceToken) {
-    headers.Authorization = `Bearer ${activeDeviceToken}`;
+  // Captured now: the active account may change while the request is in flight.
+  const deviceToken = activeDeviceToken;
+  if (deviceToken) {
+    headers.Authorization = `Bearer ${deviceToken}`;
+  }
+  // Also sent while signing in, so the first token already has an expiry.
+  if (TOKEN_ROTATION_SUPPORTED) {
+    headers[TOKEN_ROTATION_HEADER] = '1';
   }
 
   const xsrf = readCookie('XSRF-TOKEN');
@@ -201,6 +246,8 @@ async function apiRequestOnce<T>(
     credentials: 'include',
     headers,
   });
+
+  noteTokenRotationHint(response, deviceToken);
 
   return parseResponse<T>(response);
 }
@@ -289,11 +336,26 @@ export async function fetchAppMeta(): Promise<AppMeta> {
 }
 
 export async function clearSession(): Promise<void> {
+  const url = `${API_BASE_URL}${API_PATHS.clearSession}`;
   try {
-    await fetch(`${API_BASE_URL}${API_PATHS.clearSession}`, {
-      method: 'GET',
-      credentials: 'include',
-    });
+    let cleared = false;
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { Accept: 'application/json' },
+      });
+      cleared = Boolean(response?.ok);
+    } catch {
+      cleared = false;
+    }
+    if (!cleared) {
+      // An API that predates the POST route still answers the old GET.
+      await fetch(url, {
+        method: 'GET',
+        credentials: 'include',
+      });
+    }
   } finally {
     expireBrowserCookie('XSRF-TOKEN');
     resetCsrfPrimed();
@@ -420,6 +482,30 @@ export async function logout(options?: { deviceOnly?: boolean }): Promise<void> 
 
 export async function issueDeviceToken(): Promise<{ deviceToken: string; account: AccountSwitcherEntry }> {
   return apiRequest(API_PATHS.deviceToken, { method: 'POST' });
+}
+
+export type DeviceTokenRotation = {
+  rotated: boolean;
+  deviceToken?: string;
+  userId?: number;
+  expiresAt?: string | null;
+};
+
+/**
+ * Asks for the successor of one specific device token (not necessarily the
+ * active account's). The old token keeps working until the new one is used.
+ * Call it through accounts/tokenRotation, which handles failure.
+ */
+export async function requestDeviceTokenRotation(deviceToken: string): Promise<DeviceTokenRotation> {
+  const response = await fetch(`${API_BASE_URL}${API_PATHS.tokenRotate}`, {
+    method: 'POST',
+    credentials: 'omit',
+    headers: {
+      Accept: 'application/json',
+      ...tokenAuthHeaders(deviceToken),
+    },
+  });
+  return parseResponse<DeviceTokenRotation>(response);
 }
 
 export async function completeOnboarding(input: {
@@ -950,9 +1036,10 @@ export async function fetchInboxUnread(deviceToken: string): Promise<InboxUnread
     credentials: 'omit',
     headers: {
       Accept: 'application/json',
-      Authorization: `Bearer ${deviceToken}`,
+      ...tokenAuthHeaders(deviceToken),
     },
   });
+  noteTokenRotationHint(response, deviceToken);
   return parseResponse<InboxUnread>(response);
 }
 

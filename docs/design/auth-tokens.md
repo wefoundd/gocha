@@ -30,7 +30,7 @@ The capability header is the opt-in. The server never expires or retires a token
 1. Every response to a token-authenticated request that carried the capability header gets `X-Gocha-Token-Rotate: due` when the token is a device token that is grandfathered (no `expires_at`) or older than `rotate_after_days`. This is a hint; no state changes.
 2. The client calls `POST /api/auth/token/rotate` with the old token as bearer. The server creates a successor (`rotated_from_id` = old id, `expires_at` = now + `idle_days`) and returns `{rotated: true, deviceToken, userId, expiresAt}`. The old token is not touched. If rotation is not due, or the caller is a cookie session or lacks the header: `{rotated: false}`.
 3. The client writes the new token to disk and starts using it only after that write succeeded.
-4. The first authenticated request made with the successor confirms it: the old token gets `rotated_at = now` and `expires_at = now + grace_minutes`, and the successor's `rotated_from_id` is cleared. After the grace period the old token returns 401.
+4. The first authenticated request made with the successor confirms it: the old token gets `rotated_at = now` and `expires_at = now + grace_minutes`, and the successor counts as confirmed (it has a `last_used_at`). After the grace period the old token returns 401.
 
 Why a dedicated endpoint and confirm-on-first-use, instead of handing a new token back on any response:
 
@@ -65,6 +65,7 @@ Known limits the owner should know:
 - Keychain items survive an app uninstall on iOS, so a reinstall on the same phone comes back signed in. We do not wipe on "first launch", because inferring first launch from an unreadable AsyncStorage would sign people out.
 - `ThisDeviceOnly` means a restore to a new phone needs a fresh sign-in. Deliberate: one token on two phones cannot both survive rotation.
 - If Android loses its Keystore key (rare OEM bug) the secure value is unreadable and that device must sign in again. Inherent to Keystore storage.
+- The Keychain cannot be read between a reboot and the first unlock. The app has no background launches today; when push (1A-08) adds them, a launch in that window must not treat "no accounts" as signed out.
 
 ## 7. Auth hardening (1A-18)
 

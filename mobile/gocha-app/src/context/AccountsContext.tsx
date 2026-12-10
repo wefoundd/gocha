@@ -18,6 +18,7 @@ import {
   writeStoredAccounts,
   type StoredAccount,
 } from '../accounts/accountStore';
+import { installTokenRotation, subscribeToRotatedAccounts } from '../accounts/tokenRotation';
 import {
   ApiError,
   fetchLinkedAccounts,
@@ -34,7 +35,11 @@ type AccountsContextValue = {
   beginAddAccount: () => void;
   cancelAddAccount: () => void;
   registerAccount: (account: StoredAccount) => void;
-  switchAccount: (userId: number) => Promise<boolean>;
+  /**
+   * `promptSignIn` opens the add-account sign-in when the account was only
+   * linked on another device and has no token here. Use it for taps.
+   */
+  switchAccount: (userId: number, options?: { promptSignIn?: boolean }) => Promise<boolean>;
   adoptActiveAccount: (userId: number) => void;
   removeAccount: (userId: number) => void;
   /** Drops an account from the saved list only; the active account and token are untouched. */
@@ -79,6 +84,12 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     applyActiveToken(activeAccountId, accounts);
   }, [activeAccountId, accounts, applyActiveToken]);
+
+  // Silent token rotation writes the store itself; mirror the result here.
+  useEffect(() => {
+    installTokenRotation();
+    return subscribeToRotatedAccounts((next) => setAccounts(next));
+  }, []);
 
   const replaceAccounts = useCallback((next: StoredAccount[]) => {
     writeStoredAccounts(next);
@@ -136,7 +147,9 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
 
   const removeAccount = useCallback(
     (userId: number) => {
-      const remaining = accounts.filter((entry) => entry.userId !== userId);
+      // From the store, not this render's list: a token rotated a moment ago
+      // must not be written back as its retired predecessor.
+      const remaining = readStoredAccounts().filter((entry) => entry.userId !== userId);
       replaceAccounts(remaining);
 
       if (activeAccountId === userId) {
@@ -151,7 +164,7 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
         }
       }
     },
-    [activeAccountId, accounts, replaceAccounts],
+    [activeAccountId, replaceAccounts],
   );
 
   const unlinkAccount = useCallback(
@@ -163,8 +176,11 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
   );
 
   const switchAccount = useCallback(
-    async (userId: number): Promise<boolean> => {
-      const match = accounts.find((entry) => entry.userId === userId);
+    async (userId: number, options?: { promptSignIn?: boolean }): Promise<boolean> => {
+      // The store has the current token even if it was rotated since this render.
+      const match =
+        readStoredAccounts().find((entry) => entry.userId === userId) ??
+        accounts.find((entry) => entry.userId === userId);
       if (!match) {
         return false;
       }
@@ -181,6 +197,14 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
         setActiveDeviceToken(payload.deviceToken);
         return true;
       } catch (error) {
+        if (error instanceof ApiError && error.body.code === 'DEVICE_TOKEN_REQUIRED') {
+          // Linked on another device, never signed in on this one. Keep it
+          // in the list; switching needs a sign-in here first.
+          if (options?.promptSignIn) {
+            setIsAddingAccount(true);
+          }
+          return false;
+        }
         if (error instanceof ApiError && (error.status === 401 || error.status === 403 || error.status === 422)) {
           removeAccount(userId);
         }
