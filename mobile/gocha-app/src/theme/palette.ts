@@ -28,6 +28,10 @@ export interface ThemeColors {
   chart3: string;
   chart4: string;
   chart5: string;
+  /** Primary as text/icon/focus colour; lightened in dark mode for contrast. */
+  primaryText: string;
+  /** Backdrop behind sheets and dialogs. */
+  scrim: string;
 }
 
 export interface ThemeShadow {
@@ -50,11 +54,35 @@ export interface ThemeTypography {
   label: number;
 }
 
+/** One step of the type scale used by `src/components/ui`. */
+export interface ThemeTextStyle {
+  fontSize: number;
+  lineHeight: number;
+  fontWeight: '400' | '600';
+}
+
+export interface ThemeText {
+  /** Screen and sheet titles. */
+  title: ThemeTextStyle;
+  /** Row titles, input text, paragraphs. */
+  body: ThemeTextStyle;
+  /** Button labels and other emphasised short text. */
+  label: ThemeTextStyle;
+  /** Subtitles, helper and error text, field labels. */
+  caption: ThemeTextStyle;
+}
+
 export interface ThemeSpacing {
   unit: number;
   screen: number;
   section: number;
   stack: number;
+  /** 4-pt scale for new code: 4, 8, 12, 16, 24. */
+  xs: number;
+  sm: number;
+  md: number;
+  lg: number;
+  xl: number;
 }
 
 export interface ThemeRadii {
@@ -62,6 +90,23 @@ export interface ThemeRadii {
   card: number;
   pill: number;
   avatar: number;
+  /** Buttons and inputs. */
+  control: number;
+  /** Top corners of a bottom sheet. */
+  sheet: number;
+}
+
+export interface ThemeSizes {
+  /** Minimum touch target (iOS 44 pt; Android rounds up with hitSlop). */
+  touch: number;
+  /** Visual height of a small control; hitSlop extends it to `touch`. */
+  controlSm: number;
+  /** Header bar height on Android and web (iOS uses `touch`). */
+  header: number;
+  /** Icon inside a control or row. */
+  icon: number;
+  /** Navigation icon in a header. */
+  iconLg: number;
 }
 
 /** Dropdown / header overflow menus (not bottom sheets). */
@@ -81,7 +126,9 @@ export interface GochaTheme {
   radii: ThemeRadii;
   shadow: ThemeShadow;
   typography: ThemeTypography;
+  text: ThemeText;
   spacing: ThemeSpacing;
+  sizes: ThemeSizes;
   overlayMenu: ThemeOverlayMenu;
 }
 
@@ -112,6 +159,8 @@ export const lightColors: ThemeColors = {
   chart3: '#00669c',
   chart4: '#c4003f',
   chart5: '#7a7f00',
+  primaryText: PRIMARY,
+  scrim: 'rgba(0,0,0,0.45)',
 };
 
 export const darkColors: ThemeColors = {
@@ -139,6 +188,8 @@ export const darkColors: ThemeColors = {
   chart3: '#00b8ff',
   chart4: '#ff0055',
   chart5: '#f7ff00',
+  primaryText: '#8f80ff',
+  scrim: 'rgba(0,0,0,0.6)',
 };
 
 export const spacing: ThemeSpacing = {
@@ -146,6 +197,11 @@ export const spacing: ThemeSpacing = {
   screen: 20,
   section: 16,
   stack: 12,
+  xs: 4,
+  sm: 8,
+  md: 12,
+  lg: 16,
+  xl: 24,
 };
 
 export const radii: ThemeRadii = {
@@ -153,6 +209,23 @@ export const radii: ThemeRadii = {
   card: 14,
   pill: 999,
   avatar: 999,
+  control: 10,
+  sheet: 16,
+};
+
+export const text: ThemeText = {
+  title: { fontSize: 17, lineHeight: 22, fontWeight: '600' },
+  body: { fontSize: 16, lineHeight: 22, fontWeight: '400' },
+  label: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
+  caption: { fontSize: 13, lineHeight: 18, fontWeight: '400' },
+};
+
+export const sizes: ThemeSizes = {
+  touch: 44,
+  controlSm: 36,
+  header: 56,
+  icon: 20,
+  iconLg: 24,
 };
 
 export const overlayMenu: ThemeOverlayMenu = {
