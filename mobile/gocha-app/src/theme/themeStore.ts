@@ -1,30 +1,21 @@
+import { hydrateMemoryKv, memoryKvGet, memoryKvSet } from '../accounts/memoryKv';
 import { darkColors, lightColors, type ThemeMode } from './palette';
 
+// One theme per device, not per account: it also styles the sign-in screens,
+// where no account is active yet.
 const STORAGE_KEY = 'gocha.theme.mode.v1';
 
-function canUseStorage(): boolean {
-  return typeof localStorage !== 'undefined';
+/** Loads the saved theme from disk on native; call before ThemeProvider mounts. */
+export function hydrateStoredThemeMode(): Promise<void> {
+  return hydrateMemoryKv([STORAGE_KEY]);
 }
 
 export function readStoredThemeMode(): ThemeMode {
-  if (!canUseStorage()) {
-    return 'dark';
-  }
-
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    return stored === 'light' ? 'light' : 'dark';
-  } catch {
-    return 'dark';
-  }
+  return memoryKvGet(STORAGE_KEY) === 'light' ? 'light' : 'dark';
 }
 
 export function writeStoredThemeMode(mode: ThemeMode): void {
-  if (!canUseStorage()) {
-    return;
-  }
-
-  localStorage.setItem(STORAGE_KEY, mode);
+  memoryKvSet(STORAGE_KEY, mode);
 }
 
 export function applyWebThemeShell(mode: ThemeMode): void {

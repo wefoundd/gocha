@@ -11,10 +11,6 @@ use Illuminate\Validation\ValidationException;
 
 class BusinessListingService
 {
-    public function __construct(
-        private readonly GoogleBusinessImportService $googleImport,
-    ) {}
-
     public function create(User $user, array $data, bool $submit = true): BusinessListing
     {
         $slug = $this->uniqueSlug($data['name']);
@@ -35,8 +31,6 @@ class BusinessListingService
             'submitted_at' => $submit ? now() : null,
             'chat_enabled' => true,
         ]);
-
-        $this->adoptImportedPhotos($listing, $data);
 
         return $listing->fresh();
     }
@@ -61,8 +55,6 @@ class BusinessListingService
             'google_business_url' => $data['google_business_url'] ?? $listing->google_business_url,
             'google_place_id' => $data['google_place_id'] ?? $listing->google_place_id,
         ])->save();
-
-        $this->adoptImportedPhotos($listing, $data);
 
         return $listing->fresh();
     }
@@ -171,49 +163,6 @@ class BusinessListingService
         return $listing->fresh();
     }
 
-    /**
-     * @return array{reviews: array<int, array<string, mixed>>, syncedAt: string|null, message?: string}
-     */
-    public function syncGoogleReviews(BusinessListing $listing): array
-    {
-        $placeId = $listing->google_place_id;
-
-        if (! $placeId && $listing->google_business_url) {
-            $imported = $this->googleImport->importFromUrl($listing->google_business_url);
-            $placeId = $imported['googlePlaceId'] ?? null;
-            if ($placeId) {
-                $listing->forceFill([
-                    'google_place_id' => $placeId,
-                    'google_business_url' => $imported['googleBusinessUrl'],
-                ])->save();
-            }
-        }
-
-        if (! $placeId) {
-            throw ValidationException::withMessages([
-                'google' => ['Add a Google Business link so Gocha can pull reviews.'],
-            ]);
-        }
-
-        $apiKey = config('gocha.google_places_api_key');
-        if (! $apiKey) {
-            throw ValidationException::withMessages([
-                'google' => ['Google Places API is not configured on the server yet.'],
-            ]);
-        }
-
-        $reviews = $this->googleImport->fetchReviews($placeId, $apiKey);
-        $listing->forceFill([
-            'google_reviews' => $reviews,
-            'google_reviews_synced_at' => now(),
-        ])->save();
-
-        return [
-            'reviews' => $reviews,
-            'syncedAt' => $listing->google_reviews_synced_at?->toIso8601String(),
-        ];
-    }
-
     public function submit(User $user, array $data): BusinessListing
     {
         return $this->create($user, $data, true);
@@ -282,45 +231,6 @@ class BusinessListingService
             'phone' => $e164,
             'phone_verified_at' => null,
         ])->save();
-    }
-
-    /**
-     * @param  array<string, mixed>  $data
-     */
-    private function adoptImportedPhotos(BusinessListing $listing, array $data): void
-    {
-        $this->adoptImportedPhoto($listing, $data['logo_import_path'] ?? null, 'logo_photo_path', 'business-logos');
-        $this->adoptImportedPhoto($listing, $data['cover_import_path'] ?? null, 'cover_photo_path', 'business-covers');
-    }
-
-    private function adoptImportedPhoto(
-        BusinessListing $listing,
-        ?string $sourcePath,
-        string $column,
-        string $directory,
-    ): void {
-        if (! is_string($sourcePath) || $sourcePath === '') {
-            return;
-        }
-
-        $sourcePath = ltrim($sourcePath, '/');
-        if (! str_starts_with($sourcePath, 'business-imports/')) {
-            return;
-        }
-
-        if (! Storage::disk('public')->exists($sourcePath)) {
-            return;
-        }
-
-        $extension = pathinfo($sourcePath, PATHINFO_EXTENSION) ?: 'jpg';
-        $dest = $directory.'/'.$listing->id.'-'.Str::random(8).'.'.$extension;
-
-        if ($listing->{$column}) {
-            Storage::disk('public')->delete($listing->{$column});
-        }
-
-        Storage::disk('public')->copy($sourcePath, $dest);
-        $listing->forceFill([$column => $dest])->save();
     }
 
     private function canEdit(BusinessListing $listing): bool

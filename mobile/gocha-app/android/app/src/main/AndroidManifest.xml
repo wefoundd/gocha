@@ -1,6 +1,14 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Voice messages. Asked at runtime the first time the user records. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!--
+      No CAMERA or storage permissions: photos come from the system photo picker,
+      files from the system document picker, and the camera is the system camera
+      app opened through an intent, none of which need a permission.
+    -->
 
     <application
       android:name=".MainApplication"
@@ -23,5 +31,17 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent-filter>
       </activity>
+
+      <!-- Installs Google's backported photo picker on Android 4.4 to 10 (Play services). -->
+      <service
+        android:name="com.google.android.gms.metadata.ModuleDependencies"
+        android:enabled="false"
+        android:exported="false"
+        tools:ignore="MissingClass">
+        <intent-filter>
+          <action android:name="com.google.android.gms.metadata.MODULE_DEPENDENCIES" />
+        </intent-filter>
+        <meta-data android:name="photopicker_activity:0:required" android:value="" />
+      </service>
     </application>
 </manifest>

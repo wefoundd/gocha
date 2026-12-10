@@ -14,7 +14,7 @@ import { formatApiError } from '../../api/formatApiError';
 import { normalizeIdentifier } from '../../auth/accountChannel';
 import { confirmPhoneSms, sendPhoneSms } from '../../auth/phoneFirebase';
 import { PHONE_SIGN_IN_SUPPORTED } from '../../auth/phoneSupport';
-import { MEDIA_PICKING_SUPPORTED } from '../../chat/pickMedia';
+import { MEDIA_PICKING_SUPPORTED, pickImage, toUploadFile } from '../../chat/pickMedia';
 import { ProfileAvatar, SettingsToggleRow } from '../../components/app';
 import { RecaptchaLegalNote } from '../../components/auth/RecaptchaLegalNote';
 import { RecaptchaSlot } from '../../components/auth/RecaptchaSlot';
@@ -60,23 +60,13 @@ export function OnboardingScreen() {
   }, [user, pendingAvatar]);
 
   async function pickAvatar() {
-    if (Platform.OS !== 'web' || typeof document === 'undefined') {
+    const picked = await pickImage();
+    if (!picked) {
       return;
     }
-
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = 'image/*';
-    input.onchange = () => {
-      const file = input.files?.[0];
-      if (!file) {
-        return;
-      }
-      setPendingAvatar(file);
-      setPendingFilename(file.name);
-      setAvatarPreview(URL.createObjectURL(file));
-    };
-    input.click();
+    setPendingAvatar(await toUploadFile(picked));
+    setPendingFilename(picked.fileName);
+    setAvatarPreview(picked.uri);
   }
 
   const optionalChannel: AccountChannel = user?.primaryLoginChannel === 'phone' ? 'email' : 'phone';
@@ -218,7 +208,6 @@ export function OnboardingScreen() {
                 style={styles.avatar}
               />
             )}
-            {/* Photo picking is web-only until a native picker is linked. */}
             {MEDIA_PICKING_SUPPORTED ? (
               <BrandText style={{ color: theme.colors.primary }}>Add avatar (optional)</BrandText>
             ) : null}

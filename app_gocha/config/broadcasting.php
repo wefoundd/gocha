@@ -11,11 +11,22 @@ return [
     | framework when an event needs to be broadcast. You may set this to
     | any of the connections defined in the "connections" array below.
     |
-    | Supported: "pusher", "ably", "redis", "log", "null"
+    | Supported: "reverb", "pusher", "ably", "redis", "log", "null"
+    |
+    | The log driver writes every event payload, including message text, to
+    | laravel.log. That is fine on a developer machine and never acceptable
+    | anywhere else (production, staging), so every environment other than
+    | local and testing falls back to "null" until Reverb is configured.
+    |
+    | Hard gate (docs/design/realtime.md, section 7): only set "reverb" once
+    | QUEUE_CONNECTION is no longer "sync". With a sync queue every event is
+    | published inside the request that caused it.
     |
     */
 
-    'default' => env('BROADCAST_DRIVER', 'null'),
+    'default' => (env('BROADCAST_DRIVER') === 'log' && ! in_array(env('APP_ENV', 'production'), ['local', 'testing'], true))
+        ? 'null'
+        : env('BROADCAST_DRIVER', 'null'),
 
     /*
     |--------------------------------------------------------------------------
@@ -29,6 +40,24 @@ return [
     */
 
     'connections' => [
+
+        'reverb' => [
+            'driver' => 'reverb',
+            'key' => env('REVERB_APP_KEY'),
+            'secret' => env('REVERB_APP_SECRET'),
+            'app_id' => env('REVERB_APP_ID'),
+            'options' => [
+                'host' => env('REVERB_HOST', '127.0.0.1'),
+                'port' => env('REVERB_PORT', 8091),
+                'scheme' => env('REVERB_SCHEME', 'http'),
+                'useTLS' => env('REVERB_SCHEME', 'http') === 'https',
+            ],
+            'client_options' => [
+                // Publishing is a loopback call; never let it hold a request for long.
+                'timeout' => 3,
+                'connect_timeout' => 2,
+            ],
+        ],
 
         'pusher' => [
             'driver' => 'pusher',

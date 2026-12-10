@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react';
 import {
   Image,
-  Platform,
   Pressable,
   ScrollView,
   Text,
   View,
   StyleSheet,
 } from 'react-native';
-import { MEDIA_PICKING_SUPPORTED } from '../../chat/pickMedia';
+import { MEDIA_PICKING_SUPPORTED, pickImage, toUploadFile } from '../../chat/pickMedia';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -115,19 +114,10 @@ export function EditProfileCardScreen() {
   }
 
   async function pickPhoto() {
-    if (Platform.OS !== 'web' || typeof document === 'undefined') {
-      return;
-    }
-    const input = document.createElement('input');
-    input.type = 'file';
-    input.accept = 'image/*';
-    input.onchange = () => {
-      const file = input.files?.[0];
-      if (!file) return;
-      setPendingPhoto({ file, name: file.name });
-      setPhotoUrl(URL.createObjectURL(file));
-    };
-    input.click();
+    const picked = await pickImage();
+    if (!picked) return;
+    setPendingPhoto({ file: await toUploadFile(picked), name: picked.fileName });
+    setPhotoUrl(picked.uri);
   }
 
   async function save() {

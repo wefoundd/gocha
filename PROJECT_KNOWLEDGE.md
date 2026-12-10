@@ -110,7 +110,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - Related tables: `message_hides` (delete for me) and `message_responses` (`message_id`, `user_id`, `choice`; unique).
 - **Groups:** `community_groups` (owner, linked conversation, `show_in_around_me`, place fields) and `community_group_memberships` (status pending/approved, role).
 - **Businesses and verification:**
-  - `business_listings`: owner/submitter/reviewer, slug, category, address, website, cover/logo paths, `google_place_id`, `google_reviews` (json), status `draft|pending_review|approved|rejected|unpublished`, `verification_status`, `chat_enabled`.
+  - `business_listings`: owner/submitter/reviewer, slug, category, address, website, cover/logo paths, `google_place_id`, `google_reviews` (json, no longer written; nulled by migration and kept only for rollback), status `draft|pending_review|approved|rejected|unpublished`, `verification_status`, `chat_enabled`.
   - `verification_submissions`: ID documents.
 - **Status:** `status_items` (expires_at) and `status_views`.
 - **AI:** `catch_up_briefs` (summary, attention, plans, priority, source_message_id) and `pipeline_heartbeats`.
@@ -169,7 +169,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - `UserBlock::hiddenUserIdsFor` works in both directions. Respect it in every new chat or search feature.
 - **Business:**
   - `BusinessListingService`.
-  - `GoogleBusinessImportService` imports from a Maps URL plus the Places API, and **stores up to 5 Google reviews** in `google_reviews`. Google's Places policy only allows storing the place_id, so treat this as a compliance risk.
+  - `GoogleBusinessImportService` imports from a Maps URL plus the Places API, It no longer fetches or stores Google reviews (Places policy: only `place_id` may be stored). `POST /businesses/mine/{id}/sync-reviews` is a no-op kept for shipped builds, and payloads always return `googleReviews: []`. It no longer fetches Google photos either: import prefills only name, address, website, category, description and Maps URL, and logo/cover come only from the owner's upload. Old clients' `logo_import_path`/`cover_import_path` are ignored. `php artisan gocha:purge-google-import-photos [--dry-run]` (run once after deploy) clears listing logos/covers byte-identical to a `business-imports/` file, then deletes that folder.
 - **Other:** `StatusService` (expiry plus hourly `gocha:status-prune`), `ProfileCardService`, `CommunityGroupJoinService`, `GooglePlacesClient`, `VerificationService`.
 
 ### Tests
@@ -213,9 +213,10 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - disappearing-message overrides (30-second tick);
   - group and broadcast creation, `actOnMessage`, Gocha AI chat.
 - **Persistence:**
-  - Only accounts survive a restart on native: `accounts/accountStore.ts` → `memoryKv.ts`, which writes through to AsyncStorage on native (`persistentKv.ts`) and uses localStorage on web.
-  - These are localStorage-only, so on native they are **lost on restart**: chat preferences, drafts, disappearing settings, lists and labels, and the theme mode (`chat/*Store.ts`, `theme/themeStore.ts`).
-  - To persist something new, use memoryKv and add its key to `hydrateMemoryKv`.
+  - `memoryKv.ts` writes through to AsyncStorage on native (`persistentKv.ts`) and uses localStorage on web. `App.tsx` (`hydrateDeviceState`) loads it from disk before the first render.
+  - Through memoryKv, both platforms keep: accounts (`accounts/accountStore.ts`), the theme mode (`theme/themeStore.ts`, one per device), and per-account chat state: drafts, lists, labels and disappearing overrides (`chat/accountScopedKv.ts`, keys `<base>:<userId>`). Sign-out and account deletion call `clearAccountState(userId)`.
+  - Chat preferences (`chat/chatPreferencesStore.ts`: mute, hidden, locked chats, PINs) are still localStorage-only, so on native they are **lost on restart** (moving to the server in 1A-09).
+  - To persist something new, use memoryKv and add its key to a `hydrateMemoryKv` call that runs before it is read.
 
 ### API layer
 - **Paths:** `src/config/api.ts` holds `API_BASE_URL` (the web origin, or `https://app.gocha.ai` on native), `API_PATHS` (strings or functions) and `LEGAL_URLS`.
@@ -303,13 +304,14 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 | Push notifications, realtime, payments, orders | Not built |
 
 ### Admin panel
-There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Settings → Admin review, shown when `user.isAdmin`) uses the `/api/admin/*` routes for reports, business listings and verifications. Admins are set by hand in the database (`users.is_admin`); no command sets the flag.
+There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Settings → Admin review, shown when `user.isAdmin`) uses the `/api/admin/*` routes for reports, business listings and verifications. Admins are set with `php artisan gocha:admin {email}` (add `--revoke` to remove); it sets `users.is_admin` and exits non-zero for an unknown email.
 
 ### Tests and type checking
 - **Jest:** 40 files in `__tests__/` (141 tests passing at the last run). Run with `npm test` or `npx jest __tests__/x.test.ts`.
 - **jest.config.js:** RN preset, Ionicons and AsyncStorage mocked.
-- **`npx tsc --noEmit`** is NOT clean (about 199 errors, mostly the missing DOM lib). Compare error counts before and after a change rather than expecting zero.
-- **`npm run lint`** is also noisy: it probably lints the build output.
+- **Type check:** `npm run typecheck:baseline` fails if `tsc` errors rise above `tsc-baseline.txt` (49 now; the 1A-01 tsconfig fix took it from 199 to 50). CI runs it. Lower the number when you fix errors; never raise it. See the app README.
+- **`npm run lint`** no longer lints build output (`.eslintignore`); a few real lint errors remain and lint is not in CI yet.
+- **CI:** `.github/workflows/ci.yml` runs `php artisan test`, Jest and the tsc baseline on every PR and on pushes to `main` and `phase/**`. It never deploys.
 
 ### Build and run
 - **Web:**
@@ -375,7 +377,6 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
   - `/auth/switch` and GET `/auth/clear-session` need no login.
 - **Policy:**
   - The iOS privacy manifest declares no collected data, which doesn't match reality.
-  - Google reviews are stored despite Places policy.
   - Android signing falls back to the debug key.
 - **Scale:**
   - Message history is the last 200 messages with no pagination; the conversation list is unpaginated.
@@ -386,7 +387,7 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
 ## 8. Workflow for any change
 1. `git pull`, then branch from `main` (`feature/…`, `fix/…`).
 2. Make the change on both the backend and the app when needed, keeping web/native parity (check the `.web` twins).
-3. Run `php artisan test` (from `app_gocha/`), `npm test` and `npm run build:web` (from `mobile/gocha-app/`). Make sure tsc errors don't increase.
+3. Run `php artisan test` (from `app_gocha/`), `npm test` and `npm run build:web` (from `mobile/gocha-app/`). Run `npm run typecheck:baseline` (tsc errors must not rise above the baseline).
 4. Commit, push and open a PR to `main`.
 5. Deploy only when asked: `scripts/deploy-to-contabo.sh`, then the README smoke checks.
 6. Native changes need a version bump and a store build (section 5).

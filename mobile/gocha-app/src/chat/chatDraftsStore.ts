@@ -1,21 +1,13 @@
+import { ACCOUNT_SCOPED_KEYS, readAccountScoped, writeAccountScoped } from './accountScopedKv';
+
 export type ChatDraft = {
   text: string;
   updatedAt: number;
 };
 
-const DRAFTS_KEY = 'gocha.chat.drafts.v1';
-
-function canUseStorage(): boolean {
-  return typeof localStorage !== 'undefined';
-}
-
-export function readStoredChatDrafts(): Record<string, ChatDraft> {
-  if (!canUseStorage()) {
-    return {};
-  }
-
+export function readStoredChatDrafts(userId: number | null): Record<string, ChatDraft> {
   try {
-    const raw = localStorage.getItem(DRAFTS_KEY);
+    const raw = readAccountScoped(ACCOUNT_SCOPED_KEYS.drafts, userId);
     if (!raw) {
       return {};
     }
@@ -26,35 +18,33 @@ export function readStoredChatDrafts(): Record<string, ChatDraft> {
   }
 }
 
-export function writeStoredChatDrafts(drafts: Record<string, ChatDraft>): void {
-  if (!canUseStorage()) {
-    return;
-  }
-  localStorage.setItem(DRAFTS_KEY, JSON.stringify(drafts));
+export function writeStoredChatDrafts(userId: number | null, drafts: Record<string, ChatDraft>): void {
+  writeAccountScoped(ACCOUNT_SCOPED_KEYS.drafts, userId, JSON.stringify(drafts));
 }
 
-export function upsertStoredChatDraft(chatId: string, text: string): Record<string, ChatDraft> {
-  const drafts = readStoredChatDrafts();
-  const trimmed = text.trim();
-  if (!trimmed) {
-    delete drafts[chatId];
-    writeStoredChatDrafts(drafts);
+/** Returns the drafts with this chat's text saved, or cleared when blank. Same object if unchanged. */
+export function withChatDraft(
+  drafts: Record<string, ChatDraft>,
+  chatId: string,
+  text: string,
+): Record<string, ChatDraft> {
+  if (!text.trim()) {
+    return withoutChatDraft(drafts, chatId);
+  }
+  if (drafts[chatId]?.text === text) {
     return drafts;
   }
-
-  const existing = drafts[chatId];
-  if (existing?.text === text) {
-    return drafts;
-  }
-
-  drafts[chatId] = { text, updatedAt: Date.now() };
-  writeStoredChatDrafts(drafts);
-  return drafts;
+  return { ...drafts, [chatId]: { text, updatedAt: Date.now() } };
 }
 
-export function removeStoredChatDraft(chatId: string): Record<string, ChatDraft> {
-  const drafts = readStoredChatDrafts();
-  delete drafts[chatId];
-  writeStoredChatDrafts(drafts);
-  return drafts;
+export function withoutChatDraft(
+  drafts: Record<string, ChatDraft>,
+  chatId: string,
+): Record<string, ChatDraft> {
+  if (!(chatId in drafts)) {
+    return drafts;
+  }
+  const next = { ...drafts };
+  delete next[chatId];
+  return next;
 }

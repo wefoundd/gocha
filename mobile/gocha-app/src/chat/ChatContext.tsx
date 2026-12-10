@@ -15,14 +15,14 @@ import {
   writeStoredDisappearingOverrides,
   withDisappearingOverrides,
 } from './chatDisappearingStore';
+import { readStoredChatPreferences, writeStoredChatPreferences } from './chatPreferencesStore';
 import {
   readStoredChatLabels,
   readStoredChatLists,
-  readStoredChatPreferences,
   writeStoredChatLabels,
   writeStoredChatLists,
-  writeStoredChatPreferences,
-} from './chatPreferencesStore';
+} from './chatListsStore';
+import { hydrateAccountState, isAccountStateHydrated } from './accountScopedKv';
 import {
   applyDisappearingToMessage,
   effectiveDisappearingTimerForChat,
@@ -30,8 +30,9 @@ import {
 } from './disappearingMessages';
 import {
   readStoredChatDrafts,
-  removeStoredChatDraft,
-  upsertStoredChatDraft,
+  withChatDraft,
+  withoutChatDraft,
+  writeStoredChatDrafts,
   type ChatDraft,
 } from './chatDraftsStore';
 import {
@@ -40,6 +41,7 @@ import {
   createOrderAssistantChat,
   createOrderAssistantMessages,
 } from './seedData';
+import { toUploadFile } from './pickMedia';
 import {
   listPreviewForMessage,
   mergeMessages,
@@ -227,13 +229,29 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const [messages, setMessages] = useState<Record<string, ChatMessage[]>>({
     [orderAssistantChat.id]: orderAssistantMessages,
   });
-  const [lists, setLists] = useState<ChatList[]>(() => readStoredChatLists());
-  const [labels, setLabels] = useState<ChatLabel[]>(() => readStoredChatLabels());
+  // Lists, labels, disappearing overrides and drafts belong to one account and
+  // are saved per account on the device. `stateAccountId` is whose they are.
+  const accountId = user?.id ?? null;
+  const [stateAccountId, setStateAccountId] = useState<number | null>(accountId);
+  const [lists, setLists] = useState<ChatList[]>(() => readStoredChatLists(accountId));
+  const [labels, setLabels] = useState<ChatLabel[]>(() => readStoredChatLabels(accountId));
   const [preferences, setPreferences] = useState<ChatPreferences>(() => readStoredChatPreferences());
   const [disappearingOverrides, setDisappearingOverrides] = useState(() =>
-    readStoredDisappearingOverrides(),
+    readStoredDisappearingOverrides(accountId),
   );
-  const [drafts, setDrafts] = useState<Record<string, ChatDraft>>(() => readStoredChatDrafts());
+  const [drafts, setDrafts] = useState<Record<string, ChatDraft>>(() => readStoredChatDrafts(accountId));
+  const loadAccountState = useCallback((id: number | null) => {
+    setStateAccountId(id);
+    setLists(readStoredChatLists(id));
+    setLabels(readStoredChatLabels(id));
+    setDisappearingOverrides(readStoredDisappearingOverrides(id));
+    setDrafts(readStoredChatDrafts(id));
+  }, []);
+  if (stateAccountId !== accountId) {
+    // Swap in the new account's state during render, so no effect ever saves
+    // one account's state under another account's keys.
+    loadAccountState(accountId);
+  }
   const [expiryTick, setExpiryTick] = useState(() => Date.now());
   const [conversationsLoading, setConversationsLoading] = useState(false);
   const loadedMessageChatsRef = useRef<Set<string>>(new Set());
@@ -258,8 +276,29 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, [preferences]);
 
   useEffect(() => {
-    writeStoredDisappearingOverrides(disappearingOverrides);
-  }, [disappearingOverrides]);
+    // Accounts saved at launch are loaded before the first render; an account
+    // signed in later is loaded here, then its saved state is read.
+    if (accountId === null || isAccountStateHydrated(accountId)) {
+      return;
+    }
+    let active = true;
+    void hydrateAccountState([accountId]).then(() => {
+      if (active) {
+        loadAccountState(accountId);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [accountId, loadAccountState]);
+
+  useEffect(() => {
+    writeStoredDisappearingOverrides(stateAccountId, disappearingOverrides);
+  }, [stateAccountId, disappearingOverrides]);
+
+  useEffect(() => {
+    writeStoredChatDrafts(stateAccountId, drafts);
+  }, [stateAccountId, drafts]);
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -269,12 +308,12 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    writeStoredChatLists(lists);
-  }, [lists]);
+    writeStoredChatLists(stateAccountId, lists);
+  }, [stateAccountId, lists]);
 
   useEffect(() => {
-    writeStoredChatLabels(labels);
-  }, [labels]);
+    writeStoredChatLabels(stateAccountId, labels);
+  }, [stateAccountId, labels]);
 
   const userIdRef = useRef<number | null>(user?.id ?? null);
   userIdRef.current = user?.id ?? null;
@@ -1014,23 +1053,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   );
 
   const setChatDraft = useCallback((chatId: string, text: string) => {
-    setDrafts((prev) => {
-      const trimmed = text.trim();
-      if (!trimmed) {
-        if (!prev[chatId]) {
-          return prev;
-        }
-        return removeStoredChatDraft(chatId);
-      }
-      if (prev[chatId]?.text === text) {
-        return prev;
-      }
-      return upsertStoredChatDraft(chatId, text);
-    });
+    setDrafts((prev) => withChatDraft(prev, chatId, text));
   }, []);
 
   const clearChatDraft = useCallback((chatId: string) => {
-    setDrafts(removeStoredChatDraft(chatId));
+    setDrafts((prev) => withoutChatDraft(prev, chatId));
   }, []);
 
   const appendMessage = useCallback(
@@ -1341,7 +1368,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
       if (type === 'image' && media?.mediaUrl && /^\d+$/.test(chatId)) {
         deliverMessage(chatId, optimistic, async () => {
-          const blob = await fetch(media.mediaUrl!).then((response) => response.blob());
+          const blob = await toUploadFile({
+            uri: media.mediaUrl!,
+            fileName: media.fileName ?? 'image.jpg',
+            mimeType: media.mimeType ?? 'image/jpeg',
+          });
           return postImageMessage(
             chatId,
             blob,

@@ -28,6 +28,12 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Gocha uses the camera when you choose to take a photo to send in a chat.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Gocha uses the microphone when you record a voice message to send in a chat.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Gocha opens your photo library when you choose a photo or video to send in a chat, post to your status or use as a profile or business picture.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>

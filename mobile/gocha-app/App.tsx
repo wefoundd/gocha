@@ -5,7 +5,13 @@ import { useEffect, useState } from 'react';
 import { BackHandler } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-import { hydrateStoredAccounts, isStoredAccountsHydrated } from './src/accounts/accountStore';
+import {
+  hydrateStoredAccounts,
+  isStoredAccountsHydrated,
+  readStoredAccounts,
+} from './src/accounts/accountStore';
+import { hydrateAccountState } from './src/chat/accountScopedKv';
+import { hydrateStoredThemeMode } from './src/theme/themeStore';
 import { BootstrapErrorBoundary } from './src/components/app/BootstrapErrorBoundary';
 import { AccountsProvider, useAccounts } from './src/context/AccountsContext';
 import { AuthNavigator } from './src/navigation/AuthNavigator';
@@ -151,15 +157,32 @@ function AppShell() {
   );
 }
 
+/**
+ * Native reads saved state from disk before anything renders: accounts, the
+ * theme (so the first frame is the right theme), and each saved account's
+ * chat state. Web reads localStorage synchronously, so all of this resolves
+ * at once there.
+ */
+let deviceStateReady = isStoredAccountsHydrated();
+
+function hydrateDeviceState(): Promise<void> {
+  const accounts = hydrateStoredAccounts().then(() =>
+    hydrateAccountState(readStoredAccounts().map((account) => account.userId)),
+  );
+  return Promise.all([accounts, hydrateStoredThemeMode()]).then(() => {
+    deviceStateReady = true;
+  });
+}
+
 function useStoredAccountsReady(): boolean {
-  const [ready, setReady] = useState(isStoredAccountsHydrated);
+  const [ready, setReady] = useState(() => deviceStateReady);
 
   useEffect(() => {
     if (ready) {
       return;
     }
     let active = true;
-    void hydrateStoredAccounts().then(() => {
+    void hydrateDeviceState().then(() => {
       if (active) {
         setReady(true);
       }
@@ -173,8 +196,8 @@ function useStoredAccountsReady(): boolean {
 }
 
 function App() {
-  // Native reads the saved session from disk before AccountsProvider reads it,
-  // so a restart keeps the user signed in. Web is ready immediately.
+  // Native reads the saved session, theme and chat state from disk before the
+  // providers read them, so a restart keeps them. Web is ready immediately.
   const storageReady = useStoredAccountsReady();
   if (!storageReady) {
     return null;

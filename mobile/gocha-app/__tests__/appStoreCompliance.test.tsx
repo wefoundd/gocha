@@ -150,7 +150,7 @@ describe('API calls', () => {
 });
 
 describe('native onboarding', () => {
-  test('does not offer an avatar picker that cannot work on a phone', () => {
+  test('offers the avatar picker on a phone (native photo picker is linked)', () => {
     mockAuth.user = user({ displayName: 'Ada', email: 'ada@example.com', primaryLoginChannel: 'email', avatarUrl: null });
     let tree!: ReactTestRenderer.ReactTestRenderer;
     ReactTestRenderer.act(() => {
@@ -160,7 +160,7 @@ describe('native onboarding', () => {
         </ThemeProvider>,
       );
     });
-    expect(textOf(tree)).not.toContain('Add avatar');
+    expect(textOf(tree)).toContain('Add avatar');
     expect(textOf(tree)).toContain('character icon');
     ReactTestRenderer.act(() => tree.unmount());
   });
@@ -169,8 +169,11 @@ describe('native onboarding', () => {
 describe('native capabilities (jest runs as a phone)', () => {
   test('features native cannot do yet are switched off', () => {
     expect(PHONE_SIGN_IN_SUPPORTED).toBe(false);
-    expect(MEDIA_PICKING_SUPPORTED).toBe(false);
-    expect(VOICE_RECORDING_SUPPORTED).toBe(false);
+  });
+
+  test('photo, file and voice capture are on now that native pickers and the recorder are linked', () => {
+    expect(MEDIA_PICKING_SUPPORTED).toBe(true);
+    expect(VOICE_RECORDING_SUPPORTED).toBe(true);
   });
 
   test('copy uses the share sheet on native instead of doing nothing', async () => {
