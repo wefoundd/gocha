@@ -121,3 +121,7 @@ the request that caused it.
 Rollback: empty `REVERB_CLIENT_HOST` (apps stop opening sockets), `BROADCAST_DRIVER=null`, `config:cache`; then, if needed, `QUEUE_CONNECTION=sync`,
 `config:cache`. The apps keep working on REST polling. Jobs still waiting in Redis are run by the
 worker, which keeps consuming `redis` whatever the default connection is.
+
+## 7. Encryption at rest (1A-19)
+
+Encrypted nightly backups and encryption of Gocha's tables: `docs/ops/encryption-at-rest.md`.
