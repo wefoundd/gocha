@@ -47,6 +47,24 @@ return [
         'timeout' => 12,
     ],
 
+    // Push notifications (docs/design/push.md). Off until the app can receive them.
+    'push' => [
+        // Kill switch: false queues and sends nothing.
+        'enabled' => env('GOCHA_PUSH_ENABLED', false),
+        // fcm | log | null. fcm is only honoured when APP_ENV is production and
+        // APP_URL is on the host below, so staging (a copy of real user data)
+        // can never push, even with a copied .env.
+        'driver' => env('GOCHA_PUSH_DRIVER', 'null'),
+        'production_host' => env('GOCHA_PUSH_PRODUCTION_HOST', 'app.gocha.ai'),
+        // Path to the Firebase service-account JSON file, or the file base64-encoded.
+        'service_account_json' => env('FIREBASE_SERVICE_ACCOUNT_JSON'),
+        // One chat is pushed to one account at most once in this many seconds.
+        'collapse_seconds' => 5,
+        'connect_timeout' => 5,
+        'timeout' => 10,
+        'concurrency' => 25,
+    ],
+
     'resend' => [
         'api_key' => env('RESEND_API_KEY'),
         'from' => env('RESEND_FROM', 'Gocha <noreply@gocha.ai>'),
