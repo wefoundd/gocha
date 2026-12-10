@@ -169,11 +169,11 @@ describe('native onboarding', () => {
 describe('native capabilities (jest runs as a phone)', () => {
   test('features native cannot do yet are switched off', () => {
     expect(PHONE_SIGN_IN_SUPPORTED).toBe(false);
-    expect(VOICE_RECORDING_SUPPORTED).toBe(false);
   });
 
-  test('photo and file picking is on now that the native pickers are linked', () => {
+  test('photo, file and voice capture are on now that native pickers and the recorder are linked', () => {
     expect(MEDIA_PICKING_SUPPORTED).toBe(true);
+    expect(VOICE_RECORDING_SUPPORTED).toBe(true);
   });
 
   test('copy uses the share sheet on native instead of doing nothing', async () => {
