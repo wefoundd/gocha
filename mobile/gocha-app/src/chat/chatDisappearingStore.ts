@@ -1,29 +1,22 @@
+import { ACCOUNT_SCOPED_KEYS, readAccountScoped, writeAccountScoped } from './accountScopedKv';
+
 export type StoredDisappearingOverrides = Record<string, number | null>;
 
-const OVERRIDES_KEY = 'gocha.chat.disappearing.v1';
-
-function canUseStorage(): boolean {
-  return typeof localStorage !== 'undefined';
-}
-
-export function readStoredDisappearingOverrides(): StoredDisappearingOverrides {
-  if (!canUseStorage()) {
-    return {};
-  }
-
+export function readStoredDisappearingOverrides(userId: number | null): StoredDisappearingOverrides {
   try {
-    const raw = localStorage.getItem(OVERRIDES_KEY);
-    return raw ? (JSON.parse(raw) as StoredDisappearingOverrides) : {};
+    const raw = readAccountScoped(ACCOUNT_SCOPED_KEYS.disappearing, userId);
+    const parsed = raw ? (JSON.parse(raw) as StoredDisappearingOverrides) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};
   }
 }
 
-export function writeStoredDisappearingOverrides(overrides: StoredDisappearingOverrides): void {
-  if (!canUseStorage()) {
-    return;
-  }
-  localStorage.setItem(OVERRIDES_KEY, JSON.stringify(overrides));
+export function writeStoredDisappearingOverrides(
+  userId: number | null,
+  overrides: StoredDisappearingOverrides,
+): void {
+  writeAccountScoped(ACCOUNT_SCOPED_KEYS.disappearing, userId, JSON.stringify(overrides));
 }
 
 export function setStoredDisappearingOverride(

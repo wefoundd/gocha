@@ -27,8 +27,8 @@ describe('chatDisappearingStore', () => {
   });
 
   test('stores and reads per-chat overrides', () => {
-    writeStoredDisappearingOverrides({ '42': 300, '7': null });
-    expect(readStoredDisappearingOverrides()).toEqual({ '42': 300, '7': null });
+    writeStoredDisappearingOverrides(7, { '42': 300, '7': null });
+    expect(readStoredDisappearingOverrides(7)).toEqual({ '42': 300, '7': null });
   });
 
   test('clears an override when inherit is selected', () => {
