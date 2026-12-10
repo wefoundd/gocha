@@ -8,70 +8,78 @@ Status: server side built in `feature/1a-04-realtime-server`. Server runtime is 
 - The database is the source of truth. The socket is only a fast path: every event can be lost and the
   client still converges through the REST cursors in section 5. Nothing is ever delivered only by socket.
 - `BROADCAST_DRIVER`: `null` in tests, `log` or `null` locally, `reverb` in production once 1A-02 is done.
-  `log` is forced to `null` when `APP_ENV=production`, because the log driver would write message text to
-  `laravel.log`. A failed broadcast is reported and swallowed; it never fails the API request.
+  `log` is forced to `null` in every environment except `local` and `testing`, because the log driver would
+  write message text to `laravel.log`. A failed broadcast is reported and swallowed; it never fails the API
+  request (tested).
+- **Hard gate for 1A-02: `BROADCAST_DRIVER=reverb` is only set once `QUEUE_CONNECTION` is off `sync`.**
+  With a sync queue every event is published inside the request that caused it.
 
-## 2. Channels and authorisation
+## 2. Channel and authorisation
 
 Auth endpoint: `POST /api/broadcasting/auth` (`auth:sanctum`, bearer device token, same as every API call).
 
-| Channel (wire name) | Who may subscribe | Carries |
-|---|---|---|
-| `private-user.{userId}` | that user only | message and conversation-list events, shaped for that user |
-| `private-conversation.{conversationId}` | `Conversation::allowsParticipant()`; denied for a DM with a block in either direction | typing, receipts |
+There is exactly one kind of channel: `private-user.{userId}`, open to that user only. Any other channel
+name is refused.
 
-- `allowsParticipant()` is the single rule now shared by `authorizeParticipant` and `routes/channels.php`:
-  a participant row exists, and for a broadcast list only the owner.
-- Message content never goes on the conversation channel. A shared channel cannot filter per subscriber,
-  and the message payload is per viewer (`isOutgoing`, translation, `post.canClaim` and so on). So message
-  events fan out to user channels and the server decides who gets them.
-- Recipients of a message event = users who can list the conversation (participants; owner only for a
-  broadcast list) minus `UserBlock::hiddenUserIdsFor(sender)`. This is the same rule as the unread bump.
-  The sender is included so their other devices update.
-- Known limit: a typing event in a group reaches a subscriber who blocked the typist (same as today's
-  `GET typing`). The client drops typing from users in its block list. Typing in a blocked DM is not sent.
+- There is no shared conversation channel. A shared channel cannot filter per subscriber and cannot drop
+  someone who was removed or blocked after subscribing. So every event, including typing and receipts, is
+  addressed to users, and the server works out the audience again for each event (`ChatRealtime`).
+- Audience = users who can list the conversation right now: participants, or only the owner for a
+  broadcast list. This is `Conversation::allowsParticipant()`, the rule `authorizeParticipant` uses.
+- Minus `UserBlock::hiddenUserIdsFor(actor)` (a block in either direction), the same rule as the unread
+  bump. The exception is `message.deleted` for everyone, which reaches every member so nobody keeps the
+  message.
+- Message events include the sender (their other devices). Typing and receipts exclude the actor.
 
 ## 3. Events
 
-Wire event names (Echo: prefix with a dot). All are queued (`ShouldBroadcast`) and dispatched after commit.
+Wire event names (Echo: prefix with a dot). All are queued (`ShouldBroadcast`), dispatched after commit, and
+sent on user channels. A rolled-back transaction sends nothing.
 
-| Event | Channel | Payload | Sent from |
-|---|---|---|---|
-| `message.created` | user | `{conversationId, sequence, message}` | `Message` created hook (covers text, image, group post, broadcast copies, system DMs) |
-| `message.updated` | user | `{conversationId, sequence, reason: "post", message}` | `GroupPostService::act` |
-| `message.deleted` | user | `{conversationId, messageId, sequence, scope}` | `deleteMessage`. `everyone`: all listing users. `me`: the actor only |
-| `conversation.updated` | user | `{conversationId, reason}` | reasons: `created`, `participants`, `message_deleted`, `read` |
-| `typing` | conversation | `{conversationId, userId, name, typing, ttlSeconds}` | `POST typing` |
-| `receipt` | conversation | `{conversationId, kind: "delivered"\|"read", byUserId, upToSequence, at}` | `GET conversations`, `GET messages`, `POST read`, only when rows changed |
+| Event | Payload | Sent from |
+|---|---|---|
+| `message.created` | `{conversationId, sequence, message}` | `Message` created hook (covers text, image, group post, broadcast copies, system DMs) |
+| `message.updated` | `{conversationId, sequence, reason: "post", message}` | `GroupPostService::act` |
+| `message.deleted` | `{conversationId, messageId, sequence, scope}` | `deleteMessage`. `everyone`: all members. `me`: the actor only |
+| `conversation.updated` | `{conversationId, reason}` | reasons: `created`, `participants`, `removed`, `message_deleted`, `read` |
+| `typing` | `{conversationId, userId, name, typing, ttlSeconds}` | `POST typing` |
+| `receipt` | `{conversationId, kind: "delivered"\|"read", byUserId, upToSequence, at}` | `GET conversations`, `GET messages`, `POST read`, only when rows changed |
 
 - `message` is exactly the REST message object (`MessagePayloadFactory`, the old `toMessagePayload`), built
   for each recipient. Recipients whose payload is identical share one event with many channels, so a text
   in a 200-member group is normally 2 broadcasts (sender, everyone else), not 200.
-- N+1: sender and `responses.user` are loaded once per message; building per recipient runs no queries.
-  Audience costs 2 queries (conversation, participants) and 2 for blocks, per message.
+- A message deleted for everyone is never sent again: `act` refuses it (404) and `message.updated` checks
+  `deleted_at` before sending.
+- N+1: conversations, participants, senders and blocks are loaded once per batch of messages; building a
+  payload per recipient runs no queries. A broadcast-list send gathers all its copies into one batch
+  (`ChatRealtime::collect`): 36 queries for 10 recipients and 76 for 50, one insert per recipient plus a
+  fixed part, down from 176 for 10.
 - Socket payloads never call OpenAI. They use a cached translation if one exists, otherwise the original
   text with `isTranslated: false`; the translated text arrives with the next REST fetch.
 - `conversation.updated` is thin on purpose: the list row is per viewer and costs several queries, so the
-  client refetches `GET /conversations/{id}` (403 means it was removed). For `message.created` the client
-  updates the row itself from the message (preview, `lastActivityAt`, unread +1 when incoming and not open).
+  client refetches `GET /conversations/{id}` (403, or reason `removed`, means drop the row). For
+  `message.created` the client updates the row itself from the message.
 - `receipt`: there are no per-reader receipts. The client marks its own outgoing messages with
   `sequence <= upToSequence` as at least `kind`.
 
 ## 4. Per-conversation sequence
 
-- `conversations.message_sequence` is a counter. `messages.sequence` is assigned once at insert and never
-  changes. Unique index `(conversation_id, sequence)`; the column stays nullable (see migration notes).
-- Assignment (`Message` `creating` hook): `UPDATE conversations SET message_sequence = message_sequence + 1
-  WHERE id = ?`, then read the value back, then insert, all in one transaction (`Message::save()` opens one
-  for inserts when the caller has none). On MySQL/MariaDB (InnoDB) the `UPDATE` takes the conversation row
-  lock until commit, so concurrent senders in one conversation are serialised: values are unique, have no
-  gaps from rollbacks, and **become visible in sequence order**. That last property is what makes
-  `after=<sequence>` safe: a reader can never see 8 before 7 is committed. SQLite (tests) has one writer.
+- `conversations.message_sequence` is a counter. `messages.sequence` is assigned at insert. Unique index
+  `(conversation_id, sequence)`; the column stays nullable (see section 8).
+- Assignment (`Message` `creating` hook, `MessageSequencer::next`): `UPDATE conversations SET
+  message_sequence = message_sequence + 1 WHERE id = ?`, then read the value back, then insert, all in one
+  transaction (`Message::save()` opens one for inserts when the caller has none). On MySQL/MariaDB (InnoDB)
+  the `UPDATE` takes the conversation row lock until commit, so concurrent senders in one conversation are
+  serialised: values are unique, have no gaps from rollbacks, and **become visible in sequence order**.
+  That last property is what makes `after=<sequence>` safe: a reader can never see 8 before 7 is committed.
+  SQLite (tests) has one writer.
 - Taking the row lock first also avoids a deadlock the old flow could hit on InnoDB (two inserts each
-  holding a shared foreign-key lock on the conversation, then both updating it). Lock order is always conversation, then
-  messages. No MySQL-only SQL is used.
+  holding a shared foreign-key lock on the conversation, then both updating it). Lock order is always
+  conversation, then messages. No MySQL-only SQL is used.
 - Sequences are per conversation, not global, and a viewer sees gaps (blocked senders, hidden or deleted
   messages). The client must not treat a gap as loss; it dedupes by message id and orders by sequence.
+- A sequence normally never changes. The one exception is the repair in section 8, which can move a
+  message up (never down). The client therefore takes the sequence from the latest copy of a message.
 - Edits (post actions, deletes) do not get a new sequence. See reconcile in section 5.
 
 ## 5. Sync protocol (REST)
@@ -84,12 +92,14 @@ Wire event names (Echo: prefix with a dot). All are queued (`ShouldBroadcast`) a
   on cursor mode: `{messages: [...ascending], paging: {direction, limit, hasMore, oldestSequence, newestSequence}}`.
   - `limit` only: newest page. `before`: the page just older than that sequence (scroll back).
   - `after`: the oldest messages newer than that sequence (catch-up); repeat while `hasMore`.
+  - `503 SYNC_UNAVAILABLE` (`retryable: true`) only while the sequence columns do not exist yet.
 
 `GET /api/conversations`
 
 - No params: unchanged `{conversations: [...]}`.
-- `limit` (1 to 100, default 30) and/or `cursor`: `{conversations, paging: {nextCursor, hasMore}}`, ordered
-  by last activity (`last_message_at`, else `updated_at`) then id, both descending. `cursor` is opaque.
+- `limit` (1 to 100, default 30) and/or `cursor`: `{conversations, paging: {limit, nextCursor, hasMore}}`.
+  Same order as the unpaged list: chats with messages by `last_message_at` descending, then chats with no
+  message yet by `updated_at` descending; the id breaks ties. `cursor` is opaque.
 
 Catch-up contract (connect, reconnect, app resume, account switch):
 
@@ -109,7 +119,8 @@ is only removed after the socket path is proven (1A-06).
 
 - One socket per active account, authenticated with that account's token. Switching account closes the
   socket and opens a new one; inactive accounts get push (1A-08), not a socket.
-- Subscribe to `private-user.{id}` always and `private-conversation.{id}` only while that chat is open.
+- Subscribe to `private-user.{id}` only. Events for every conversation arrive there; the client routes
+  them by `conversationId` and ignores typing and receipts for chats that are not open.
 - Reconnect with backoff and jitter; a 401/403 from channel auth or a socket error never signs the user
   out (session stability rule). Only `/api/me` 401/419 does.
 - Message store keyed by id, ordered by `sequence`; optimistic sends carry a client id and are replaced by
@@ -127,16 +138,42 @@ Rydit already runs Reverb on this VPS. Gocha's instance must be separate:
 | Supervisor programs | `gocha-reverb`, `gocha-queue` (`gocha-staging-*`) | Rydit's program names stay untouched |
 | Public path | `wss://app.gocha.ai/ws/app/{key}`; nginx strips `/ws` and proxies to `127.0.0.1:8091` | `/app` is already an SPA route on this host. `/apps/*` (publish API) is not exposed |
 | Laravel to Reverb | `REVERB_HOST=127.0.0.1`, `REVERB_PORT=8091`, `REVERB_SCHEME=http` | publish stays on loopback |
+| Allowed origins | `REVERB_ALLOWED_ORIGINS=app.gocha.ai` (the production default) | Reverb compares the **host** of the `Origin` header, so list hosts, not URLs. A socket with no `Origin` is refused: confirm the native apps send one (1A-06) |
 | Redis / cache | own `REDIS_PREFIX` and `CACHE_PREFIX` (and Redis DB) | `reverb:restart` signals through the cache; a shared prefix would restart Rydit's server |
 
-Also for 1A-02: a queue worker (events are queued; with `QUEUE_CONNECTION=sync` they publish inside the
-request), `reverb:restart` and `queue:restart` in the deploy script, nginx websocket upgrade headers and
-a long `proxy_read_timeout`, websocket and queue health in the smoke checks.
+Order of work for 1A-02, and the gate:
 
-## 8. Migration notes
+1. Queue worker running and `QUEUE_CONNECTION` off `sync`.
+2. Reverb running, nginx upgrade headers and a long `proxy_read_timeout`, `reverb:restart` and
+   `queue:restart` in the deploy script, websocket and queue health in the smoke checks.
+3. Only then `BROADCAST_DRIVER=reverb`. Never before step 1.
 
-`2026_12_10_000001_add_message_sequences` adds the two columns, backfills each conversation in `id` order
-under a row lock, then adds the unique index. It is idempotent (safe to re-run after a partial failure) and
-never renumbers a message that already has a sequence. Rehearse on staging with a copy of production.
-Run it in maintenance mode or straight after the code lands: between the new code going live and the
-columns existing, sending a message fails.
+## 8. Migration, deploy and rollback
+
+`2026_12_10_000001_add_message_sequences`:
+
+1. adds the two columns;
+2. in one statement moves every conversation's counter past its existing messages, so a message sent
+   while the backfill runs takes a number after the old history;
+3. numbers the old rows 1..n in `id` order, one conversation at a time under the row lock;
+4. adds the unique index.
+
+It is idempotent (safe to re-run after a partial failure). Rehearse on staging with a copy of production.
+
+Deploy window. `scripts/deploy-to-contabo.sh` puts the API in maintenance mode around `migrate` (503 with
+`Retry-After` for a few seconds; the static web shell stays up) and always brings it back. Independently,
+the code works without the columns: sends are stored with no sequence, chat lists, message lists and
+read receipts behave as before, and only cursor requests answer 503. The migration then numbers those
+messages too.
+
+Rollback to the previous code. The older code runs fine against the new schema and inserts messages with
+no sequence. Those rows are invisible to cursor sync until numbered. After rolling forward again, run:
+
+```bash
+php artisan gocha:messages-resequence --dry-run   # report only
+php artisan gocha:messages-resequence             # number them; safe to repeat
+```
+
+It renumbers from the first unnumbered message onwards in `id` order, so a message sent before the repair
+ran still ends up after the older ones. Earlier messages keep their sequence. `--conversation=<id>` limits
+it to one chat.

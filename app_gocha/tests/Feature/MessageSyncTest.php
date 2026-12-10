@@ -90,7 +90,7 @@ class MessageSyncTest extends TestCase
         DB::table('messages')->update(['sequence' => null]);
         DB::table('conversations')->update(['message_sequence' => 0]);
 
-        $migration = require database_path('migrations/2026_12_10_000001_add_message_sequences.php');
+        $migration = $this->sequenceMigration();
         $migration->up();
 
         $sequences = fn () => DB::table('messages')->orderBy('id')->pluck('sequence', 'id')->all();
@@ -131,6 +131,30 @@ class MessageSyncTest extends TestCase
         $this->assertSame('m205', $response->json('messages.199.text'));
         $this->assertSame(205, $response->json('messages.199.sequence'));
         $this->assertSame(['messages'], array_keys($response->json()));
+
+        // Every field the shipped app reads is still there with the same meaning.
+        $last = Message::query()->where('body', 'm205')->firstOrFail();
+        $this->assertSame([
+            'id' => (string) $last->id,
+            'sequence' => 205,
+            'type' => 'text',
+            'text' => 'm205',
+            'originalText' => 'm205',
+            'isTranslated' => false,
+            'sourceLanguage' => null,
+            'sentAt' => $last->created_at->toIso8601String(),
+            'senderUserId' => $alice->id,
+            'senderName' => $alice->name,
+            'senderAvatarLabel' => $response->json('messages.199.senderAvatarLabel'),
+            'isOutgoing' => false,
+            'status' => 'delivered',
+            'post' => [],
+        ], $response->json('messages.199'));
+        $this->assertNotSame('', $response->json('messages.199.senderAvatarLabel'));
+
+        $own = $this->actingAs($alice)->getJson("/api/conversations/{$conversation->id}/messages")->json('messages.199');
+        $this->assertTrue($own['isOutgoing']);
+        $this->assertSame('delivered', $own['status']);
     }
 
     public function test_messages_can_be_paged_backwards_and_caught_up_forwards(): void
@@ -224,22 +248,37 @@ class MessageSyncTest extends TestCase
             ])->save();
             $ids[$i] = $conversation->id;
         }
-        $expected = [$ids[5], $ids[4], $ids[3], $ids[2], $ids[1]];
+        // Two chats with no message yet. They were touched most recently, and still
+        // come after every chat that has messages, newest update first.
+        foreach ([6, 7] as $i) {
+            $other = User::factory()->create();
+            $conversation = Conversation::query()->create(['type' => 'dm']);
+            foreach ([$alice, $other] as $member) {
+                ConversationParticipant::query()->create(['conversation_id' => $conversation->id, 'user_id' => $member->id]);
+            }
+            DB::table('conversations')->where('id', $conversation->id)->update(['updated_at' => now()->addMinutes($i)]);
+            $ids[$i] = $conversation->id;
+        }
+        $expected = [$ids[5], $ids[4], $ids[3], $ids[2], $ids[1], $ids[7], $ids[6]];
 
         // Shipped app: no params, whole list, no paging key.
         $legacy = $this->actingAs($alice)->getJson('/api/conversations')
             ->assertOk()
-            ->assertJsonCount(5, 'conversations')
+            ->assertJsonCount(7, 'conversations')
             ->assertJsonMissingPath('paging');
         $this->assertSame(['conversations'], array_keys($legacy->json()));
+        $legacyIds = $legacy->json('conversations.*.id');
+        // Conversations 2 and 3 tie in the unpaged list, so compare around them.
+        $this->assertSame([$ids[5], $ids[4]], array_slice($legacyIds, 0, 2));
+        $this->assertSame([$ids[1], $ids[7], $ids[6]], array_slice($legacyIds, 4));
 
         $seen = [];
         $cursor = null;
-        for ($page = 1; $page <= 3; $page++) {
+        for ($page = 1; $page <= 4; $page++) {
             $response = $this->actingAs($alice)
                 ->getJson('/api/conversations?limit=2'.($cursor ? '&cursor='.$cursor : ''))
                 ->assertOk()
-                ->assertJsonPath('paging.hasMore', $page < 3);
+                ->assertJsonPath('paging.hasMore', $page < 4);
             $seen = array_merge($seen, $response->json('conversations.*.id'));
             $cursor = $response->json('paging.nextCursor');
         }
@@ -250,6 +289,158 @@ class MessageSyncTest extends TestCase
         $this->actingAs($alice)->getJson('/api/conversations?cursor=not-a-cursor')
             ->assertStatus(422)
             ->assertJsonPath('code', 'INVALID_CURSOR');
+    }
+
+    public function test_a_message_sent_during_the_backfill_lands_after_the_old_history(): void
+    {
+        [$alice, $bob, $conversation] = $this->directChat();
+        $old = [
+            $this->message($conversation, $alice, 'old 1')->id,
+            $this->message($conversation, $bob, 'old 2')->id,
+            $this->message($conversation, $alice, 'old 3')->id,
+        ];
+
+        // Production just before the backfill: columns exist, nothing is numbered.
+        DB::table('messages')->update(['sequence' => null]);
+        DB::table('conversations')->update(['message_sequence' => 0]);
+
+        // New code is already serving requests: a message is sent before the backfill
+        // reaches this conversation and takes number 1.
+        $sent = $this->message($conversation, $bob, 'sent during the migration');
+        $this->assertSame(1, $sent->sequence);
+
+        $this->sequenceMigration()->up();
+
+        $this->assertEquals(
+            [$old[0] => 1, $old[1] => 2, $old[2] => 3, $sent->id => 4],
+            DB::table('messages')->orderBy('id')->pluck('sequence', 'id')->all(),
+        );
+        $this->assertSame(4, $conversation->fresh()->message_sequence);
+        $this->assertSame(5, $this->message($conversation, $alice, 'next')->sequence);
+    }
+
+    public function test_the_counter_is_moved_past_existing_messages_before_they_are_numbered(): void
+    {
+        [$alice, , $conversation] = $this->directChat();
+        $this->message($conversation, $alice, 'old 1');
+        $this->message($conversation, $alice, 'old 2');
+        DB::table('messages')->update(['sequence' => null]);
+        DB::table('conversations')->update(['message_sequence' => 0]);
+
+        // Watch the statements of the migration: the counter update comes first.
+        $statements = [];
+        DB::listen(function ($query) use (&$statements) {
+            $statements[] = $query->sql;
+        });
+        $this->sequenceMigration()->up();
+
+        $counter = collect($statements)->search(fn (string $sql) => str_starts_with($sql, 'UPDATE conversations SET message_sequence'));
+        $firstNumbered = collect($statements)->search(fn (string $sql) => preg_match('/^update .messages. set .sequence. = \?/i', $sql) === 1);
+        $this->assertNotFalse($counter);
+        $this->assertNotFalse($firstNumbered);
+        $this->assertLessThan($firstNumbered, $counter);
+        $this->assertSame(2, $conversation->fresh()->message_sequence);
+    }
+
+    public function test_the_repair_command_numbers_rows_written_by_older_code_in_order(): void
+    {
+        [$alice, $bob, $conversation] = $this->directChat();
+        [, , $untouched] = $this->directChat();
+        $first = $this->message($conversation, $alice, 'one')->id;
+        $second = $this->message($conversation, $bob, 'two')->id;
+        $elsewhere = $this->message($untouched, $alice, 'elsewhere')->id;
+
+        // A rollback: older code keeps writing rows with no sequence.
+        $legacy = [];
+        foreach (['legacy a', 'legacy b'] as $body) {
+            $legacy[] = DB::table('messages')->insertGetId([
+                'conversation_id' => $conversation->id,
+                'sender_user_id' => $bob->id,
+                'type' => 'text',
+                'body' => $body,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
+
+        // The new code comes back and a message is sent before anyone ran the repair.
+        $after = $this->message($conversation, $alice, 'after the rollback');
+        $this->assertSame(3, $after->sequence);
+
+        // Unnumbered rows are invisible to sync until repaired.
+        $this->actingAs($alice)->getJson("/api/conversations/{$conversation->id}/messages?after=0")
+            ->assertJsonPath('messages.*.sequence', [1, 2, 3]);
+
+        $this->artisan('gocha:messages-resequence', ['--dry-run' => true])
+            ->expectsOutputToContain('2 message(s) without a sequence in 1 conversation(s)')
+            ->assertSuccessful();
+        $this->assertSame(2, DB::table('messages')->whereNull('sequence')->count());
+
+        $this->artisan('gocha:messages-resequence')->assertSuccessful();
+
+        $expected = [
+            $first => 1,
+            $second => 2,
+            $legacy[0] => 3,
+            $legacy[1] => 4,
+            $after->id => 5,
+            $elsewhere => 1,
+        ];
+        $sequences = fn () => DB::table('messages')->orderBy('id')->pluck('sequence', 'id')->all();
+        $this->assertEquals($expected, $sequences());
+        $this->assertSame(5, $conversation->fresh()->message_sequence);
+
+        // Running it again changes nothing, and the next message continues the count.
+        $this->artisan('gocha:messages-resequence')->assertSuccessful();
+        $this->assertEquals($expected, $sequences());
+        $this->assertSame(6, $this->message($conversation, $alice, 'next')->sequence);
+
+        $this->actingAs($alice)->getJson("/api/conversations/{$conversation->id}/messages?after=0")
+            ->assertJsonPath('messages.*.text', ['one', 'two', 'legacy a', 'legacy b', 'after the rollback', 'next']);
+    }
+
+    public function test_chat_keeps_working_while_the_sequence_columns_do_not_exist_yet(): void
+    {
+        [$alice, $bob, $conversation] = $this->directChat();
+        $this->message($conversation, $alice, 'before');
+
+        // The moment of a deploy: new code, old schema.
+        $this->sequenceMigration()->down();
+        app()->forgetScopedInstances();
+
+        $this->actingAs($alice)->postJson("/api/conversations/{$conversation->id}/messages", ['text' => 'during'])
+            ->assertCreated()
+            ->assertJsonPath('message.text', 'during')
+            ->assertJsonPath('message.sequence', null);
+
+        $this->actingAs($bob)->getJson('/api/conversations')
+            ->assertOk()
+            ->assertJsonPath('conversations.0.unreadCount', 1);
+        $this->actingAs($bob)->getJson("/api/conversations/{$conversation->id}/messages")
+            ->assertOk()
+            ->assertJsonPath('messages.*.text', ['before', 'during']);
+        $this->actingAs($bob)->postJson("/api/conversations/{$conversation->id}/read")->assertOk();
+        $this->actingAs($bob)->getJson('/api/conversations')->assertJsonPath('conversations.0.unreadCount', 0);
+        $this->assertSame(0, DB::table('messages')->whereNull('delivered_at')->where('sender_user_id', $alice->id)->count());
+
+        // Only the new cursor requests have to wait, with a retryable answer.
+        $this->actingAs($bob)->getJson("/api/conversations/{$conversation->id}/messages?after=0")
+            ->assertStatus(503)
+            ->assertJsonPath('retryable', true);
+
+        // The migration then numbers everything, including what was sent meanwhile.
+        $this->sequenceMigration()->up();
+        app()->forgetScopedInstances();
+
+        $this->actingAs($bob)->getJson("/api/conversations/{$conversation->id}/messages?after=0")
+            ->assertOk()
+            ->assertJsonPath('messages.*.text', ['before', 'during'])
+            ->assertJsonPath('messages.*.sequence', [1, 2]);
+    }
+
+    private function sequenceMigration(): object
+    {
+        return require database_path('migrations/2026_12_10_000001_add_message_sequences.php');
     }
 
     /**
