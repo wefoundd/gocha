@@ -71,16 +71,16 @@ export function BrandButton({
     <Pressable
       accessibilityRole="button"
       disabled={isDisabled}
-      style={({ pressed }) => [
+      style={(state) => [
         styles.base,
         {
           backgroundColor: palette.backgroundColor,
           borderColor: palette.borderColor,
           borderRadius: radius,
-          opacity: isDisabled ? 0.5 : pressed ? 0.9 : 1,
+          opacity: isDisabled ? 0.5 : state.pressed ? 0.9 : 1,
         },
         palette.glow ? neonShadowStyle(theme) : null,
-        style,
+        typeof style === 'function' ? style(state) : style,
       ]}
       {...props}>
       {loading ? (

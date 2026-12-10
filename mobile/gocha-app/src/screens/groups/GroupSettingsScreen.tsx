@@ -160,9 +160,15 @@ export function GroupSettingsScreen() {
         style={[styles.input, styles.multiline, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
       />
 
-      <SettingsToggleRow label="Public group" value={isPublic} onValueChange={setIsPublic} />
+      <SettingsToggleRow
+        icon="globe-outline"
+        label="Public group"
+        value={isPublic}
+        onValueChange={setIsPublic}
+      />
 
       <SettingsToggleRow
+        icon="location-outline"
         label="Show in Around Me recommendations"
         value={showInAroundMe}
         onValueChange={handleAroundMeToggle}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScrollView, Text, View, StyleSheet } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
-import { Avatar } from '../../components/app';
+import { Avatar, UniversalLoader } from '../../components/app';
 import { BrandBadge, CtaButton } from '../../components/brand';
 import {
   ApiError,
@@ -13,12 +13,11 @@ import {
   type CommunityGroupRecord,
 } from '../../api/client';
 import { formatApiError } from '../../api/formatApiError';
-import { discoverableGroups as mockGroups } from '../../data/mock';
 import { useGochaTheme } from '../../theme';
 
 type AroundMeCard = {
   id: string;
-  liveId: number | null;
+  liveId: number;
   name: string;
   description: string;
   memberCount: number;
@@ -55,36 +54,28 @@ function joinButtonLabel(status: AroundMeCard['membershipStatus']): string {
 export function AroundMeScreen() {
   const { theme } = useGochaTheme();
   const [apiGroups, setApiGroups] = useState<CommunityGroupRecord[]>([]);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [cardMessage, setCardMessage] = useState<Record<string, string>>({});
 
   const load = useCallback(() => {
+    setLoadState('loading');
     fetchDiscoverableGroups()
-      .then(setApiGroups)
-      .catch(() => setApiGroups([]));
+      .then((list) => {
+        setApiGroups(list);
+        setLoadState('ready');
+      })
+      .catch(() => {
+        setApiGroups([]);
+        setLoadState('error');
+      });
   }, []);
 
   useEffect(() => {
     load();
   }, [load]);
 
-  const groups = useMemo<AroundMeCard[]>(() => {
-    if (apiGroups.length > 0) {
-      return apiGroups.map(mapApiGroup);
-    }
-    return mockGroups.map((group) => ({
-      id: group.id,
-      liveId: null,
-      name: group.name,
-      description: group.description,
-      memberCount: group.memberCount,
-      avatarLabel: group.avatarLabel,
-      avatarColor: group.avatarColor,
-      interestTags: group.interestTags,
-      membershipStatus: 'none' as const,
-      pendingRequests: [],
-    }));
-  }, [apiGroups]);
+  const groups = useMemo<AroundMeCard[]>(() => apiGroups.map(mapApiGroup), [apiGroups]);
 
   function mergeGroup(updated: CommunityGroupRecord) {
     setApiGroups((prev) => {
@@ -99,13 +90,6 @@ export function AroundMeScreen() {
   }
 
   async function handleJoin(card: AroundMeCard) {
-    if (!card.liveId) {
-      setCardMessage((prev) => ({
-        ...prev,
-        [card.id]: 'This is a sample listing. Create a public Around Me group to take real join requests.',
-      }));
-      return;
-    }
     if (card.membershipStatus !== 'none') {
       return;
     }
@@ -133,7 +117,6 @@ export function AroundMeScreen() {
   }
 
   async function handleDecide(card: AroundMeCard, requestId: number, decision: 'approve' | 'decline') {
-    if (!card.liveId) return;
     setBusyId(`${card.id}:${requestId}`);
     try {
       const payload =
@@ -173,6 +156,56 @@ export function AroundMeScreen() {
         }}>
         Discover local public groups with a location. Private groups stay invite-only.
       </Text>
+
+      {loadState === 'loading' && groups.length === 0 ? (
+        <View style={styles.stateBox}>
+          <UniversalLoader size={0.28} />
+        </View>
+      ) : null}
+
+      {loadState !== 'loading' && groups.length === 0 ? (
+        <View
+          style={[
+            styles.stateBox,
+            {
+              backgroundColor: theme.colors.card,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radii.card,
+              borderWidth: 1,
+            },
+          ]}>
+          <Ionicons
+            name={loadState === 'error' ? 'cloud-offline-outline' : 'people-outline'}
+            size={28}
+            color={theme.colors.primary}
+          />
+          <Text
+            style={{
+              color: theme.colors.cardForeground,
+              fontFamily: theme.typography.sans,
+              fontSize: 16,
+              fontWeight: '600',
+              textAlign: 'center',
+            }}>
+            {loadState === 'error' ? 'Could not load groups' : 'No groups around you yet'}
+          </Text>
+          <Text
+            style={{
+              color: theme.colors.mutedForeground,
+              fontFamily: theme.typography.sans,
+              fontSize: 14,
+              lineHeight: 20,
+              textAlign: 'center',
+            }}>
+            {loadState === 'error'
+              ? 'Check your connection and try again.'
+              : 'Public groups with a location will show up here. Create one to get started.'}
+          </Text>
+          {loadState === 'error' ? (
+            <CtaButton label="Try again" fullWidth={false} compact onPress={load} />
+          ) : null}
+        </View>
+      ) : null}
 
       {groups.map((group) => (
         <View
@@ -228,7 +261,7 @@ export function AroundMeScreen() {
               fullWidth={false}
               compact
               loading={busyId === group.id}
-              disabled={group.membershipStatus !== 'none' && group.liveId !== null}
+              disabled={group.membershipStatus !== 'none'}
               onPress={() => handleJoin(group)}
             />
           </View>
@@ -342,6 +375,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  stateBox: {
+    alignItems: 'center',
+    gap: 8,
+    padding: 24,
   },
   privateNote: {
     flexDirection: 'row',

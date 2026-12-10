@@ -1,15 +1,16 @@
 import { useState } from 'react';
 import { FlatList, Pressable, Text, TextInput, View, StyleSheet } from 'react-native';
-import { useNavigation } from '@react-navigation/native';
+import { useNavigation, type NavigationProp } from '@react-navigation/native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { CtaButton } from '../../components/brand';
 import { ChatListItem } from '../../components/chat';
 import { useChat } from '../../chat/ChatContext';
+import type { ChatsStackParamList, RootTabParamList } from '../../navigation/types';
 import { useGochaTheme } from '../../theme';
 
 export function HiddenChatsScreen() {
-  const navigation = useNavigation();
+  const navigation = useNavigation<NavigationProp<ChatsStackParamList & RootTabParamList>>();
   const { theme } = useGochaTheme();
   const { hiddenChats, verifyHiddenPin, preferences, setHiddenChatsPin } = useChat();
   const [unlocked, setUnlocked] = useState(false);
@@ -160,9 +161,19 @@ export function HiddenChatsScreen() {
         renderItem={({ item }) => (
           <ChatListItem
             chat={item}
-            onPress={() =>
-              navigation.navigate('ChatDetail', { chatId: item.id } as never)
-            }
+            onPress={() => {
+              // This screen is in both the Chats and the Settings stacks; only
+              // the Chats stack has ChatDetail, so from Settings go through the tab.
+              const routeNames = navigation.getState()?.routeNames ?? [];
+              if (routeNames.includes('ChatDetail')) {
+                navigation.navigate('ChatDetail', { chatId: item.id });
+              } else {
+                navigation.navigate('ChatsTab', {
+                  screen: 'ChatDetail',
+                  params: { chatId: item.id },
+                });
+              }
+            }}
           />
         )}
       />
