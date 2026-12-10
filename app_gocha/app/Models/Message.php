@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Services\Chat\ChatRealtime;
+use App\Services\Chat\MessageSequencer;
 use App\Services\Safety\ContentFilter;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -25,11 +27,27 @@ class Message extends Model
         'delivered_at' => 'datetime',
         'read_at' => 'datetime',
         'deleted_at' => 'datetime',
+        'sequence' => 'integer',
     ];
-
 
     protected static function booted(): void
     {
+        // Per-conversation order (docs/design/realtime.md, section 4). Assigned here so
+        // every code path that creates a message gets one.
+        static::creating(function (self $model) {
+            if ($model->sequence === null && $model->conversation_id) {
+                // Null while the columns do not exist yet (mid-deploy); numbered later.
+                $sequence = app(MessageSequencer::class)->next((int) $model->conversation_id);
+                if ($sequence !== null) {
+                    $model->sequence = $sequence;
+                }
+            }
+        });
+
+        static::created(function (self $model) {
+            app(ChatRealtime::class)->messageCreated($model);
+        });
+
         // Mask objectionable words in user-written text before it is stored.
         static::saving(function (self $model) {
             if ($model->isDirty('body') && is_string($model->body)) {
@@ -40,6 +58,20 @@ class Message extends Model
                 $model->metadata = app(ContentFilter::class)->cleanArray($model->metadata);
             }
         });
+    }
+
+    /**
+     * A new message takes its sequence and is inserted in one transaction, so the
+     * conversation row lock taken by MessageSequencer::next() is held until the row
+     * is committed and messages become visible in sequence order.
+     */
+    public function save(array $options = [])
+    {
+        if ($this->exists) {
+            return parent::save($options);
+        }
+
+        return $this->getConnection()->transaction(fn () => parent::save($options));
     }
 
     public function conversation(): BelongsTo

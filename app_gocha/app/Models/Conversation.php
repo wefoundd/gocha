@@ -22,8 +22,8 @@ class Conversation extends Model
 
     protected $casts = [
         'last_message_at' => 'datetime',
+        'message_sequence' => 'integer',
     ];
-
 
     protected static function booted(): void
     {
@@ -73,6 +73,20 @@ class Conversation extends Model
     public function isBroadcastOwner(User $user): bool
     {
         return $this->isBroadcast() && (int) $this->created_by_user_id === (int) $user->id;
+    }
+
+    /**
+     * The one access rule for reading a conversation, shared by the API
+     * (authorizeParticipant) and the realtime channels: the user has a
+     * participant row, and a broadcast list is only open to its owner.
+     */
+    public function allowsParticipant(User $user): bool
+    {
+        if ($this->isBroadcast() && ! $this->isBroadcastOwner($user)) {
+            return false;
+        }
+
+        return $this->participantRows()->where('user_id', $user->id)->exists();
     }
 
     public function scopeListedFor(Builder $query, User $user): Builder

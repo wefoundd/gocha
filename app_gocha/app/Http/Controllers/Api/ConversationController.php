@@ -10,18 +10,22 @@ use App\Models\User;
 use App\Models\UserBlock;
 use App\Services\Chat\BroadcastDeliveryService;
 use App\Services\Chat\ChatMediaMessageService;
+use App\Services\Chat\ChatRealtime;
 use App\Services\Chat\ChatTypingService;
 use App\Services\Chat\GroupPostService;
 use App\Services\Chat\MessageDeletionService;
+use App\Services\Chat\MessagePayloadFactory;
+use App\Services\Chat\MessageSequencer;
 use App\Services\Locale\MessageTranslationService;
 use App\Services\Locale\TranslationBudget;
 use App\Services\Status\StatusService;
 use App\Support\ConversationType;
 use App\Support\MessageType;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 
 class ConversationController extends Controller
@@ -34,19 +38,94 @@ class ConversationController extends Controller
         private readonly MessageDeletionService $messageDeletion,
         private readonly ChatMediaMessageService $mediaMessages,
         private readonly BroadcastDeliveryService $broadcasts,
+        private readonly MessagePayloadFactory $messagePayloads,
+        private readonly ChatRealtime $realtime,
     ) {}
+
+    private const MESSAGES_LEGACY_LIMIT = 200;
+
+    private const MESSAGES_DEFAULT_LIMIT = 50;
+
+    private const CONVERSATIONS_DEFAULT_LIMIT = 30;
 
     public function index(Request $request): JsonResponse
     {
         $user = $request->user();
+
+        // Shipped builds send no params and get the full list in the original shape.
+        $paginated = $request->hasAny(['limit', 'cursor']);
+        $cursor = null;
+        $limit = self::CONVERSATIONS_DEFAULT_LIMIT;
+        if ($paginated) {
+            $validated = $request->validate([
+                'limit' => ['sometimes', 'integer', 'min:1', 'max:100'],
+                'cursor' => ['sometimes', 'string', 'max:200'],
+            ]);
+            $limit = (int) ($validated['limit'] ?? self::CONVERSATIONS_DEFAULT_LIMIT);
+            if (isset($validated['cursor'])) {
+                $cursor = $this->decodeConversationCursor($validated['cursor']);
+                if ($cursor === null) {
+                    return response()->json([
+                        'code' => 'INVALID_CURSOR',
+                        'message' => 'That page is no longer available. Load the list again.',
+                    ], 422);
+                }
+            }
+        }
+
         $this->markIncomingMessagesDelivered($user);
 
-        $conversations = Conversation::query()
+        $query = Conversation::query()
             ->listedFor($user)
-            ->with(['participants', 'participantRows'])
-            ->orderByDesc('last_message_at')
-            ->orderByDesc('updated_at')
-            ->get();
+            ->with(['participants', 'participantRows']);
+
+        $hasMore = false;
+        if ($paginated) {
+            // Same order as the unpaged list: chats with messages first (newest first),
+            // then chats with no message yet by last update. The id only breaks ties.
+            if ($cursor !== null) {
+                $query->where(function ($page) use ($cursor) {
+                    $olderUpdate = function ($inner) use ($cursor) {
+                        $inner->where('conversations.updated_at', '<', $cursor['updatedAt'])
+                            ->orWhere(function ($tie) use ($cursor) {
+                                $tie->where('conversations.updated_at', $cursor['updatedAt'])
+                                    ->where('conversations.id', '<', $cursor['id']);
+                            });
+                    };
+
+                    if ($cursor['lastMessageAt'] === null) {
+                        $page->whereNull('conversations.last_message_at')->where($olderUpdate);
+
+                        return;
+                    }
+
+                    $page->whereNull('conversations.last_message_at')
+                        ->orWhere('conversations.last_message_at', '<', $cursor['lastMessageAt'])
+                        ->orWhere(function ($same) use ($cursor, $olderUpdate) {
+                            $same->where('conversations.last_message_at', $cursor['lastMessageAt'])
+                                ->where($olderUpdate);
+                        });
+                });
+            }
+
+            $conversations = $query
+                ->orderByRaw('CASE WHEN conversations.last_message_at IS NULL THEN 1 ELSE 0 END')
+                ->orderByDesc('conversations.last_message_at')
+                ->orderByDesc('conversations.updated_at')
+                ->orderByDesc('conversations.id')
+                ->limit($limit + 1)
+                ->get();
+
+            $hasMore = $conversations->count() > $limit;
+            $conversations = $conversations->take($limit)->values();
+        } else {
+            $conversations = $query
+                ->orderByDesc('last_message_at')
+                ->orderByDesc('updated_at')
+                ->get();
+        }
+
+        $lastOnPage = $conversations->last();
 
         $otherIds = $conversations
             ->filter(fn (Conversation $conversation) => $conversation->isDirectMessage())
@@ -59,7 +138,18 @@ class ConversationController extends Controller
             ->map(fn (Conversation $conversation) => $this->toConversationPayload($conversation, $user, $statusFlags))
             ->values();
 
-        return response()->json(['conversations' => $conversations]);
+        if (! $paginated) {
+            return response()->json(['conversations' => $conversations]);
+        }
+
+        return response()->json([
+            'conversations' => $conversations,
+            'paging' => [
+                'limit' => $limit,
+                'hasMore' => $hasMore,
+                'nextCursor' => $hasMore && $lastOnPage ? $this->encodeConversationCursor($lastOnPage) : null,
+            ],
+        ]);
     }
 
     public function show(Request $request, Conversation $conversation): JsonResponse
@@ -152,6 +242,7 @@ class ConversationController extends Controller
         });
 
         $conversation->load(['participants', 'participantRows']);
+        $this->realtime->conversationChanged($conversation, 'created');
 
         return response()->json([
             'conversation' => $this->toConversationPayload($conversation, $user, $this->statusFlagsFor($user, $conversation)),
@@ -162,20 +253,83 @@ class ConversationController extends Controller
     {
         $user = $request->user();
         $this->authorizeParticipant($user, $conversation);
+
+        // Cursor mode (docs/design/realtime.md, section 5). Shipped builds send none of
+        // these and keep the original response shape.
+        $validated = $request->validate([
+            'limit' => ['sometimes', 'integer', 'min:1', 'max:200'],
+            'before' => ['sometimes', 'integer', 'min:1', 'prohibits:after'],
+            'after' => ['sometimes', 'integer', 'min:0', 'prohibits:before'],
+        ]);
+        $cursorMode = $validated !== [];
+
         $this->markIncomingMessagesDelivered($user, $conversation);
 
         $budget = new TranslationBudget;
         $blocked = $this->blockedUserIdsFor($user);
-        $messages = $this->visibleMessagesQuery($conversation, $user)
+        $query = $this->visibleMessagesQuery($conversation, $user)
             ->when($blocked !== [], fn ($query) => $query->whereNotIn('sender_user_id', $blocked))
-            ->with(['responses.user', 'sender'])
-            ->orderBy('created_at')
-            ->limit(200)
-            ->get()
-            ->map(fn (Message $message) => $this->toMessagePayload($message, $user, $budget))
-            ->values();
+            ->with(['responses.user', 'sender']);
 
-        return response()->json(['messages' => $messages]);
+        if (! $cursorMode) {
+            // The newest messages, oldest first.
+            $messages = $query
+                ->orderByDesc('id')
+                ->limit(self::MESSAGES_LEGACY_LIMIT)
+                ->get()
+                ->reverse()
+                ->map(fn (Message $message) => $this->toMessagePayload($message, $user, $budget))
+                ->values();
+
+            return response()->json(['messages' => $messages]);
+        }
+
+        if (! app(MessageSequencer::class)->available()) {
+            // New code is live but the sequence migration has not run yet.
+            return response()->json([
+                'code' => 'SYNC_UNAVAILABLE',
+                'message' => 'Message sync is not ready yet. Try again shortly.',
+                'retryable' => true,
+            ], 503);
+        }
+
+        $limit = (int) ($validated['limit'] ?? self::MESSAGES_DEFAULT_LIMIT);
+        $query->whereNotNull('sequence');
+
+        if (array_key_exists('after', $validated)) {
+            // Catch-up: the oldest messages newer than the cursor.
+            $direction = 'after';
+            $rows = $query
+                ->where('sequence', '>', (int) $validated['after'])
+                ->orderBy('sequence')
+                ->limit($limit + 1)
+                ->get();
+            $hasMore = $rows->count() > $limit;
+            $rows = $rows->take($limit)->values();
+        } else {
+            // Newest page, or the page just older than the cursor.
+            $direction = 'before';
+            $rows = $query
+                ->when(isset($validated['before']), fn ($inner) => $inner->where('sequence', '<', (int) $validated['before']))
+                ->orderByDesc('sequence')
+                ->limit($limit + 1)
+                ->get();
+            $hasMore = $rows->count() > $limit;
+            $rows = $rows->take($limit)->reverse()->values();
+        }
+
+        return response()->json([
+            'messages' => $rows
+                ->map(fn (Message $message) => $this->toMessagePayload($message, $user, $budget))
+                ->values(),
+            'paging' => [
+                'direction' => $direction,
+                'limit' => $limit,
+                'hasMore' => $hasMore,
+                'oldestSequence' => $rows->first()?->sequence,
+                'newestSequence' => $rows->last()?->sequence,
+            ],
+        ]);
     }
 
     public function sendMessage(Request $request, Conversation $conversation): JsonResponse
@@ -263,7 +417,7 @@ class ConversationController extends Controller
 
         try {
             $this->messageDeletion->delete($conversation, $message, $user, $validated['scope']);
-        } catch (\Illuminate\Auth\Access\AuthorizationException $e) {
+        } catch (AuthorizationException $e) {
             return response()->json([
                 'code' => 'FORBIDDEN',
                 'message' => $e->getMessage(),
@@ -274,6 +428,8 @@ class ConversationController extends Controller
                 'message' => $e->getMessage(),
             ], 422);
         }
+
+        $this->realtime->messageDeleted($conversation, $message, $user, $validated['scope']);
 
         return response()->json(['ok' => true]);
     }
@@ -288,6 +444,7 @@ class ConversationController extends Controller
         ]);
 
         $this->typing->setTyping($conversation, $user, (bool) $validated['typing']);
+        $this->realtime->typing($conversation, $user, (bool) $validated['typing']);
 
         return response()->json(['ok' => true]);
     }
@@ -309,6 +466,13 @@ class ConversationController extends Controller
 
         $now = now();
 
+        // Highest incoming message this call turns to "read"; null when nothing changes.
+        $readUpTo = app(MessageSequencer::class)->attempt(fn () => Message::query()
+            ->where('conversation_id', $conversation->id)
+            ->where('sender_user_id', '!=', $user->id)
+            ->whereNull('read_at')
+            ->max('sequence'));
+
         ConversationParticipant::query()
             ->where('conversation_id', $conversation->id)
             ->where('user_id', $user->id)
@@ -328,6 +492,12 @@ class ConversationController extends Controller
             ->where('sender_user_id', '!=', $user->id)
             ->whereNull('delivered_at')
             ->update(['delivered_at' => $now]);
+
+        if ($readUpTo !== null) {
+            $this->realtime->receipts('read', $user, [(int) $conversation->id => (int) $readUpTo]);
+            // The reader's other devices clear their unread badge.
+            $this->realtime->conversationChanged($conversation, 'read', [(int) $user->id]);
+        }
 
         return response()->json(['ok' => true]);
     }
@@ -446,6 +616,7 @@ class ConversationController extends Controller
         ]);
 
         $conversation->load(['participants', 'participantRows']);
+        $this->realtime->conversationChanged($conversation, 'participants');
 
         return response()->json([
             'conversation' => $this->toConversationPayload($conversation, $user),
@@ -471,6 +642,9 @@ class ConversationController extends Controller
             ->delete();
 
         $conversation->load(['participants', 'participantRows']);
+        $this->realtime->conversationChanged($conversation, 'participants');
+        // The removed person is no longer in the audience, so tell them directly.
+        $this->realtime->conversationChanged($conversation, 'removed', [$memberId]);
 
         return response()->json([
             'conversation' => $this->toConversationPayload($conversation, $actor),
@@ -528,6 +702,7 @@ class ConversationController extends Controller
         });
 
         $conversation->load(['participants', 'participantRows']);
+        $this->realtime->conversationChanged($conversation, 'created');
 
         return response()->json([
             'conversation' => $this->toConversationPayload($conversation, $user),
@@ -559,12 +734,8 @@ class ConversationController extends Controller
             abort(403, 'Broadcasts can only be sent by the owner. Replies go to the private chat.');
         }
 
-        $isParticipant = ConversationParticipant::query()
-            ->where('conversation_id', $conversation->id)
-            ->where('user_id', $user->id)
-            ->exists();
-
-        if (! $isParticipant) {
+        // The realtime channels use the same rule (routes/channels.php).
+        if (! $conversation->allowsParticipant($user)) {
             abort(403, 'You are not a participant in this conversation.');
         }
     }
@@ -704,57 +875,7 @@ class ConversationController extends Controller
     /** @return array<string, mixed> */
     private function toMessagePayload(Message $message, User $viewer, ?TranslationBudget $budget = null): array
     {
-        $senderUserId = (int) $message->sender_user_id;
-        $translated = $this->translations->decorate($message, $viewer, $budget);
-        $sender = $message->relationLoaded('sender') ? $message->sender : $message->sender()->first();
-        $senderName = $sender?->chatDisplayName() ?? 'Gocha user';
-
-        return [
-            'id' => (string) $message->id,
-            'type' => $message->type,
-            'text' => $translated['text'],
-            'originalText' => $translated['originalText'],
-            'isTranslated' => $translated['isTranslated'],
-            'sourceLanguage' => $translated['sourceLanguage'],
-            'sentAt' => $message->created_at?->toIso8601String(),
-            'senderUserId' => $senderUserId,
-            'senderName' => $senderName,
-            'senderAvatarLabel' => $this->avatarLabel($senderName),
-            'isOutgoing' => $senderUserId === (int) $viewer->id,
-            'status' => $this->receiptStatus($message),
-            'post' => $this->groupPosts->payload($message, $viewer),
-            ...$this->mediaPayload($message),
-        ];
-    }
-
-    /** @return array<string, mixed> */
-    private function mediaPayload(Message $message): array
-    {
-        if ($message->type !== MessageType::IMAGE) {
-            return [];
-        }
-
-        $metadata = is_array($message->metadata) ? $message->metadata : [];
-        $mediaPath = is_string($metadata['mediaPath'] ?? null) ? $metadata['mediaPath'] : null;
-
-        return [
-            'mediaUrl' => $mediaPath ? Storage::disk('public')->url($mediaPath) : null,
-            'fileName' => is_string($metadata['fileName'] ?? null) ? $metadata['fileName'] : null,
-            'mimeType' => is_string($metadata['mimeType'] ?? null) ? $metadata['mimeType'] : null,
-        ];
-    }
-
-    private function receiptStatus(Message $message): string
-    {
-        if ($message->read_at) {
-            return 'read';
-        }
-
-        if ($message->delivered_at) {
-            return 'delivered';
-        }
-
-        return 'sent';
+        return $this->messagePayloads->make($message, $viewer, $budget);
     }
 
     private function markIncomingMessagesDelivered(User $user, ?Conversation $conversation = null): void
@@ -777,18 +898,81 @@ class ConversationController extends Controller
             $query->whereIn('conversation_id', $conversationIds);
         }
 
+        // Which conversations change, and up to which message, so senders can be told.
+        $pending = app(MessageSequencer::class)->attempt(fn () => (clone $query)
+            ->selectRaw('conversation_id, MAX(sequence) as up_to_sequence')
+            ->groupBy('conversation_id')
+            ->pluck('up_to_sequence', 'conversation_id'));
+
+        if ($pending === null) {
+            // Sequence columns are not there yet (mid-deploy): behave as before them.
+            $query->update(['delivered_at' => now()]);
+
+            return;
+        }
+
+        if ($pending->isEmpty()) {
+            return;
+        }
+
         $query->update(['delivered_at' => now()]);
+
+        $this->realtime->receipts(
+            'delivered',
+            $user,
+            $pending
+                ->filter(fn ($upToSequence) => $upToSequence !== null)
+                ->map(fn ($upToSequence) => (int) $upToSequence)
+                ->all(),
+        );
+    }
+
+    /**
+     * Opaque cursor for the paginated conversation list: the sort key of the last row.
+     */
+    private function encodeConversationCursor(Conversation $conversation): string
+    {
+        $json = json_encode([
+            'm' => $conversation->last_message_at?->format('Y-m-d H:i:s'),
+            'u' => $conversation->updated_at?->format('Y-m-d H:i:s'),
+            'id' => (int) $conversation->id,
+        ]);
+
+        return rtrim(strtr(base64_encode((string) $json), '+/', '-_'), '=');
+    }
+
+    /**
+     * @return array{lastMessageAt: string|null, updatedAt: string, id: int}|null
+     */
+    private function decodeConversationCursor(string $cursor): ?array
+    {
+        $decoded = json_decode((string) base64_decode(strtr($cursor, '-_', '+/'), true), true);
+        if (! is_array($decoded) || ! is_int($decoded['id'] ?? null) || ! array_key_exists('m', $decoded)) {
+            return null;
+        }
+
+        $isTimestamp = function (mixed $value): bool {
+            if (! is_string($value)) {
+                return false;
+            }
+
+            try {
+                return Carbon::createFromFormat('Y-m-d H:i:s', $value)?->format('Y-m-d H:i:s') === $value;
+            } catch (\Throwable) {
+                return false;
+            }
+        };
+
+        if (! $isTimestamp($decoded['u'] ?? null) || ($decoded['m'] !== null && ! $isTimestamp($decoded['m']))) {
+            return null;
+        }
+
+        return ['lastMessageAt' => $decoded['m'], 'updatedAt' => $decoded['u'], 'id' => $decoded['id']];
     }
 
     private function avatarLabel(string $name): string
     {
-        $parts = preg_split('/\s+/', trim($name)) ?: [];
-        $initials = '';
-        foreach (array_slice($parts, 0, 2) as $part) {
-            $initials .= strtoupper(substr($part, 0, 1));
-        }
-
-        return $initials !== '' ? $initials : 'G';
+        return MessagePayloadFactory::avatarLabel($name);
     }
 
     private function avatarColor(int $seed): string
