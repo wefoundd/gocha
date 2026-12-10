@@ -12,6 +12,7 @@ import {
 } from './src/accounts/accountStore';
 import { hydrateAccountState } from './src/chat/accountScopedKv';
 import { hydrateStoredThemeMode } from './src/theme/themeStore';
+import { hydrateDeviceId } from './src/push/deviceId';
 import { BootstrapErrorBoundary } from './src/components/app/BootstrapErrorBoundary';
 import { AccountsProvider, useAccounts } from './src/context/AccountsContext';
 import { AccountSettingsProvider } from './src/context/AccountSettingsContext';
@@ -29,6 +30,8 @@ import { SplashScreen, useSplashGate } from './src/screens/splash/SplashScreen';
 import { AuthProvider, useAuthGate } from './src/context/AuthContext';
 import { LanguageProvider } from './src/i18n/LanguageContext';
 import { ChatProvider } from './src/chat/ChatContext';
+import { ChatLinkRouter } from './src/notifications/ChatLinkRouter';
+import { InAppMessageBanner } from './src/notifications/InAppMessageBanner';
 import { ThemeProvider, useGochaTheme } from './src/theme';
 import { useBrandFonts } from './src/theme/fonts';
 import { isWebClient } from './src/utils/isWebClient';
@@ -112,6 +115,7 @@ function AppShell() {
   const { theme } = useGochaTheme();
   const { loading } = useAuthGate();
   const splashReady = useSplashGate(ready && !loading);
+  const [navigationReady, setNavigationReady] = useState(false);
 
   const navTheme =
     theme.mode === 'dark'
@@ -146,7 +150,8 @@ function AppShell() {
     <NavigationContainer
       ref={appNavigationRef}
       linking={linking}
-      theme={navTheme}>
+      theme={navTheme}
+      onReady={() => setNavigationReady(true)}>
       <SessionBackGuard />
       <AppStack.Navigator screenOptions={{ headerShown: false }}>
         <AppStack.Screen name="Main" component={MainSwitch} />
@@ -154,14 +159,20 @@ function AppShell() {
         <AppStack.Screen name="StatusViewer" component={StatusViewerScreen} />
         <AppStack.Screen name="StatusComposer" component={StatusComposerScreen} />
       </AppStack.Navigator>
+      {navigationReady ? (
+        <>
+          <ChatLinkRouter />
+          <InAppMessageBanner />
+        </>
+      ) : null}
     </NavigationContainer>
   );
 }
 
 /**
  * Native reads saved state from disk before anything renders: accounts, the
- * theme (so the first frame is the right theme), and each saved account's
- * chat state. Web reads localStorage synchronously, so all of this resolves
+ * theme (so the first frame is the right theme), each saved account's chat
+ * state, and the install's device id. Web reads localStorage synchronously, so all of this resolves
  * at once there.
  */
 let deviceStateReady = isStoredAccountsHydrated();
@@ -170,7 +181,7 @@ function hydrateDeviceState(): Promise<void> {
   const accounts = hydrateStoredAccounts().then(() =>
     hydrateAccountState(readStoredAccounts().map((account) => account.userId)),
   );
-  return Promise.all([accounts, hydrateStoredThemeMode()]).then(() => {
+  return Promise.all([accounts, hydrateStoredThemeMode(), hydrateDeviceId()]).then(() => {
     deviceStateReady = true;
   });
 }

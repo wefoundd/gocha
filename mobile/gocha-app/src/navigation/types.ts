@@ -3,7 +3,7 @@ import type { NavigatorScreenParams } from '@react-navigation/native';
 import type { ProfileCardType } from '../api/client';
 
 export type AppStackParamList = {
-  Main: undefined;
+  Main: NavigatorScreenParams<RootTabParamList> | undefined;
   PublicProfileCard: { slug: string };
   StatusViewer: { userId: number; startItemId?: number; userIds?: number[] };
   StatusComposer: { type?: 'text' | 'media'; itemId?: number; afterSave?: 'viewer' | 'back' } | undefined;

@@ -32,6 +32,7 @@ import {
   switchSession,
   unlinkAccount as apiUnlinkAccount,
 } from '../api/client';
+import { registerPushToken, watchPushToken } from '../push/pushRegistration';
 
 type AccountsContextValue = {
   accounts: StoredAccount[];
@@ -95,6 +96,14 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
     installTokenRotation();
     return subscribeToRotatedAccounts((next) => setAccounts(next));
   }, []);
+
+  // Push: this device's token is registered for every signed-in account, with
+  // that account's own token (from the store, so a rotated one is used). With
+  // no push provider (Firebase is not set up yet) neither does anything.
+  useEffect(() => watchPushToken(() => readStoredAccounts()), []);
+  useEffect(() => {
+    void registerPushToken(readStoredAccounts());
+  }, [accounts]);
 
   // The Keychain could not be read at launch. Keep trying while the app is
   // open and whenever it comes to the foreground, and show the saved accounts

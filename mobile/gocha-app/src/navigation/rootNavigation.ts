@@ -33,3 +33,25 @@ export function openPublicProfileCard(slug: string): void {
     appNavigationRef.navigate('PublicProfileCard', { slug });
   }
 }
+
+/** The Chats tab screens a notification or the in-app banner can open. */
+export type ChatsLinkTarget =
+  | { screen: 'ChatsList' }
+  | { screen: 'HiddenChats' }
+  | { screen: 'ChatLock'; params: { chatId: string } }
+  | { screen: 'ChatDetail'; params: { chatId: string } };
+
+/**
+ * A screen of the Chats tab from anywhere. The chat list stays underneath, so
+ * Back returns to it.
+ */
+export function openChatsScreen(target: ChatsLinkTarget): boolean {
+  if (!appNavigationRef.isReady()) {
+    return false;
+  }
+  appNavigationRef.navigate('Main', {
+    screen: 'ChatsTab',
+    params: { ...target, initial: false },
+  });
+  return true;
+}

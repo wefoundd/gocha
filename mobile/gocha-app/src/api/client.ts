@@ -1,5 +1,6 @@
 import { TOKEN_ROTATION_SUPPORTED } from '../accounts/tokenRotationSupport';
 import { API_BASE_URL, API_PATHS } from '../config/api';
+import { deviceIdHeaders } from '../push/deviceId';
 
 export type BusinessListingSummary = {
   id: number;
@@ -345,7 +346,7 @@ export async function clearSession(): Promise<void> {
       const response = await fetch(url, {
         method: 'POST',
         credentials: 'include',
-        headers: { Accept: 'application/json' },
+        headers: { Accept: 'application/json', ...deviceIdHeaders() },
       });
       cleared = Boolean(response?.ok);
     } catch {
@@ -356,6 +357,7 @@ export async function clearSession(): Promise<void> {
       await fetch(url, {
         method: 'GET',
         credentials: 'include',
+        headers: deviceIdHeaders(),
       });
     }
   } finally {
@@ -465,6 +467,8 @@ export async function linkAccount(counterpartDeviceToken: string): Promise<Accou
 export async function unlinkAccount(userId: number): Promise<AccountSwitcherEntry[]> {
   const payload = await apiRequest<{ accounts: AccountSwitcherEntry[] }>(API_PATHS.unlinkAccount, {
     method: 'POST',
+    // The server then drops the unlinked account's push row for this device.
+    headers: deviceIdHeaders(),
     body: JSON.stringify({ userId }),
   });
   return payload.accounts ?? [];
@@ -475,11 +479,59 @@ export async function logout(options?: { deviceOnly?: boolean }): Promise<void> 
   try {
     await apiRequest(API_PATHS.logout, {
       method: 'POST',
+      // The server then drops this account's push row for this device.
+      headers: deviceIdHeaders(),
       body: JSON.stringify({ device_only: options?.deviceOnly ?? false }),
     });
   } finally {
     resetCsrfPrimed();
   }
+}
+
+export type PushTokenRegistration = {
+  deviceId: string;
+  platform: 'ios' | 'android' | 'web';
+  token: string;
+};
+
+/**
+ * Registers (or refreshes) this device's push token for one account, with
+ * that account's own device token, so every account signed in here gets its
+ * row (docs/design/push.md, section 3). No cookie: on web the session cookie
+ * belongs to the active account only and would win over the bearer token.
+ */
+export async function putPushToken(
+  deviceToken: string,
+  registration: PushTokenRegistration,
+): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}${API_PATHS.pushToken}`, {
+    method: 'PUT',
+    credentials: 'omit',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      ...tokenAuthHeaders(deviceToken),
+    },
+    body: JSON.stringify(registration),
+  });
+  noteTokenRotationHint(response, deviceToken);
+  await parseResponse<unknown>(response);
+}
+
+/** The account stops receiving pushes on this device. Idempotent on the server. */
+export async function deletePushToken(deviceToken: string, deviceId: string): Promise<void> {
+  const response = await fetch(`${API_BASE_URL}${API_PATHS.pushToken}`, {
+    method: 'DELETE',
+    credentials: 'omit',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/json',
+      ...tokenAuthHeaders(deviceToken),
+    },
+    body: JSON.stringify({ deviceId }),
+  });
+  noteTokenRotationHint(response, deviceToken);
+  await parseResponse<unknown>(response);
 }
 
 export async function issueDeviceToken(): Promise<{ deviceToken: string; account: AccountSwitcherEntry }> {

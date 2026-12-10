@@ -25,6 +25,9 @@ jest.mock('../src/i18n/LanguageContext', () => ({
   LanguageProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 jest.mock('../src/navigation/RootNavigator', () => ({ RootNavigator: () => null }));
+// They read the chat, auth and settings contexts, which are stubbed out above.
+jest.mock('../src/notifications/ChatLinkRouter', () => ({ ChatLinkRouter: () => null }));
+jest.mock('../src/notifications/InAppMessageBanner', () => ({ InAppMessageBanner: () => null }));
 jest.mock('../src/navigation/AuthNavigator', () => ({ AuthNavigator: () => null }));
 jest.mock('../src/screens/auth/OnboardingScreen', () => ({ OnboardingScreen: () => null }));
 jest.mock('../src/screens/chats/PublicProfileCardScreen', () => ({ PublicProfileCardScreen: () => null }));
