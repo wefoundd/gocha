@@ -25,7 +25,7 @@ export function IconButton({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={accessibilityLabel}
-      style={[
+      style={(state) => [
         styles.base,
         {
           width: size,
@@ -34,7 +34,7 @@ export function IconButton({
           backgroundColor: isPrimary ? theme.colors.primary : theme.colors.muted,
         },
         isPrimary ? neonShadowStyle(theme) : null,
-        style,
+        typeof style === 'function' ? style(state) : style,
       ]}
       {...props}>
       <Ionicons
