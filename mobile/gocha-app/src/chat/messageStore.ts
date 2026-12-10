@@ -143,7 +143,7 @@ export class MessageStore {
         }
         continue;
       }
-      if (options.echo && message.isOutgoing && (this.sending.get(chatId)?.size ?? 0) > 0) {
+      if (options.echo && message.isOutgoing && this.couldBePendingSend(chatId, message, current)) {
         const held = this.heldEchoes.get(chatId) ?? [];
         this.heldEchoes.set(chatId, [...held.filter((item) => item.id !== message.id), message]);
         continue;
@@ -158,6 +158,26 @@ export class MessageStore {
       this.commit(chatId, changed ? ordered(next) : current);
     }
     return added;
+  }
+
+  /**
+   * True when an echoed message of ours may be one of the sends still waiting
+   * for its answer: same type as a pending bubble. A text sent from another
+   * device during a long upload here is therefore shown at once.
+   */
+  private couldBePendingSend(chatId: string, echo: ChatMessage, current: ChatMessage[]): boolean {
+    const pending = this.sending.get(chatId);
+    if (!pending || pending.size === 0) {
+      return false;
+    }
+    for (const clientId of pending) {
+      const bubble = current.find((message) => message.id === clientId);
+      // A pending send with no bubble to compare: hold, to be safe.
+      if (!bubble || bubble.type === echo.type) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Add a message that only exists on this device (assistant chat, unsent media). */

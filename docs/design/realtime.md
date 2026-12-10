@@ -151,7 +151,13 @@ As built:
 - **Delivered.** A message delivered by socket is never fetched, so the client calls
   `GET /conversations?limit=1` (at most every 4 s) to mark it delivered. A dedicated acknowledge endpoint
   would be cheaper; see 1A-08.
-- **Polling while live.** Messages every 45 s, the list every 60 s, no typing poll.
+- **Polling while live.** Messages every 45 s (newest 50), the list every 60 s, no typing poll. Without a
+  live socket every message poll rereads the newest 200, as before realtime.
+- **Request budget.** Mark-read at most every 5 s per chat, one catch-up per 10 s, one list fetch at a
+  time. The reconnect backoff is reset only after a connection has stayed live for 30 s, so a server
+  that accepts and drops is retried ever more slowly.
+- **Empty cursor page.** For a chat with history on screen the client reads the plain list once instead
+  of trusting it (the sequence backfill window).
 
 ## 7. Server runtime (1A-02)
 

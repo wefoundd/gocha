@@ -51,6 +51,8 @@ export type RealtimeEventName = (typeof REALTIME_EVENTS)[number];
 
 const BACKOFF_BASE_MS = 2_000;
 const BACKOFF_MAX_MS = 60_000;
+/** A connection that stays live this long counts as stable and resets the backoff. */
+export const STABLE_AFTER_MS = 30_000;
 
 /** Exponential backoff with jitter: half of the step is fixed, half is random. */
 export function retryDelayMs(attempt: number, random: () => number = Math.random): number {
@@ -79,6 +81,11 @@ export class UserSocket {
   private subscribeAttempt = 0;
   private connectTimer: ReturnType<typeof setTimeout> | null = null;
   private subscribeTimer: ReturnType<typeof setTimeout> | null = null;
+  private stableTimer: ReturnType<typeof setTimeout> | null = null;
+  /** True from `connected` until the connection is lost. */
+  private connected = false;
+  /** True once the current connection has been live for STABLE_AFTER_MS. */
+  private stable = false;
   private readonly channelName: string;
 
   constructor(private readonly options: UserSocketOptions) {
@@ -167,9 +174,8 @@ export class UserSocket {
       if (this.channel !== channel || this.stopped) {
         return;
       }
-      this.subscribeAttempt = 0;
-      this.connectAttempt = 0;
       if (client.connection.state === 'connected') {
+        this.startStableTimer();
         // Report every (re)subscription, even from `live`: each one is a new
         // connection and needs a catch-up.
         this.status = 'live';
@@ -214,7 +220,8 @@ export class UserSocket {
       return;
     }
     if (state === 'connected') {
-      this.connectAttempt = 0;
+      this.connected = true;
+      this.stable = false;
       // Live once the channel subscription is confirmed on this connection.
       if (this.status !== 'live') {
         this.setStatus('connecting');
@@ -222,7 +229,20 @@ export class UserSocket {
       return;
     }
 
+    // The connection was lost. One that had not yet proved stable keeps the
+    // backoff it had, so a server that accepts and then drops is retried ever
+    // more slowly instead of every second or two.
+    const droppedEarly = this.connected && !this.stable;
+    this.connected = false;
+    this.stable = false;
+    this.clearStableTimer();
+
     if (!this.wanted) {
+      return;
+    }
+    if (droppedEarly) {
+      this.setStatus('down');
+      this.scheduleReconnect();
       return;
     }
     if (state === 'connecting' || state === 'initialized') {
@@ -260,6 +280,25 @@ export class UserSocket {
     this.options.onStatus(status);
   }
 
+  private startStableTimer(): void {
+    this.clearStableTimer();
+    this.stableTimer = setTimeout(() => {
+      this.stableTimer = null;
+      if (this.status === 'live') {
+        this.stable = true;
+        this.connectAttempt = 0;
+        this.subscribeAttempt = 0;
+      }
+    }, STABLE_AFTER_MS);
+  }
+
+  private clearStableTimer(): void {
+    if (this.stableTimer) {
+      clearTimeout(this.stableTimer);
+      this.stableTimer = null;
+    }
+  }
+
   private clearConnectTimer(): void {
     if (this.connectTimer) {
       clearTimeout(this.connectTimer);
@@ -269,6 +308,7 @@ export class UserSocket {
 
   private clearTimers(): void {
     this.clearConnectTimer();
+    this.clearStableTimer();
     if (this.subscribeTimer) {
       clearTimeout(this.subscribeTimer);
       this.subscribeTimer = null;

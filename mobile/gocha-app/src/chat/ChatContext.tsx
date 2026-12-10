@@ -100,7 +100,7 @@ import {
   type UploadProgressHandler,
 } from '../api/client';
 import { authorizeRealtimeChannel, fetchBlockedUserIds } from '../api/chatSyncApi';
-import { createPusherClient } from '../realtime/pusherClient';
+import { loadPusherClient } from '../realtime/pusherClient';
 import { parseRealtimeConfig } from '../realtime/realtimeConfig';
 import { UserSocket } from '../realtime/userSocket';
 import { formatActivityLabel, formatClockTime } from '../utils/formatDateTime';
@@ -277,7 +277,14 @@ const ChatStoresContext = createContext<ChatStores | null>(null);
 
 /** While the socket is live, REST polling is only a slow safety net. */
 const LIVE_LIST_FULL_PASS_MS = 10 * 60_000;
-const MARK_READ_MIN_GAP_MS = 1_500;
+/**
+ * The API allows 60 requests a minute per user. In a busy group every incoming
+ * message asks to mark the chat read; these are collapsed into one call at the
+ * end of each gap (12 a minute at most), leaving the budget for sends.
+ */
+const MARK_READ_MIN_GAP_MS = 5_000;
+/** A socket that keeps reconnecting gets one catch-up per gap, not one per reconnect. */
+const CATCH_UP_MIN_GAP_MS = 10_000;
 const DELIVERY_ACK_MIN_GAP_MS = 4_000;
 /** The order assistant's entry in the typing store. */
 const ASSISTANT_TYPING_ID = 0;
@@ -481,7 +488,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     writeStoredChatLabels(stateAccountId, labels);
   }, [stateAccountId, labels]);
 
-  const refreshConversations = useCallback(async () => {
+  const runListRefresh = useCallback(async () => {
     if (userIdRef.current === null) {
       setChats([orderAssistantChat]);
       store.reset({ [orderAssistantChat.id]: orderAssistantMessages });
@@ -552,6 +559,49 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       }
     }
   }, [orderAssistantChat, orderAssistantMessages, store, sync]);
+
+  /**
+   * One list fetch at a time per account: a caller that arrives while one is
+   * running gets that one. `afterRunning` is for catch-up, which needs a fetch
+   * that began after the socket subscribed: it runs once more when the
+   * current one ends (again shared by everyone who asks meanwhile).
+   */
+  const listRefreshRef = useRef<{
+    userId: number | null;
+    promise: Promise<void>;
+    again: Promise<void> | null;
+  } | null>(null);
+  const startListRefresh = useCallback(
+    (afterRunning: boolean): Promise<void> => {
+      const userId = userIdRef.current;
+      const running = listRefreshRef.current;
+      if (running && running.userId === userId) {
+        if (!afterRunning) {
+          return running.promise;
+        }
+        running.again ??= running.promise.then(() =>
+          userIdRef.current === userId ? startListRefreshRef.current(false) : undefined,
+        );
+        return running.again;
+      }
+      const entry: NonNullable<typeof listRefreshRef.current> = {
+        userId,
+        promise: Promise.resolve(),
+        again: null,
+      };
+      listRefreshRef.current = entry;
+      entry.promise = runListRefresh().finally(() => {
+        if (listRefreshRef.current === entry) {
+          listRefreshRef.current = null;
+        }
+      });
+      return entry.promise;
+    },
+    [runListRefresh],
+  );
+  const startListRefreshRef = useRef(startListRefresh);
+  startListRefreshRef.current = startListRefresh;
+  const refreshConversations = useCallback(() => startListRefresh(false), [startListRefresh]);
 
   useEffect(() => {
     // Chats and messages are viewer-relative (isOutgoing, "You:" previews,
@@ -848,7 +898,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         openChatsRef.current.set(chatId, count);
       } else {
         openChatsRef.current.delete(chatId);
-        stores.typing.clearChat(chatId);
+        // The assistant's "typing…" belongs to its pending reply, not to the socket.
+        if (!isOrderAssistantChat(chatId)) {
+          stores.typing.clearChat(chatId);
+        }
       }
     },
     [stores],
@@ -1427,26 +1480,6 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     [store, updateChat],
   );
 
-  /** Appends an optimistic message, then reconciles it with the saved server copy. */
-  const deliverMessage = useCallback(
-    (chatId: string, optimistic: ChatMessage, send: () => Promise<ChatMessage>) => {
-      appendMessage(chatId, optimistic, true);
-
-      void send()
-        .then((savedRecord) => commitSavedMessage(chatId, optimistic, savedRecord))
-        .catch((error: unknown) => {
-          store.removeWhere(chatId, (message) => message.id === optimistic.id);
-          store.endSend(chatId, optimistic.id);
-          updateChat(chatId, { preview: previewFromMessages(store.get(chatId)) });
-          // The server refuses messages between blocked people; show the blocked state.
-          if (error instanceof ApiError && error.body.code === 'USER_BLOCKED') {
-            updateChat(chatId, { blocked: true });
-          }
-        });
-    },
-    [appendMessage, commitSavedMessage, store, updateChat],
-  );
-
   const patchMessage = useCallback(
     (chatId: string, messageId: string, patch: Partial<ChatMessage>) => {
       store.patch(chatId, messageId, patch);
@@ -1456,6 +1489,52 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   /** Uploads that failed and can be sent again, by the id of their unsent message. */
   const retrySendsRef = useRef(new Map<string, () => void>());
+
+  /**
+   * Appends an optimistic message, then reconciles it with the saved server
+   * copy. When the send fails for a reason a retry can fix (no connection, a
+   * rate limit, a server error) the bubble stays, marked as not sent with
+   * "Try again". Only a refusal (blocked, not a member, invalid) removes it.
+   */
+  const deliverMessage = useCallback(
+    (chatId: string, optimistic: ChatMessage, send: () => Promise<ChatMessage>) => {
+      const attempt = () => {
+        void send()
+          .then((savedRecord) => {
+            retrySendsRef.current.delete(optimistic.id);
+            commitSavedMessage(chatId, optimistic, savedRecord);
+          })
+          .catch((error: unknown) => {
+            const failure = describeSendFailure(error);
+            if (failure.canRetry) {
+              patchMessage(chatId, optimistic.id, { sendState: 'failed', ...failure });
+              store.endSend(chatId, optimistic.id);
+              retrySendsRef.current.set(optimistic.id, () => {
+                store.beginSend(chatId, optimistic.id);
+                patchMessage(chatId, optimistic.id, {
+                  sendState: 'sending',
+                  sendError: undefined,
+                });
+                attempt();
+              });
+              return;
+            }
+            retrySendsRef.current.delete(optimistic.id);
+            store.removeWhere(chatId, (message) => message.id === optimistic.id);
+            store.endSend(chatId, optimistic.id);
+            updateChat(chatId, { preview: previewFromMessages(store.get(chatId)) });
+            // The server refuses messages between blocked people; show the blocked state.
+            if (error instanceof ApiError && error.body.code === 'USER_BLOCKED') {
+              updateChat(chatId, { blocked: true });
+            }
+          });
+      };
+
+      appendMessage(chatId, optimistic, true);
+      attempt();
+    },
+    [appendMessage, commitSavedMessage, patchMessage, store, updateChat],
+  );
 
   /**
    * Like deliverMessage, for photos, voice notes and files: the bubble shows
@@ -1900,12 +1979,20 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     let disposed = false;
     let socket: UserSocket | null = null;
 
+    const catchUpThrottle = makeThrottle(CATCH_UP_MIN_GAP_MS);
     const catchUp = () => {
       // Subscribed: read the whole list again and refetch the chats on screen.
-      // Their events are buffered until each fetch is applied.
-      listSyncRef.current.fullAt = 0;
-      void sync.catchUp();
-      void refreshConversations();
+      // Their events are buffered until each fetch is applied. Runs at once,
+      // then at most once per gap: reconnects in between share the run at the
+      // end of it, which still starts after the latest subscription.
+      catchUpThrottle.run('catch-up', () => {
+        if (disposed || !sync.isLive()) {
+          return;
+        }
+        listSyncRef.current.fullAt = 0;
+        void sync.catchUp();
+        void startListRefresh(true);
+      });
     };
 
     const openSocket = async () => {
@@ -1917,11 +2004,16 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         if (!config || disposed || socket) {
           return;
         }
+        // Only now is the socket library loaded: with realtime off it never is.
+        const createClient = await loadPusherClient();
+        if (disposed || socket) {
+          return;
+        }
         socket = new UserSocket({
           config,
           userId: accountId,
           authorize: authorizeRealtimeChannel,
-          createClient: createPusherClient,
+          createClient,
           onEvent: (event, payload) => {
             if (!disposed) {
               sync.handleEvent(event, payload);
@@ -1983,6 +2075,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
     return () => {
       disposed = true;
+      catchUpThrottle.clear();
       appState.remove();
       if (canListen) {
         window.removeEventListener('online', onOnline);
@@ -1991,7 +2084,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       sync.setLive(false);
       stores.live.set(false);
     };
-  }, [accountId, refreshConversations, stores, sync]);
+  }, [accountId, startListRefresh, stores, sync]);
 
   const value = useMemo(
     () => ({

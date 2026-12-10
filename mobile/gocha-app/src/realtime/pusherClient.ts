@@ -14,8 +14,8 @@ import type { CreateRealtimeClient } from './userSocket';
  * React Native's WebSocket sends an `Origin` header derived from the socket
  * URL (`https://<host>`), which is what Reverb's allowed-origins check needs.
  */
-export const createPusherClient: CreateRealtimeClient = (config, authorize) => {
+export async function loadPusherClient(): Promise<CreateRealtimeClient> {
   const loaded = require('pusher-js/worker');
   const Pusher: typeof import('pusher-js').default = loaded.default ?? loaded;
-  return new Pusher(config.key, pusherOptions(config, authorize));
-};
+  return (config, authorize) => new Pusher(config.key, pusherOptions(config, authorize));
+}

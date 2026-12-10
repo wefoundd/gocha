@@ -14,6 +14,7 @@ import {
 } from '../src/accounts/accountStore';
 import { parseRealtimeConfig, type RealtimeConfig } from '../src/realtime/realtimeConfig';
 import {
+  STABLE_AFTER_MS,
   UserSocket,
   retryDelayMs,
   type AuthorizeChannel,
@@ -231,6 +232,48 @@ describe('realtime never signs the user out', () => {
 
     socket.resume();
     expect(client.connects).toBe(1);
+  });
+
+  it('keeps the growing delay when a connection drops before it proved stable', async () => {
+    fetchMock.mockImplementation(async (url: string) =>
+      String(url).endsWith('/api/broadcasting/auth')
+        ? jsonResponse(200, { auth: 'local-key:signature' })
+        : jsonResponse(204, {}),
+    );
+    const goLive = async () => {
+      client.setState('connected');
+      await client.authorizeNow('private-user.5');
+      expect(socket.getStatus()).toBe('live');
+    };
+
+    socket.start();
+    await goLive();
+
+    // Accepted, then dropped at once. The library would retry within a second;
+    // the wrapper takes over instead.
+    client.setState('connecting');
+    expect(socket.getStatus()).toBe('down');
+    expect(client.disconnects).toBe(1);
+    await jest.advanceTimersByTimeAsync(retryDelayMs(0, () => 0) + 10);
+    expect(client.connects).toBe(1);
+
+    // Connects and drops again: the wait has grown, it did not start over.
+    await goLive();
+    client.setState('connecting');
+    await jest.advanceTimersByTimeAsync(retryDelayMs(0, () => 0) + 10);
+    expect(client.connects).toBe(1);
+    await jest.advanceTimersByTimeAsync(retryDelayMs(1, () => 0));
+    expect(client.connects).toBe(2);
+
+    // A connection that stays up is stable: the next drop starts from the short wait.
+    await goLive();
+    await jest.advanceTimersByTimeAsync(STABLE_AFTER_MS + 10);
+    client.setState('connecting');
+    expect(socket.getStatus()).toBe('connecting');
+    client.setState('unavailable');
+    await jest.advanceTimersByTimeAsync(retryDelayMs(0, () => 0) + 10);
+    expect(client.connects).toBe(3);
+    expectSessionUntouched();
   });
 
   it('is off without a key or host', () => {

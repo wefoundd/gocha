@@ -1,4 +1,4 @@
-import type { MessageStore } from './messageStore';
+import { isServerMessageId, type MessageStore } from './messageStore';
 import type { ChatMessage } from './types';
 
 /**
@@ -17,7 +17,8 @@ export type MessagePage = {
   } | null;
 };
 
-export type MessagePageQuery = { limit: number; after?: number };
+/** `legacy`: ask for the plain newest-200 list, without cursors. */
+export type MessagePageQuery = { limit: number; after?: number; legacy?: boolean };
 
 export type FetchMessagePage = (chatId: string, query: MessagePageQuery) => Promise<MessagePage>;
 
@@ -57,9 +58,24 @@ export async function syncChatMessages(
 ): Promise<ChatMessage[]> {
   const heldBefore = store.heldIds(chatId);
   const cursor = store.highestSequence(chatId);
-  const newest = await fetchPage(chatId, {
+  let newest = await fetchPage(chatId, {
     limit: cursor === null || options.wide ? INITIAL_PAGE_SIZE : RECONCILE_PAGE_SIZE,
   });
+
+  if (
+    newest.paging &&
+    newest.messages.length === 0 &&
+    [...heldBefore].some((id) => isServerMessageId(id))
+  ) {
+    // An empty cursor page for a chat we hold history of. The chat may really
+    // be empty now, or the server may be numbering its old messages (they have
+    // no sequence until that is done). Trusting the page would drop the
+    // history on screen, so this one sync reads the plain list instead.
+    newest = await fetchPage(chatId, { limit: FULL_LIST_SIZE, legacy: true });
+    if (newest.paging) {
+      newest = { messages: newest.messages, paging: null };
+    }
+  }
 
   if (!newest.paging) {
     return store.replaceFromFullList(

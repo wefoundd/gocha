@@ -160,6 +160,50 @@ describe('syncChatMessages', () => {
   });
 });
 
+describe('syncChatMessages while the server is numbering old messages', () => {
+  it('reads the plain list instead of trusting an empty cursor page', async () => {
+    const store = new MessageStore();
+    store.upsert(CHAT, [msg('1', 1), msg('2', 2)]);
+    const queries: MessagePageQuery[] = [];
+
+    await syncChatMessages(store, CHAT, async (_id, query) => {
+      queries.push(query);
+      return query.legacy
+        ? { messages: [msg('1', 1), msg('2', 2), msg('3', 3)], paging: null }
+        : { messages: [], paging: { hasMore: false, oldestSequence: null, newestSequence: null } };
+    });
+
+    expect(queries).toEqual([{ limit: 50 }, { limit: 200, legacy: true }]);
+    // The history on screen is kept, and the plain list still brings what is new.
+    expect(ids(store)).toEqual(['1', '2', '3']);
+  });
+
+  it('empties a chat whose plain list is empty too', async () => {
+    const store = new MessageStore();
+    store.upsert(CHAT, [msg('1', 1)]);
+
+    await syncChatMessages(store, CHAT, async (_id, query) =>
+      query.legacy
+        ? { messages: [], paging: null }
+        : { messages: [], paging: { hasMore: false, oldestSequence: null, newestSequence: null } },
+    );
+
+    expect(ids(store)).toEqual([]);
+  });
+
+  it('asks once for an empty chat that holds nothing', async () => {
+    const store = new MessageStore();
+    const fetchPage = jest.fn(async () => ({
+      messages: [],
+      paging: { hasMore: false, oldestSequence: null, newestSequence: null },
+    }));
+
+    await syncChatMessages(store, CHAT, fetchPage);
+
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe('ChatSync', () => {
   function setup(overrides: Partial<ChatSyncDeps> = {}) {
     const store = new MessageStore();
@@ -332,5 +376,31 @@ describe('ChatSync', () => {
     await running;
 
     expect(ids(store)).toEqual([]);
+  });
+
+  it('rereads the full 200-message window on every poll while realtime is off', async () => {
+    const { sync, store, fetchPage, release } = setup();
+    store.upsert(CHAT, [msg('1', 1)]);
+
+    const poll = sync.syncChat(CHAT);
+    release(page([msg('1', 1)], false));
+    await poll;
+
+    // Not the first load (a cursor is held), and still the wide page: nothing
+    // else refreshes translations, ticks and votes of older messages.
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+    expect(fetchPage).toHaveBeenLastCalledWith(CHAT, { limit: 200 });
+  });
+
+  it('rereads only the newest 50 on a poll while the socket is live', async () => {
+    const { sync, store, fetchPage, release } = setup();
+    store.upsert(CHAT, [msg('1', 1)]);
+    sync.setLive(true);
+
+    const poll = sync.syncChat(CHAT);
+    release(page([msg('1', 1)], false));
+    await poll;
+
+    expect(fetchPage).toHaveBeenLastCalledWith(CHAT, { limit: 50 });
   });
 });

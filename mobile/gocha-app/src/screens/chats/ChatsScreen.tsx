@@ -66,6 +66,8 @@ export function ChatsScreen() {
   const insets = useSafeAreaInsets();
   const chat = useChat();
   const realtimeLive = useRealtimeLive();
+  const realtimeLiveRef = useRef(realtimeLive);
+  realtimeLiveRef.current = realtimeLive;
   const { accounts, activeAccountId, switchAccount, beginAddAccount } = useAccounts();
   const { user, refresh } = useAuth();
   const { t } = useLanguage();
@@ -166,16 +168,21 @@ export function ChatsScreen() {
           .catch(() => undefined);
       }
       void refreshConversations();
+      let lastPollAt = Date.now();
       // Polling is the fallback: fast when there is no live socket, a slow
-      // safety net while list changes arrive by event.
-      const interval = setInterval(
-        () => {
-          void refreshConversations();
-        },
-        realtimeLive ? LIVE_LIST_POLL_MS : LIST_POLL_MS,
-      );
+      // safety net while list changes arrive by event. The socket status is
+      // read on each tick, so a reconnect does not fetch the list by itself
+      // (the catch-up does that), and losing the socket brings the fast poll
+      // back within one tick.
+      const interval = setInterval(() => {
+        if (realtimeLiveRef.current && Date.now() - lastPollAt < LIVE_LIST_POLL_MS) {
+          return;
+        }
+        lastPollAt = Date.now();
+        void refreshConversations();
+      }, LIST_POLL_MS);
       return () => clearInterval(interval);
-    }, [refreshConversations, startDirectMessage, markChatOpen, navigation, realtimeLive]),
+    }, [refreshConversations, startDirectMessage, markChatOpen, navigation]),
   );
 
   const listData = useMemo(() => {

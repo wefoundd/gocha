@@ -57,6 +57,10 @@ export function VoiceMessagePlayer({ mediaUrl, durationSec = 0, outgoing, onLoad
   const [playing, setPlaying] = useState(false);
   // Set when playback fails, e.g. a browser WebM recording on an iPhone.
   const [unplayable, setUnplayable] = useState(false);
+  // A fresh link (after a refetch) gets a fresh try.
+  useEffect(() => {
+    setUnplayable(false);
+  }, [mediaUrl]);
   const [speedIndex, setSpeedIndex] = useState(0);
   const playbackRate = PLAYBACK_SPEEDS[speedIndex];
   const pausedRef = useRef(false);

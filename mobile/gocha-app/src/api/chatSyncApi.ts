@@ -32,9 +32,13 @@ export type MessagePageRecord = {
  */
 export async function fetchConversationMessagePage(
   conversationId: number,
-  query: { limit: number; after?: number },
+  query: { limit: number; after?: number; legacy?: boolean },
 ): Promise<MessagePageRecord> {
   const base = `${API_PATHS.conversations}/${conversationId}/messages`;
+  if (query.legacy) {
+    const payload = await apiRequest<{ messages: ConversationMessageRecord[] }>(base);
+    return { messages: payload.messages, paging: null };
+  }
   const params = [`limit=${query.limit}`];
   if (query.after !== undefined) {
     params.push(`after=${query.after}`);

@@ -147,4 +147,21 @@ describe('MessageStore', () => {
       'delivered',
     ]);
   });
+
+  it('holds only echoes that could be the pending send, so a long upload hides nothing else', () => {
+    const store = new MessageStore();
+    // A voice note is uploading on this device.
+    store.addOptimistic(CHAT, msg('pending-voice', undefined, { isOutgoing: true, type: 'voice' }));
+
+    // A text sent from this account's other device: not the upload, shown at once.
+    expect(store.upsert(CHAT, [msg('5', 5, { isOutgoing: true })], { echo: true })).toHaveLength(1);
+    // The upload's own echo is held until its answer names it.
+    expect(
+      store.upsert(CHAT, [msg('6', 6, { isOutgoing: true, type: 'voice' })], { echo: true }),
+    ).toHaveLength(0);
+    expect(ids(store)).toEqual(['5', 'pending-voice']);
+
+    store.resolveOptimistic(CHAT, 'pending-voice', msg('6', 6, { isOutgoing: true, type: 'voice' }));
+    expect(ids(store)).toEqual(['5', '6']);
+  });
 });

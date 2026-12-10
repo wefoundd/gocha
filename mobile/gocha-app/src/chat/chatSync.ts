@@ -165,13 +165,16 @@ export class ChatSync {
     let fetched = false;
 
     try {
+      // Without a live socket nothing else refreshes the older messages on
+      // screen (translations, ticks, votes), so every poll rereads the full
+      // window exactly as it did before realtime existed.
       added = await syncChatMessages(store, chatId, async (id, query) => {
         const page = await this.deps.fetchPage(id, query);
         if (generation !== this.generation) {
           throw new StaleSync();
         }
         return page;
-      }, { wide });
+      }, { wide: wide || !this.live });
       fetched = true;
     } catch {
       // Transient (network, 429, 5xx) or stale: keep what we have. Never a session matter.

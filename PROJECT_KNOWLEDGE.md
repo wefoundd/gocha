@@ -256,6 +256,9 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - **Signed media URLs:** open chats refetch a wide page on foreground, and once when a media element fails to load (`refreshExpiredMedia`).
 - **Polling** (the fallback; never removed):
   - `ChatDetailScreen`: messages every 4 s and typing every 2 s. While the socket is live: messages every 45 s, no typing poll.
+  - A poll without a live socket rereads the newest 200 messages (translations, ticks and votes of older messages depend on it). With a live socket it rereads the newest 50.
+  - Request budget (60 a minute per user): mark-read is sent at most every 5 s per chat, the delivery acknowledgement every 4 s, a catch-up every 10 s, and only one list fetch runs at a time.
+  - A text that fails to send for a reason a retry can fix (no connection, 429, 5xx) stays in the chat as not sent with "Try again", like uploads.
   - `ChatsScreen`: the list every 8 s while focused; every 60 s while the socket is live.
   - Catch Up: every 60 s with backoff.
   - Unread counts for other accounts: every 30 s.

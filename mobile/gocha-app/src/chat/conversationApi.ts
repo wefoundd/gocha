@@ -126,6 +126,7 @@ export async function loadConversationPages(
   const chats: ChatRecord[] = [];
   let newestActivityAt: number | null = null;
   let cursor: string | undefined;
+  let pages = 0;
 
   for (;;) {
     const page = await fetchConversationPage({ limit: CONVERSATION_PAGE_SIZE, cursor });
@@ -141,7 +142,23 @@ export async function loadConversationPages(
       );
     }
 
+    pages += 1;
     if (!page.paging?.hasMore || !page.paging.nextCursor) {
+      if (pages > 1) {
+        // A chat that got a message while the later pages were being read has
+        // moved to the top, behind the cursor. Read the first page once more
+        // and let its rows win.
+        const first = await fetchConversationPage({ limit: CONVERSATION_PAGE_SIZE });
+        const firstRows = first.conversations.map((record) =>
+          mapConversationRecord(record, byId.get(String(record.id)), cachedFlags[String(record.id)]),
+        );
+        const firstIds = new Set(firstRows.map((chat) => chat.id));
+        return {
+          chats: [...firstRows, ...chats.filter((chat) => !firstIds.has(chat.id))],
+          complete: true,
+          newestActivityAt,
+        };
+      }
       return { chats, complete: true, newestActivityAt };
     }
     if (since !== null && oldestOnPage < since) {
