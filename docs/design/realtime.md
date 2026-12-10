@@ -48,7 +48,7 @@ Wire event names (Echo: prefix with a dot). All are queued (`ShouldBroadcast`) a
   for each recipient. Recipients whose payload is identical share one event with many channels, so a text
   in a 200-member group is normally 2 broadcasts (sender, everyone else), not 200.
 - N+1: sender and `responses.user` are loaded once per message; building per recipient runs no queries.
-  Audience costs 1 query for participants and 2 for blocks (memoised per sender for the request).
+  Audience costs 2 queries (conversation, participants) and 2 for blocks, per message.
 - Socket payloads never call OpenAI. They use a cached translation if one exists, otherwise the original
   text with `isTranslated: false`; the translated text arrives with the next REST fetch.
 - `conversation.updated` is thin on purpose: the list row is per viewer and costs several queries, so the
@@ -67,8 +67,8 @@ Wire event names (Echo: prefix with a dot). All are queued (`ShouldBroadcast`) a
   lock until commit, so concurrent senders in one conversation are serialised: values are unique, have no
   gaps from rollbacks, and **become visible in sequence order**. That last property is what makes
   `after=<sequence>` safe: a reader can never see 8 before 7 is committed. SQLite (tests) has one writer.
-- Taking the row lock first also removes a deadlock in the old flow (two inserts each holding a shared
-  foreign-key lock on the conversation, then both updating it). Lock order is always conversation, then
+- Taking the row lock first also avoids a deadlock the old flow could hit on InnoDB (two inserts each
+  holding a shared foreign-key lock on the conversation, then both updating it). Lock order is always conversation, then
   messages. No MySQL-only SQL is used.
 - Sequences are per conversation, not global, and a viewer sees gaps (blocked senders, hidden or deleted
   messages). The client must not treat a gap as loss; it dedupes by message id and orders by sequence.

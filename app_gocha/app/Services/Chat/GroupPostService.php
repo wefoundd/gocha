@@ -107,7 +107,7 @@ class GroupPostService
 
         $action = (string) $input['action'];
 
-        return DB::transaction(function () use ($message, $actor, $action, $input) {
+        $updated = DB::transaction(function () use ($message, $actor, $action, $input) {
             $locked = Message::query()->whereKey($message->id)->lockForUpdate()->firstOrFail();
             $locked->load(['responses.user', 'sender']);
 
@@ -125,6 +125,12 @@ class GroupPostService
 
             return $locked->fresh(['responses.user', 'sender']);
         });
+
+        // Every member sees the new state of the post (docs/design/realtime.md).
+        // Resolved here, not injected: the payload factory depends on this service.
+        app(ChatRealtime::class)->messageUpdated($updated);
+
+        return $updated;
     }
 
     /**
