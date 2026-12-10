@@ -12,6 +12,7 @@ use App\Services\Chat\BroadcastDeliveryService;
 use App\Services\Chat\ChatMediaMessageService;
 use App\Services\Chat\ChatRealtime;
 use App\Services\Chat\ChatTypingService;
+use App\Services\Chat\ChatUploadInspector;
 use App\Services\Chat\GroupPostService;
 use App\Services\Chat\MessageDeletionService;
 use App\Services\Chat\MessagePayloadFactory;
@@ -20,6 +21,7 @@ use App\Services\Locale\MessageTranslationService;
 use App\Services\Locale\TranslationBudget;
 use App\Services\Status\StatusService;
 use App\Support\ConversationType;
+use App\Support\MessagePreview;
 use App\Support\MessageType;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Http\JsonResponse;
@@ -37,6 +39,7 @@ class ConversationController extends Controller
         private readonly ChatTypingService $typing,
         private readonly MessageDeletionService $messageDeletion,
         private readonly ChatMediaMessageService $mediaMessages,
+        private readonly ChatUploadInspector $uploadInspector,
         private readonly BroadcastDeliveryService $broadcasts,
         private readonly MessagePayloadFactory $messagePayloads,
         private readonly ChatRealtime $realtime,
@@ -346,6 +349,10 @@ class ConversationController extends Controller
             return $this->storeGroupPost($request, $conversation);
         }
 
+        if (MessageType::isAttachment($type)) {
+            return $this->storeAttachmentMessage($request, $conversation, $type);
+        }
+
         if ($type === MessageType::IMAGE || $request->hasFile('image')) {
             return $this->storeImageMessage($request, $conversation);
         }
@@ -536,6 +543,67 @@ class ConversationController extends Controller
             $request->file('image'),
             isset($validated['text']) ? (string) $validated['text'] : null,
         );
+
+        $this->broadcasts->deliver($conversation, $message, $user);
+
+        return response()->json([
+            'message' => $this->toMessagePayload($message, $user),
+        ], 201);
+    }
+
+    /**
+     * A voice note or a document, sent as multipart with the upload in `file`.
+     * The type is decided from the file's content, never from what the client says.
+     */
+    private function storeAttachmentMessage(Request $request, Conversation $conversation, string $type): JsonResponse
+    {
+        $user = $request->user();
+        $this->authorizeParticipant($user, $conversation);
+
+        $isVoice = $type === MessageType::VOICE;
+        $maxKb = (int) config($isVoice ? 'gocha.chat_media.voice_max_kb' : 'gocha.chat_media.file_max_kb');
+
+        $validated = $request->validate([
+            'type' => ['required', 'string', Rule::in(MessageType::attachments())],
+            'file' => ['required', 'file', 'max:'.$maxKb],
+            'text' => ['sometimes', 'nullable', 'string', 'max:4000'],
+            'durationSec' => [
+                Rule::requiredIf($isVoice),
+                'integer',
+                'min:1',
+                'max:'.(int) config('gocha.chat_media.voice_max_seconds'),
+            ],
+        ], [
+            'file.max' => $isVoice
+                ? 'This voice message is too long to send.'
+                : 'This file is too large. The limit is '.(int) floor($maxKb / 1024).' MB.',
+            'file.uploaded' => 'This file is too large to upload.',
+        ]);
+
+        $upload = $request->file('file');
+        $detected = $isVoice
+            ? $this->uploadInspector->inspectVoice($upload)
+            : $this->uploadInspector->inspectFile($upload);
+
+        if ($detected === null) {
+            return response()->json([
+                'code' => 'UNSUPPORTED_FILE_TYPE',
+                'message' => $isVoice
+                    ? 'This recording is not a supported audio format.'
+                    : 'This type of file cannot be sent.',
+                'retryable' => false,
+            ], 422);
+        }
+
+        $message = $isVoice
+            ? $this->mediaMessages->createVoice($conversation, $user, $upload, $detected, (int) $validated['durationSec'])
+            : $this->mediaMessages->createFile(
+                $conversation,
+                $user,
+                $upload,
+                $detected,
+                isset($validated['text']) ? (string) $validated['text'] : null,
+            );
 
         $this->broadcasts->deliver($conversation, $message, $user);
 
@@ -828,6 +896,10 @@ class ConversationController extends Controller
                     ->first();
             if ($lastIncoming) {
                 $preview = $this->translations->decorateCached($lastIncoming, $viewer)['text'];
+                if (trim((string) $preview) === '') {
+                    // A photo, voice note or file sent without a caption.
+                    $preview = MessagePreview::for($lastIncoming);
+                }
             } elseif (in_array((int) $conversation->last_message_sender_user_id, $blocked, true)) {
                 $preview = 'No messages yet';
             }

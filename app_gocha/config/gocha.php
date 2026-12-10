@@ -67,6 +67,25 @@ return [
         'hourly_budget' => 80,
     ],
 
+    // Chat images, voice notes and files. Read only through ChatMediaStorage.
+    'chat_media' => [
+        'disk' => 'public',
+        // Upload limits in kilobytes. PHP's upload_max_filesize and post_max_size
+        // must be above the largest of these or uploads fail before validation.
+        'voice_max_kb' => 10240,
+        'file_max_kb' => 20480,
+        'voice_max_seconds' => 1800,
+    ],
+
+    // Voice notes recorded in a browser (WebM/Ogg Opus) are converted to AAC .m4a
+    // so iPhones can play them. Needs ffmpeg on the server; without it the
+    // original recording is kept.
+    'voice' => [
+        'transcode' => env('GOCHA_VOICE_TRANSCODE', true),
+        'ffmpeg_path' => env('GOCHA_FFMPEG_PATH', 'ffmpeg'),
+        'transcode_timeout_seconds' => 20,
+    ],
+
     'gocha_ai' => [
         'max_history' => 20,
         'max_tokens' => 600,

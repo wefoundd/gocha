@@ -14,6 +14,7 @@ use App\Models\ProfileCard;
 use App\Models\StatusItem;
 use App\Models\User;
 use App\Models\VerificationSubmission;
+use App\Services\Chat\ChatMediaStorage;
 use App\Support\CommunityGroupMembershipStatus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -167,7 +168,8 @@ class AccountDeletionService
             if ($files !== []) {
                 $disk->delete($files);
             }
-            $disk->deleteDirectory('conversation-media/'.$user->id);
+            $chatMedia = app(ChatMediaStorage::class);
+            $chatMedia->disk()->deleteDirectory($chatMedia->directoryFor((int) $user->id));
             $disk->deleteDirectory('conversation-posts/'.$user->id);
         } catch (Throwable $e) {
             // The account is already gone; leftover files must not fail the request.

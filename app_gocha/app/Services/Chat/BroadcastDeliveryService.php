@@ -8,6 +8,7 @@ use App\Models\Message;
 use App\Models\User;
 use App\Models\UserBlock;
 use App\Support\ConversationType;
+use App\Support\MessagePreview;
 use App\Support\MessageType;
 use Illuminate\Support\Facades\DB;
 
@@ -218,14 +219,6 @@ class BroadcastDeliveryService
 
     private function previewFor(Message $message): string
     {
-        $body = trim((string) $message->body);
-        if ($body !== '') {
-            return $body;
-        }
-        if ($message->type === MessageType::IMAGE) {
-            return 'Photo';
-        }
-
-        return 'Message';
+        return MessagePreview::for($message);
     }
 }
