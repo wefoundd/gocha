@@ -62,7 +62,12 @@ import {
   describeSendFailure,
   voiceUploadName,
 } from './attachments';
-import { listPreviewForMessage, mapMessageRecord, previewFromMessages } from './messageMapping';
+import {
+  listPreviewForMessage,
+  mapMessageRecord,
+  previewForMessage,
+  previewFromMessages,
+} from './messageMapping';
 import { MessageStore } from './messageStore';
 import { TypingStore } from './typingStore';
 import { ChatSync } from './chatSync';
@@ -107,6 +112,7 @@ import { formatActivityLabel, formatClockTime } from '../utils/formatDateTime';
 import { sendGochaAiMessage } from './gochaAiApi';
 import { isOrderAssistantChat, ORDER_ASSISTANT_DEFAULT_NAME } from './orderAssistant';
 import { useAuth } from '../context/AuthContext';
+import { newestIncomingRow, type IncomingMessageNotice } from '../notifications/messageBanner';
 import type {
   ChatFilterId,
   ChatFlags,
@@ -206,6 +212,8 @@ type ChatContextValue = {
   isChatTyping: (chatId: string) => boolean;
   typingLabelNames: (chatId: string) => string[];
   conversationsLoading: boolean;
+  /** The account whose conversations `chats` holds (null before the first load). */
+  chatsAccountId: number | null;
   sendTextMessage: (chatId: string, text: string, replyToId?: string) => void;
   sendEmojiMessage: (chatId: string, emoji: string) => void;
   sendStickerMessage: (chatId: string, stickerKey: string) => void;
@@ -266,7 +274,37 @@ class LiveFlag {
   };
 }
 
-type ChatStores = { messages: MessageStore; typing: TypingStore; live: LiveFlag };
+type IncomingListener = (notice: IncomingMessageNotice, openChatIds: string[]) => void;
+
+/** New incoming messages for the active account, for the in-app banner. */
+class IncomingFeed {
+  private listeners = new Set<IncomingListener>();
+
+  /** Chats on screen, with how many screens show each. ChatProvider writes it. */
+  readonly openChats = new Map<string, number>();
+
+  /** When the last complete conversation list was applied (0: never). */
+  listRefreshedAt = 0;
+
+  emit(notice: IncomingMessageNotice): void {
+    const open = [...this.openChats.keys()];
+    this.listeners.forEach((listener) => listener(notice, open));
+  }
+
+  subscribe(listener: IncomingListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+}
+
+type ChatStores = {
+  messages: MessageStore;
+  typing: TypingStore;
+  live: LiveFlag;
+  incoming: IncomingFeed;
+};
 
 /**
  * Messages, typing and the socket state live outside ChatContext's value, so a
@@ -375,7 +413,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const stores = useMemo<ChatStores>(() => {
     const messages = new MessageStore();
     messages.reset({ [orderAssistantChat.id]: orderAssistantMessages });
-    return { messages, typing: new TypingStore(), live: new LiveFlag() };
+    return { messages, typing: new TypingStore(), live: new LiveFlag(), incoming: new IncomingFeed() };
   }, [orderAssistantChat, orderAssistantMessages]);
   const store = stores.messages;
   // Lists, labels, chat settings (with the lock PINs), disappearing overrides
@@ -406,14 +444,18 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   }
   const [expiryTick, setExpiryTick] = useState(() => Date.now());
   const [conversationsLoading, setConversationsLoading] = useState(false);
+  /** The account `chats` belongs to; it changes together with the list. */
+  const [chatsAccountId, setChatsAccountId] = useState<number | null>(null);
   const chatsRef = useRef(chats);
   chatsRef.current = chats;
   const userIdRef = useRef<number | null>(user?.id ?? null);
   userIdRef.current = user?.id ?? null;
   /** Chats a screen is showing right now, with how many screens show each. */
-  const openChatsRef = useRef(new Map<string, number>());
+  const openChats = stores.incoming.openChats;
   /** People this account blocked: their typing is never shown. */
   const blockedUserIdsRef = useRef(new Set<number>());
+  /** The account whose list has loaded once: later loads can show a banner for new messages. */
+  const listBaselineRef = useRef<number | null>(null);
   /** When the whole list was last fetched, and the newest activity it held. */
   const listSyncRef = useRef<{ fullAt: number; newestActivityAt: number | null }>({
     fullAt: 0,
@@ -426,6 +468,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     onMessagesChanged: (chatId: string, added: ChatMessage[]) => void;
     applyMessageToRow: (chatId: string, message: ChatMessage, countUnread: boolean) => boolean;
     markRead: (chatId: string) => void;
+    onIncoming: (chatId: string, message: ChatMessage) => void;
     refreshConversation: (chatId: string) => void;
     removeConversation: (chatId: string) => void;
   } | null>(null);
@@ -436,7 +479,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         typing: stores.typing,
         fetchPage: (chatId, query) => loadMessagePage(chatId, query, userIdRef.current),
         mapMessage: (record) => mapMessageRecord(record, userIdRef.current),
-        openChatIds: () => [...openChatsRef.current.keys()],
+        openChatIds: () => [...openChats.keys()],
         isBlockedUser: (userId) => blockedUserIdsRef.current.has(userId),
         onMessagesChanged: (chatId, added) =>
           syncHandlersRef.current?.onMessagesChanged(chatId, added),
@@ -447,6 +490,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           deliveryAckThrottle.run('all', () => {
             void acknowledgeDelivery().catch(() => undefined);
           }),
+        onIncoming: (chatId, message) => syncHandlersRef.current?.onIncoming(chatId, message),
         refreshConversation: (chatId) => syncHandlersRef.current?.refreshConversation(chatId),
         removeConversation: (chatId) => syncHandlersRef.current?.removeConversation(chatId),
       }),
@@ -539,6 +583,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         }
         if (result.complete) {
           listSync.fullAt = Date.now();
+          stores.incoming.listRefreshedAt = listSync.fullAt;
         }
         if (result.newestActivityAt !== null) {
           listSync.newestActivityAt = Math.max(
@@ -549,6 +594,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         // Mute, hidden and locked come from the server with each chat. A change
         // the user made that is still being saved wins over this older answer.
         const apiChats = withPendingChatFlags(listUserId, result.chats);
+        // Without a socket this is how a new message elsewhere is noticed.
+        const incomingRow =
+          listUserId !== null && listBaselineRef.current === listUserId && !sync.isLive()
+            ? newestIncomingRow(chatsRef.current, apiChats, {
+                openChatIds: [...openChats.keys()],
+                now: Date.now(),
+              })
+            : null;
+        listBaselineRef.current = listUserId;
         cacheChatFlags(
           listUserId,
           result.complete
@@ -564,6 +618,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
           chatsRef.current = next;
           return next;
         });
+        if (incomingRow && listUserId !== null) {
+          stores.incoming.emit({
+            accountId: listUserId,
+            chatId: incomingRow.id,
+            key: `${incomingRow.id}:${incomingRow.lastActivityAt}`,
+            preview: incomingRow.preview,
+            chat: incomingRow,
+          });
+        }
       });
     } catch {
       // Transient failure; keep the current list and let the next poll retry.
@@ -572,7 +635,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         setConversationsLoading(false);
       }
     }
-  }, [orderAssistantChat, orderAssistantMessages, store, sync]);
+  }, [orderAssistantChat, orderAssistantMessages, store, stores, sync]);
 
   /**
    * One list fetch at a time per account: a caller that arrives while one is
@@ -624,12 +687,15 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     const freshChats = [orderAssistantChat];
     chatsRef.current = freshChats;
     listSyncRef.current = { fullAt: 0, newestActivityAt: null };
+    listBaselineRef.current = null;
     blockedUserIdsRef.current = new Set();
     markReadThrottle.clear();
     deliveryAckThrottle.clear();
     store.reset({ [orderAssistantChat.id]: orderAssistantMessages });
     sync.reset();
+    stores.incoming.listRefreshedAt = 0;
     setChats(freshChats);
+    setChatsAccountId(user?.id ?? null);
     void refreshConversations();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user?.id, refreshConversations, orderAssistantChat, orderAssistantMessages]);
@@ -749,7 +815,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const userId = userIdRef.current;
       markReadThrottle.run(chatId, () => {
         // A delayed call after the chat was closed would mark unseen messages read.
-        if (userIdRef.current === userId && openChatsRef.current.has(chatId)) {
+        if (userIdRef.current === userId && openChats.has(chatId)) {
           void markChatReadOnServer(chatId).catch(() => undefined);
         }
       });
@@ -830,7 +896,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     onMessagesChanged: (chatId, added) => {
       syncChatFromMessages(chatId, store.get(chatId));
       // A new incoming message in a chat that is on screen has been seen.
-      if (openChatsRef.current.has(chatId) && added.some((message) => !message.isOutgoing)) {
+      if (openChats.has(chatId) && added.some((message) => !message.isOutgoing)) {
         markReadSoon(chatId);
       }
     },
@@ -864,6 +930,23 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       return true;
     },
     markRead: markReadSoon,
+    onIncoming: (chatId, message) => {
+      const accountId = userIdRef.current;
+      if (
+        accountId === null ||
+        (message.senderUserId != null && blockedUserIdsRef.current.has(message.senderUserId))
+      ) {
+        return;
+      }
+      stores.incoming.emit({
+        accountId,
+        chatId,
+        key: message.id,
+        preview: previewForMessage(message),
+        senderName: message.senderName,
+        outgoing: message.isOutgoing,
+      });
+    },
     refreshConversation: refreshConversationRow,
     removeConversation: removeConversationLocally,
   };
@@ -908,13 +991,13 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const setChatOpen = useCallback(
     (chatId: string, open: boolean) => {
-      const count = (openChatsRef.current.get(chatId) ?? 0) + (open ? 1 : -1);
+      const count = (openChats.get(chatId) ?? 0) + (open ? 1 : -1);
       if (count > 0) {
-        openChatsRef.current.set(chatId, count);
+        openChats.set(chatId, count);
       } else {
         // Send a held mark-read now, while the chat still counts as open.
         markReadThrottle.flush(chatId);
-        openChatsRef.current.delete(chatId);
+        openChats.delete(chatId);
         // The assistant's "typing…" belongs to its pending reply, not to the socket.
         if (!isOrderAssistantChat(chatId)) {
           stores.typing.clearChat(chatId);
@@ -2074,7 +2157,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         // doing. Signed media links held since before the pause may have
         // expired, and a browser tab that kept its socket gets no reconnect
         // catch-up.
-        openChatsRef.current.forEach((_count, chatId) => {
+        openChats.forEach((_count, chatId) => {
           void sync.syncChat(chatId, { force: true, wide: true });
         });
       } else if (state === 'background' && Platform.OS !== 'web') {
@@ -2180,6 +2263,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       isChatTyping,
       typingLabelNames,
       conversationsLoading,
+      chatsAccountId,
       createBroadcast,
       addBroadcastMember,
       removeBroadcastMember,
@@ -2279,6 +2363,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       isChatTyping,
       typingLabelNames,
       conversationsLoading,
+      chatsAccountId,
       createBroadcast,
       addBroadcastMember,
       removeBroadcastMember,
@@ -2347,6 +2432,26 @@ export function useChatTyping(chatId: string): string[] {
 export function useRealtimeLive(): boolean {
   const { live } = useChatStores();
   return useSyncExternalStore(live.subscribe, live.get, live.get);
+}
+
+/**
+ * Calls `listener` for each new incoming message of the active account in a
+ * chat that is not on screen (socket), or seen in a list refresh (polling).
+ */
+export function useIncomingMessages(listener: IncomingListener): void {
+  const { incoming } = useChatStores();
+  const listenerRef = useRef(listener);
+  listenerRef.current = listener;
+  useEffect(
+    () => incoming.subscribe((notice, openChatIds) => listenerRef.current(notice, openChatIds)),
+    [incoming],
+  );
+}
+
+/** When the last complete conversation list was applied (ms, 0: never). */
+export function useListRefreshedAt(): () => number {
+  const { incoming } = useChatStores();
+  return useCallback(() => incoming.listRefreshedAt, [incoming]);
 }
 
 export function useChat(): ChatContextValue {

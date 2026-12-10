@@ -252,6 +252,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - Mute, hidden and locked chat flags are **owned by the server** (1A-09): columns on `conversation_participants`, returned on every conversation row (`muted`, `mutedUntil`, `hidden`, `locked`) and set with `PUT /conversations/{c}/preferences`. `chat/chatPreferencesStore.ts` applies a change at once, rolls it back if the save fails, and keeps a per-account device copy (`gocha.chat.flags.v1:<userId>`).
   - The hidden-chats PIN and the chat lock PIN are **device-only** (`gocha.chat.preferences.v1:<userId>`, with the swipe settings). They are never sent to or stored on the server, and sign-out clears them: a chat that is still locked then asks for a new PIN on that device.
   - To persist something new, use memoryKv and add its key to a `hydrateMemoryKv` call that runs before it is read.
+  - **Push device id** (1A-10, `src/push/deviceId.ts`): one random UUID per install, `gocha.device.id.v1` in AsyncStorage (native) or localStorage (web), deliberately **not** the Keychain, so an uninstall or data wipe gives a new id. Sign-out keeps it. Sent as `X-Gocha-Device-Id` on `/auth/logout`, `/auth/clear-session` and `/accounts/unlink`; if storage fails the header is left out, never the request.
 
 ### API layer
 - **Paths:** `src/config/api.ts` holds `API_BASE_URL` (the web origin, or `https://app.gocha.ai` on native), `API_PATHS` (strings or functions) and `LEGAL_URLS`.
@@ -286,6 +287,11 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - `ChatsScreen`: the list every 8 s while focused; every 60 s while the socket is live.
   - Catch Up: every 60 s with backoff.
   - Unread counts for other accounts: every 30 s.
+  - The conversation list every 30 s from anywhere in the app while there is no live socket, the page is visible and message notifications are on (`InAppMessageBanner`; it is how the banner learns of a message in another chat).
+- **Notifications client, part A** (1A-10, no Firebase yet):
+  - `src/push/pushRegistration.ts`: `PushTokenSource` (`getToken`, `onTokenRefresh`, `platform`); the default `noPushTokenSource` has no token, so nothing is sent. `registerPushToken` PUTs `/api/me/push-token` once per saved account with that account's own bearer (`credentials: 'omit'`), `unregisterPushToken` DELETEs it. `AccountsProvider` calls them; part B only calls `setPushTokenSource` with the FCM implementation.
+  - In-app banner (`src/notifications/InAppMessageBanner.tsx`, rules in `messageBanner.ts`): socket `message.created` for a chat not on screen (`ChatSync` `onIncoming`), or a list refresh where a row's unread count and activity both rose (polling; only messages under 2 minutes old). No banner for own messages, muted chats or lists, blocked chats, the open chat, or with message notifications off; "Gocha / New message" for hidden or locked chats, previews off, settings not loaded yet, or a chat not in the list yet. The polled path is skipped while the socket is live, and the 30 s poll skips a tick when a complete list arrived in the last 25 s. One line, 4 s, a newer one replaces it; tap opens the chat.
+  - Chat links (`src/notifications/chatLink.ts`, `ChatLinkRouter.tsx`): `openChatFromNotification({accountId, conversationId})` for part B's notification tap; on web `web/main.tsx` takes `/?account=&conversation=` from the address and removes it. `planChatLink` decides: the active account opens the chat; another account saved here with a token is switched to for an in-app request, but an address-bar link (untrusted) first asks "Switch to <name>?"; any other account gets the chat list. Link switches use `switchAccount(id, { keepOnFailure: true })`, so a refused switch never removes the saved account. Hidden chats open Hidden chats and locked chats the chat lock screen first. Requests expire after 20 s. Nobody is signed out.
 
 ### Platform split (web vs native)
 - **`.web.ts(x)` twins:**
@@ -352,14 +358,14 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 | Settings privacy and notification toggles | Read receipts and notification preferences saved (`/api/me/settings`); read receipts enforced by the server. Notification toggles stay web-only until the push client ships (1A-10). "Last seen" is local and web-only: there is no last-seen feature |
 | Calls | Placeholder, web only |
 | Realtime | Built (server and client). Off in production until the 1A-02 runtime runs and `/api/meta` publishes a socket address; until then the apps poll |
-| Push notifications | Server side built and off (`GOCHA_PUSH_ENABLED=false`). Client (1A-10), Firebase project and APNs key not done |
+| Push notifications | Server side built and off (`GOCHA_PUSH_ENABLED=false`). Client part A built (device id, registration seam with no provider, in-app banner, chat links). Part B (FCM SDK, permission prompt, Android channels, badge, tap handling) waits for the Firebase project and APNs key |
 | Payments, orders | Not built |
 
 ### Admin panel
 There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Settings → Admin review, shown when `user.isAdmin`) uses the `/api/admin/*` routes for reports, business listings and verifications. Admins are set with `php artisan gocha:admin {email}` (add `--revoke` to remove); it sets `users.is_admin` and exits non-zero for an unknown email.
 
 ### Tests and type checking
-- **Jest:** about 50 suites in `__tests__/` (about 230 tests passing at the last run). Run with `npm test` or `npx jest __tests__/x.test.ts`. Core-logic suites added in 1A: `tokenRotation`, `secureTokenStorage`, `accountScopedState`, `messageStore`, `chatCatchUp`, `realtimeSessionSafety`.
+- **Jest:** 53 suites in `__tests__/` (304 tests passing at the last run). Run with `npm test` or `npx jest __tests__/x.test.ts`. Core-logic suites added in 1A: `tokenRotation`, `secureTokenStorage`, `accountScopedState`, `messageStore`, `chatCatchUp`, `realtimeSessionSafety`, `deviceId`, `messageBanner`, `chatLink`.
 - **jest.config.js:** RN preset, Ionicons and AsyncStorage mocked.
 - **Type check:** `npm run typecheck:baseline` fails if `tsc` errors rise above `tsc-baseline.txt` (39 now; 199 before the 1A-01 tsconfig fix, 49 after it, 39 after the 1A-24 fixes). CI runs it. Lower the number when you fix errors; never raise it. See the app README.
 - **`npm run lint`** no longer lints build output (`.eslintignore`); a few real lint errors remain and lint is not in CI yet.

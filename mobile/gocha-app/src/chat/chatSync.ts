@@ -39,6 +39,8 @@ export type ChatSyncDeps = {
   markRead: (chatId: string) => void;
   /** An incoming message arrived in a chat that is not on screen. */
   acknowledgeDelivery: () => void;
+  /** Same moment as `acknowledgeDelivery`, with the message (the in-app banner). */
+  onIncoming?: (chatId: string, message: ChatMessage) => void;
   /** Refetch one list row; a 403/404 answer removes it. */
   refreshConversation: (chatId: string) => void;
   removeConversation: (chatId: string) => void;
@@ -323,6 +325,7 @@ export class ChatSync {
         this.deps.markRead(chatId);
       } else {
         this.deps.acknowledgeDelivery();
+        this.deps.onIncoming?.(chatId, message);
       }
     }
 

@@ -24,6 +24,7 @@ export const API_PATHS = {
   tokenRotate: '/api/auth/token/rotate',
   me: '/api/me',
   meSettings: '/api/me/settings',
+  pushToken: '/api/me/push-token',
   accountDelete: '/api/account/delete',
   acceptTerms: '/api/profile/accept-terms',
   aiConsent: '/api/profile/ai-consent',

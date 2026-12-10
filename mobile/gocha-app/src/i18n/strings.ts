@@ -70,7 +70,13 @@ export type StringKey =
   | 'status.empty'
   | 'status.manageHint'
   | 'status.updateFailed'
-  | 'status.mediaRequired';
+  | 'status.mediaRequired'
+  | 'notifications.genericTitle'
+  | 'notifications.newMessage'
+  | 'notifications.openChatHint'
+  | 'notifications.switchTitle'
+  | 'notifications.switchBody'
+  | 'notifications.switchConfirm';
 
 type Dictionary = Record<StringKey, string>;
 
@@ -145,6 +151,12 @@ const en: Dictionary = {
   'status.manageHint': 'Add, edit, or delete your 24-hour status updates.',
   'status.updateFailed': 'Could not save that status.',
   'status.mediaRequired': 'Choose a photo or video.',
+  'notifications.genericTitle': 'Gocha',
+  'notifications.newMessage': 'New message',
+  'notifications.openChatHint': 'Opens the chat',
+  'notifications.switchTitle': 'Switch account?',
+  'notifications.switchBody': 'Switch to {name} to open this chat?',
+  'notifications.switchConfirm': 'Switch',
 };
 
 const he: Dictionary = {
@@ -189,6 +201,8 @@ const he: Dictionary = {
   'auth.signInNote': 'התחברות עם אימייל או טלפון.',
   'auth.signUp': 'הרשמה',
   'auth.signIn': 'התחברות',
+  'notifications.newMessage': 'הודעה חדשה',
+  'notifications.openChatHint': 'פותח את הצ׳אט',
   'status.myStatus': 'הסטטוס שלי',
   'status.add': 'הוסף סטטוס',
   'status.post': 'פרסם',
@@ -255,6 +269,8 @@ const es: Dictionary = {
   'auth.signInNote': 'Entra con email o teléfono.',
   'auth.signUp': 'Crear cuenta',
   'auth.signIn': 'Iniciar sesión',
+  'notifications.newMessage': 'Nuevo mensaje',
+  'notifications.openChatHint': 'Abre el chat',
 };
 
 const fr: Dictionary = {
@@ -294,6 +310,8 @@ const fr: Dictionary = {
   'auth.signInNote': 'Connexion par e-mail ou téléphone.',
   'auth.signUp': 'S’inscrire',
   'auth.signIn': 'Se connecter',
+  'notifications.newMessage': 'Nouveau message',
+  'notifications.openChatHint': 'Ouvre la discussion',
 };
 
 const ar: Dictionary = {
@@ -333,6 +351,8 @@ const ar: Dictionary = {
   'auth.signInNote': 'تسجيل الدخول بالبريد أو الهاتف.',
   'auth.signUp': 'إنشاء حساب',
   'auth.signIn': 'تسجيل الدخول',
+  'notifications.newMessage': 'رسالة جديدة',
+  'notifications.openChatHint': 'يفتح المحادثة',
 };
 
 const ru: Dictionary = {
@@ -372,6 +392,8 @@ const ru: Dictionary = {
   'auth.signInNote': 'Вход по почте или телефону.',
   'auth.signUp': 'Регистрация',
   'auth.signIn': 'Войти',
+  'notifications.newMessage': 'Новое сообщение',
+  'notifications.openChatHint': 'Открывает чат',
 };
 
 const de: Dictionary = {
@@ -411,6 +433,8 @@ const de: Dictionary = {
   'auth.signInNote': 'Mit E-Mail oder Telefon anmelden.',
   'auth.signUp': 'Registrieren',
   'auth.signIn': 'Anmelden',
+  'notifications.newMessage': 'Neue Nachricht',
+  'notifications.openChatHint': 'Öffnet den Chat',
 };
 
 const pt: Dictionary = {
@@ -450,6 +474,8 @@ const pt: Dictionary = {
   'auth.signInNote': 'Entre com e-mail ou telefone.',
   'auth.signUp': 'Criar conta',
   'auth.signIn': 'Entrar',
+  'notifications.newMessage': 'Nova mensagem',
+  'notifications.openChatHint': 'Abre a conversa',
 };
 
 const DICTIONARIES: Partial<Record<AppLanguageCode, Dictionary>> = {

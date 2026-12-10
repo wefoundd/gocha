@@ -24,6 +24,8 @@ export type ListRowProps = {
   disabled?: boolean;
   /** Hairline under the row. Turn off on the last row of a group. */
   divider?: boolean;
+  /** Cut the title and subtitle to this many lines each (e.g. 1 for a banner). */
+  numberOfLines?: number;
   accessibilityLabel?: string;
   accessibilityHint?: string;
   testID?: string;
@@ -41,6 +43,7 @@ export function ListRow({
   destructive = false,
   disabled = false,
   divider = true,
+  numberOfLines,
   accessibilityLabel,
   accessibilityHint,
   testID,
@@ -75,9 +78,13 @@ export function ListRow({
           />
         ) : null)}
       <View style={styles.text}>
-        <Text style={[theme.text.body, font, { color: titleColor }]}>{title}</Text>
+        <Text numberOfLines={numberOfLines} style={[theme.text.body, font, { color: titleColor }]}>
+          {title}
+        </Text>
         {subtitle ? (
-          <Text style={[theme.text.caption, font, { color: colors.mutedForeground }]}>
+          <Text
+            numberOfLines={numberOfLines}
+            style={[theme.text.caption, font, { color: colors.mutedForeground }]}>
             {subtitle}
           </Text>
         ) : null}
