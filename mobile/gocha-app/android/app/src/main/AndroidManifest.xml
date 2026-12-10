@@ -9,6 +9,14 @@
       files from the system document picker, and the camera is the system camera
       app opened through an intent, none of which need a permission.
     -->
+    <!--
+      react-native-keychain declares these for biometric unlock. Gocha stores its
+      sign-in tokens without biometrics (AES_GCM_NO_AUTH in src/accounts/persistentKv.ts),
+      so they are removed from the merged manifest. Add them back only if a
+      fingerprint or face unlock feature ships.
+    -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" tools:node="remove" />
+    <uses-permission android:name="android.permission.USE_FINGERPRINT" tools:node="remove" />
 
     <application
       android:name=".MainApplication"
