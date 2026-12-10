@@ -1,5 +1,7 @@
 # Gocha — agent context
 
+**Read `PROJECT_KNOWLEDGE.md` first.** It is the full map of the backend, app, admin, deploy and release, with conventions, what is real vs mock, protected behaviour and known risks. Keep it updated when you change structure or behaviour.
+
 Rulebook: https://github.com/nateadmin/personal-playbook
 
 Product roadmap: `PRODUCT_ROADMAP.md` (Gocha phased plan). Align new work to the current build before adding scope.

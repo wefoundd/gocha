@@ -1,0 +1,396 @@
+# Gocha: project knowledge for AI agents
+
+Read this before changing code. It describes how the project is built today, the conventions to follow, and the traps that cause regressions.
+
+Snapshot: 2026-12-10, app v1.0.1 (iOS build 1, Android versionCode 4). If code and this file disagree, trust the code, then update this file.
+
+Also read: [AGENTS.md](AGENTS.md) and the rules in `.cursor/rules/*.mdc` (summarized in section 9).
+
+## 1. What Gocha is
+
+A messaging super-app: chats, groups, broadcasts, statuses, AI Catch Up summaries, profile cards and business listings. One React Native codebase ships to iOS (App Store), Android (Google Play) and web (https://app.gocha.ai). A Laravel JSON API backs all three.
+
+Planned next: in-chat commerce (orders, bookings, payments), a full AI assistant, calls, and interactive group posts.
+
+| Part | Path | Stack |
+|---|---|---|
+| API | `app_gocha/` | Laravel 10, PHP 8.3 (composer `^8.1`), Sanctum 3, MySQL/MariaDB in prod |
+| App (iOS/Android/web) | `mobile/gocha-app/` | React Native 0.87, React 19, React Navigation 7, Vite 5 + react-native-web for web, TypeScript |
+| Deploy scripts | `scripts/`, `deploy/nginx/` | rsync to a Contabo VPS (shared with Rydit), nginx, php8.3-fpm |
+| Store kit | `mobile/gocha-app/store/`, `fastlane/` | |
+
+- Identity: bundle ID / applicationId `com.gochaapp`. The iOS target is iPhone only (`TARGETED_DEVICE_FAMILY = 1`).
+- Git: `origin` = github.com/nateadmin/gocha, default branch `main`.
+- Branch names: `feature/`, `fix/`, `chore/`, `audit/`, or `cursor/<slug>`.
+- Commit messages: imperative, sentence case, ending with a period.
+- Rydit (rides) is our own separate project on the same server. Local repos: `~/Desktop/workspace/laravel/rydit-admin` (API, routes in `routes/*.php`, rider endpoints such as `get-quote` and `create_booking`, which use a bid model) and `~/Desktop/workspace/react-native-testing/rydit-regular`. No Gocha↔Rydit integration code exists yet.
+
+## 2. Backend (`app_gocha/`)
+
+### Layout and conventions
+- **Controllers** live in `app/Http/Controllers/Api/*Controller.php`; admin controllers are in `Api/Admin/`. Controllers are fat: `ConversationController` is about 800 lines.
+- **Validation** is inline with `$request->validate()`. There is no `app/Http/Requests` and no `app/Http/Resources`.
+- **Payloads** are built by model methods (`toPayload`, `toAuthPayload`, `toSummaryPayload`, `toPublicPayload`, `toOwnerPayload`) or by private `toXPayload` methods in controllers.
+- **Enum-like constants** are final classes with string constants and `all()` in `app/Support/` (not PHP enums). Examples: `MessageType`, `ConversationType`, `AppLanguage`, `BusinessListingStatus`, `GroupPrivacy`, `StatusType`, `VerificationStatus`, the `ProfileCard*` classes, `CorrelationId`.
+- **Services** live in `app/Services/<Area>/XService.php`. Areas: Ai, Alerts, Auth, Business, CatchUp, Chat, GochaAi, Groups, Locale, Mail, Places, Profile, Safety, Status, Verification.
+- **Config:**
+  - `config/gocha.php`: auth/OTP limits, moderation, review_login, firebase, resend, google_places, openai (model, hourly budget), gocha_ai, catch_up, alerts, ai style rules.
+  - `config/business.php`: the industry list, validated with `Rule::in`.
+- **Exceptions:** `app/Exceptions/Handler.php` plus the domain exceptions `GroupPostException`, `OtpRequestException` and `OtpVerificationException`.
+
+### JSON conventions
+- **Response keys are camelCase** (`unreadCount`, `otherUserId`).
+- **Request fields are mostly camelCase**, but some business fields are snake_case (`google_place_id`, `no_physical_address`). Check each endpoint.
+- **Success responses** wrap the result under a resource key: `{message:{...}}` (201), `{conversations:[...]}`, `{ok:true}`. There is no global envelope.
+- **Errors** have the shape `{code, message, correlationId, retryable, timestamp}`, plus `errors{}` on 422 and `retryAfterSeconds` on 429.
+  - Codes: `UNAUTHENTICATED` 401, `FORBIDDEN` 403, `NOT_FOUND` 404, `CONFLICT` 409, `CSRF_MISMATCH` 419, `VALIDATION_ERROR` 422, `RATE_LIMITED` 429, `INTERNAL`.
+  - The Handler **replaces the message text of generic HttpExceptions**. For a custom message, throw a domain exception or return `response()->json(['code'=>..,'message'=>..], status)`.
+  - The 429 wording always mentions sign-in attempts.
+
+### Routes (`routes/api.php`, `/api` prefix; `web.php` is empty)
+The global `api` limiter allows 60 requests per minute per user or IP. Named limiters are defined in `app/Providers/RouteServiceProvider.php` (`api`, `otp-request`, `otp-verify`, `review-login`); others are inline `throttle:N,1`.
+
+- **Public:**
+  - `GET /health`, `GET /version` (reports `APP_BUILD_SHA`)
+  - `GET /meta` (auth config, languages, the Firebase web config, whether review login is enabled)
+  - `GET /groups/discover`, `GET /groups/search`
+  - `GET /businesses`, `GET /businesses/industries`, `GET /businesses/{slug}`
+  - `GET /c/{slug}` (public profile card)
+- **Auth (outside sanctum):**
+  - `POST /auth/otp/request`, `POST /auth/otp/verify`
+  - `POST /auth/review/login`
+  - `POST /auth/switch` (30/min)
+  - `GET /auth/clear-session`, `POST /auth/logout`
+- **`auth:sanctum` group:**
+  - **Me and profile** (`ProfileController`):
+    - `GET /me`
+    - `POST /profile/{accept-terms,ai-consent,onboarding,update,contact,mode,language,username,avatar}`
+    - `GET /users/search`
+  - **Accounts:** `GET /accounts/linked`, `POST /accounts/link`, `POST /accounts/unlink`, `POST /auth/device-token`, `POST /account/delete` (5/min)
+  - **Safety:** `GET|POST /blocks`, `DELETE /blocks/{user}`, `POST /reports` (20/min)
+  - **Search and places:** `GET /search`, `GET /places/autocomplete`, `POST /places/details`
+  - **Chat** (`ConversationController`):
+    - `GET|POST /conversations`, `GET /inbox/unread`, `GET /conversations/{c}`
+    - `GET|POST /{c}/messages`, `POST /{c}/messages/{m}/act`, `POST /{c}/messages/{m}/delete`
+    - `GET|POST /{c}/typing` (POST is 120/min), `POST /{c}/read`
+    - `POST /{c}/participants`, `DELETE /{c}/participants/{user}`
+  - **Statuses:**
+    - `GET|POST /statuses`, `POST /statuses/media`
+    - `GET /statuses/users/{user}`
+    - `POST /statuses/{s}/view`, `GET /statuses/{s}/viewers`
+    - `PATCH|POST|DELETE /statuses/{s}`
+  - **AI:** `GET /catch-up`, `POST /gocha-ai/chat` (30/min)
+  - **Profile cards:**
+    - `/profile-cards` (CRUD, photo, request, grant)
+    - `/profile-cards/requests`, `/profile-cards/accesses/{a}/approve|decline`
+    - `GET /users/{user}/profile-cards`
+  - **Groups:** `GET /groups/mine`, `POST /groups`, `PUT /groups/{g}`, `POST|GET /groups/{g}/join-requests`, `.../{membership}/approve|decline`
+  - **Businesses (owner):**
+    - `GET /businesses/mine`, `POST /businesses`, `POST /businesses/import-google`
+    - `PUT /businesses/mine/{id}`, plus `.../draft|submit|unpublish|cover|logo|sync-reviews`
+    - `DELETE /businesses/mine/{id}`
+  - **Verification:** `GET /verifications/mine`, `POST /verifications/user`, `POST /verifications/business/{id}`
+  - **Admin** (`prefix admin`, middleware `admin` = `EnsureAdmin`, which checks `users.is_admin` and otherwise returns 403 `FORBIDDEN`):
+    - `GET /admin/reports`, `POST /admin/reports/{r}/resolve`
+    - `GET /admin/business-listings`, `POST .../{id}/approve|reject`
+    - `GET /admin/verifications`, `POST .../{id}/approve|reject`
+
+Route model binding is not scoped. Controllers must check membership and ownership themselves (`authorizeParticipant`, `authorizeOwner`, and that the message belongs to the conversation). Do the same in every new endpoint.
+
+### Data model (`database/migrations`, dated 2026-08 to 2026-10; only `UserFactory` exists)
+- **`users`:**
+  - Columns: email (nullable), phone, username, language, avatar_path, profile_mode, business_chat_name, active_business_listing_id, primary_login_channel, user_verification_status.
+  - Flags: `is_admin`, `discoverable`, `ai_features_enabled`, `ai_consent_decided_at`, `terms_accepted_at`.
+  - `allowsAiProcessing()` is **the single AI consent gate**.
+- **`conversations`:** type `dm|group|broadcast`, name, created_by_user_id, last_message_body/at/sender_user_id.
+  - Its participants are in `conversation_participants` (`unread_count`, `last_read_at`).
+- **`messages`:**
+  - Columns: type, body, `metadata` (json), `delivered_at`, `read_at`, `deleted_at`.
+  - `deleted_at` is set by hand; the model does not use SoftDeletes.
+  - Related tables: `message_hides` (delete for me) and `message_responses` (`message_id`, `user_id`, `choice`; unique).
+- **Groups:** `community_groups` (owner, linked conversation, `show_in_around_me`, place fields) and `community_group_memberships` (status pending/approved, role).
+- **Businesses and verification:**
+  - `business_listings`: owner/submitter/reviewer, slug, category, address, website, cover/logo paths, `google_place_id`, `google_reviews` (json), status `draft|pending_review|approved|rejected|unpublished`, `verification_status`, `chat_enabled`.
+  - `verification_submissions`: ID documents.
+- **Status:** `status_items` (expires_at) and `status_views`.
+- **AI:** `catch_up_briefs` (summary, attention, plans, priority, source_message_id) and `pipeline_heartbeats`.
+- **Profile cards:** `profile_cards` and `profile_card_accesses`.
+- **Auth and safety:** `login_otps`, `personal_access_tokens`, `account_links`, `user_blocks`, `content_reports`.
+
+### Message system
+- **Types** (`MessageType`): `text`, `emoji`, `image`, `offer`, `poll`, `rsvp`. The interactive ones are offer, poll and rsvp, and they are **group only** (`GROUP_ONLY` error in a DM).
+- **Sending** (`sendMessage`):
+  - Interactive types go to `GroupPostService::create`.
+  - Images go to `ChatMediaMessageService` (`metadata.mediaPath` on the public disk).
+  - Text and emoji are limited to 4000 characters.
+  - One transaction updates the conversation's last message and bumps the other participants' `unread_count`. Blocked users and broadcasts are skipped.
+  - Broadcast sends are owner only, and `BroadcastDeliveryService` copies each message into every recipient's DM.
+- **Interactive actions:**
+  - `POST .../act` accepts `claim|unclaim|taken|release|vote|close`.
+  - Every change must go through `GroupPostService::act`, which takes a row lock and runs `syncOfferStatus`.
+  - Offer status (`available|taken`) and quantity live in `metadata.offer`.
+  - Polls support `vote|multi` and an anonymous option. RSVP choices are `going|maybe|cant`.
+  - The payload exposes `message.post` with viewer flags (`canClaim`, `canClose`, `canUnclaim`).
+- **Message payload** (`toMessagePayload`): id (string), type, text, originalText, isTranslated, sourceLanguage, sentAt, senderUserId, senderName, isOutgoing, status (`sent|delivered|read`), post, plus mediaUrl, fileName and mimeType.
+- **Receipts:**
+  - `delivered_at` is set when messages are fetched; `POST /read` sets `read_at` and resets unread to zero.
+  - There are no per-reader receipts in groups.
+- **Deleting** (`MessageDeletionService`): `scope=me` hides the message for the viewer; `scope=everyone` is allowed for the sender only.
+- **Typing:** a cache key with a 6-second TTL, polled by the app.
+- **Translation** (`Locale/MessageTranslationService`):
+  - Runs inside `toMessagePayload` for each viewer, through OpenAI.
+  - Results are cached in `metadata.translations[lang]`.
+  - Gated by consent, and limited to 8 remote calls per request (`TranslationBudget`).
+- **History:** `GET messages` returns the last 200 messages, unpaginated. The conversation list is also unpaginated.
+- **Not supported:** voice notes, video, files or documents, and reactions.
+- **No realtime:** no broadcasting events, no websockets, no push (FCM/APNs).
+
+### AI
+- **`Ai/MeteredOpenAiClient`** (`chatJson`, `chatText`):
+  - Default model `gpt-4o-mini`.
+  - A cache-based hourly budget (`gocha.openai.hourly_budget` = 80) and a circuit breaker that alerts through `SuperAdminAlerter` by email.
+  - AI output must not contain em or en dashes (`gocha.ai.forbidden_characters`).
+- **Catch Up:**
+  - The scheduled command `gocha:catch-up-generate` (every 5 minutes, cache lock, at most 40 calls per run) runs `CatchUpBriefGenerator`.
+  - For each user who allows AI, it sends the last 20 messages of each conversation. Only the user's own messages and those from senders who consented are included.
+  - `CatchUpBriefValidator` checks the result, which is upserted into `catch_up_briefs`.
+  - `gocha:catch-up-watchdog` (every 10 minutes) alerts if the heartbeat is stale.
+  - `GET /catch-up` reads the stored briefs.
+- **Gocha AI chat** (`GochaAi/GochaAiChatService`): a stateless general assistant over the history the client sends. It has no tools, no database access and stores nothing.
+
+### Other services
+- **Auth:**
+  - `OtpAuthService`: email OTP, 6 digits, 10-minute lifetime, 5 attempts, sent via Resend.
+  - `FirebasePhoneAuthService`: verifies the ID token through identitytoolkit `accounts:lookup`.
+  - `ReviewLoginService`, `AccountLinkService`, `DeviceTokenService` (Sanctum token `device:<uuid>`), `AccountDeletionService`.
+- **Safety:**
+  - `ContentFilter` masks blocked terms. It runs in the `saving` hooks of `Message` and `Conversation`, including strings inside metadata.
+  - Query-builder `update()` skips those hooks.
+  - `UserBlock::hiddenUserIdsFor` works in both directions. Respect it in every new chat or search feature.
+- **Business:**
+  - `BusinessListingService`.
+  - `GoogleBusinessImportService` imports from a Maps URL plus the Places API, and **stores up to 5 Google reviews** in `google_reviews`. Google's Places policy only allows storing the place_id, so treat this as a compliance risk.
+- **Other:** `StatusService` (expiry plus hourly `gocha:status-prune`), `ProfileCardService`, `CommunityGroupJoinService`, `GooglePlacesClient`, `VerificationService`.
+
+### Tests
+- `tests/Feature` has 30 files (about 201 tests, all passing at the last run); `tests/Unit` has 1. Run with `php artisan test`.
+- phpunit uses **SQLite :memory:**, while production is MySQL. Avoid MySQL-only SQL and JSON queries that behave differently.
+- Cache, session and mail use array drivers; QUEUE is sync; `OPENAI_API_KEY=test-openai-key`.
+- Usual pattern: `RefreshDatabase`, then `User::factory()->create()` (state `aiEnabled()`), then `$this->actingAs($user)->postJson('/api/...')->assertJsonPath(...)`. Other models are created with `::create()` or `forceFill`.
+
+## 3. App (`mobile/gocha-app/`)
+
+### Bootstrap and navigation
+- **Entry points:**
+  - Native: `index.js` registers `App.tsx` as `GochaApp`.
+  - Web: `web/main.tsx` (Vite input `web/index.html`).
+  - `App()` awaits `hydrateStoredAccounts()` before rendering.
+- **Provider order (do not reorder):** `BootstrapErrorBoundary > SafeAreaProvider > ThemeProvider > AccountsProvider > AuthProvider > LanguageProvider > ChatProvider > AppShell`.
+- **AppShell:** fonts, then auth loading, then a splash of at least 1400 ms, then `NavigationContainer`. `SessionBackGuard` stops Back from signing the user out (Android back button and web popstate).
+- **Root stack** (`App.tsx`): `Main`, `PublicProfileCard` (deep link `c/:slug`), `StatusViewer`, `StatusComposer`.
+- **Auth gate** (`useAuthGate().appPhase` in `src/context/AuthContext.tsx`):
+  - `auth` shows `AuthNavigator` (AuthWelcome → Email → Otp).
+  - `onboarding` shows `OnboardingScreen`.
+  - `consent` (terms and AI consent) shows `ConsentScreen`.
+  - `main` shows `RootNavigator`.
+- **Tabs** (`src/navigation/RootNavigator.tsx`, custom `MainTabBar.tsx`):
+  - ChatsTab (`ChatsStackNavigator`), CatchUpTab, DiscoverTab (`DiscoverStackNavigator`: DiscoverHub, BusinessDetail, BusinessListingForm), SettingsTab (`SettingsStackNavigator`).
+  - CallsTab is a placeholder and **web only**.
+- **Adding a route:**
+  1. Update `src/navigation/types.ts`.
+  2. Register it in the navigator.
+  3. Add it to the tab-bar-hide lists (`chatsTabBarStyle`, `discoverTabBarStyle`) if it is a full-screen child.
+  4. Add it to the `linking` config if it should be deep-linkable.
+
+### State
+- **`AccountsContext`:** saved accounts, active account, add/switch/link/unlink. It sets the bearer device token through `applyActiveToken` / `setActiveDeviceToken`. Never set tokens directly.
+- **`AuthContext`** (611 lines): user, OTP, review login, phone, onboarding, consent, profile, sign-out, delete, and `appPhase`.
+- **`LanguageContext`:** `t(key)`, language, RTL.
+- **`ThemeContext`:** `useGochaTheme`, `useThemeStyles`.
+- **`ChatContext`** (`src/chat/ChatContext.tsx`, 1624 lines): it re-renders every consumer and holds:
+  - chats, messages, drafts, lists and labels, preferences, filters, selection;
+  - pin, archive, mute, lock and hide, plus PINs;
+  - disappearing-message overrides (30-second tick);
+  - group and broadcast creation, `actOnMessage`, Gocha AI chat.
+- **Persistence:**
+  - Only accounts survive a restart on native: `accounts/accountStore.ts` → `memoryKv.ts`, which writes through to AsyncStorage on native (`persistentKv.ts`) and uses localStorage on web.
+  - These are localStorage-only, so on native they are **lost on restart**: chat preferences, drafts, disappearing settings, lists and labels, and the theme mode (`chat/*Store.ts`, `theme/themeStore.ts`).
+  - To persist something new, use memoryKv and add its key to `hydrateMemoryKv`.
+
+### API layer
+- **Paths:** `src/config/api.ts` holds `API_BASE_URL` (the web origin, or `https://app.gocha.ai` on native), `API_PATHS` (strings or functions) and `LEGAL_URLS`.
+- **Client:** `src/api/client.ts` (1656 lines, about 100 exports). Always go through `apiRequest<T>()`. It:
+  - sends `credentials: 'include'`;
+  - adds `X-XSRF-TOKEN` from the cookie;
+  - adds `Authorization: Bearer <deviceToken>` when a token is set;
+  - primes `/sanctum/csrf-cookie` before non-GET requests and retries once on 419;
+  - throws `ApiError`, which you display with `src/api/formatApiError.ts`.
+- **Auth model:** a Sanctum cookie session on web, a bearer device token on native. There is no refresh token, and tokens never expire.
+- **Adding an endpoint:**
+  1. Add the path to `API_PATHS`.
+  2. Add a typed function in `client.ts`, or in `src/chat/conversationApi.ts` for chat calls.
+  3. Call it from a context or screen.
+  4. Add a Jest test.
+  - Message mapping is in `src/chat/messageMapping.ts` (`mapMessageRecord`, previews).
+- **Polling** (no realtime):
+  - `ChatDetailScreen`: messages every 4 s, typing every 2 s.
+  - `ChatsScreen`: the list every 8 s while focused.
+  - Catch Up: every 60 s with backoff.
+  - Unread counts for other accounts: every 30 s.
+
+### Platform split (web vs native)
+- **`.web.ts(x)` twins:**
+  - `accounts/persistentKv`, `branding/{characterAvatar,logo}`
+  - `chat/{pickMedia,voiceRecording}`
+  - `theme/{index,tokens,fonts}`
+  - `components/chat/VoiceMessagePlayer`, `components/auth/RecaptchaSlot`, `components/brand/CtaButton`
+  - `components/app/{AccountLogoButton,AnimatedHamburgerMenu,DropdownMenu,HeaderOverflowMenu,ProfileAvatar,UniversalLoader}`
+  - When you change a shared component, **change its twin too**.
+- **Native flags (currently off):**
+  - `MEDIA_PICKING_SUPPORTED = false` (`chat/pickMedia.ts`)
+  - `VOICE_RECORDING_SUPPORTED = false` (`chat/voiceRecording.ts`)
+  - `PHONE_SIGN_IN_SUPPORTED = Platform.OS==='web'` (`auth/phoneSupport.ts`; phone sign-in uses the Firebase web SDK with reCAPTCHA)
+  - So native **cannot send images, voice or files, and has no phone sign-in**.
+- **Web-only APIs** (`document`, `window.location`, `localStorage`, `navigator.clipboard`) must be guarded with `isWebClient()` or a `typeof` check, or they crash native.
+- Native has no camera, photo or microphone permissions (`Info.plist` has no usage strings; `AndroidManifest` has only INTERNET). Add the permission text when you add native media.
+
+### Chat UI
+- **Message types:** `src/chat/types.ts` (`text|image|video|voice|sticker|emoji|file|offer|poll|rsvp`).
+- **Rendering:** `components/chat/MessageBubble.tsx` switches on the type.
+- **Group posts:** `GroupPostCards.tsx` (OfferCard, PollCard, RsvpCard calling `onAct`) and `GroupPostComposer.tsx`.
+- **Composer:** `ChatComposer.tsx` (529 lines) hides attach and mic based on the flags.
+- **Adding a message type:**
+  1. Add it to the backend `MessageType` and to `sendMessage` validation and handling.
+  2. Add it to `chat/types.ts`.
+  3. Map it in `messageMapping.ts`.
+  4. Add a case in `MessageBubble`.
+  5. Add the send path in `conversationApi.ts`, `ChatContext` and `client.ts`.
+  6. Update the tests.
+
+### Theme and i18n
+- **Theme** (`src/theme/`):
+  - `palette.ts`: 24 semantic colour tokens (light and dark), primary `#1B00D8`, dark by default ("Neon Cyber").
+  - `tokens.ts`: `spacing`, `radii`, `typography` (4 sizes).
+  - Use it as `const { theme } = useGochaTheme()`, then `theme.colors.*`.
+  - Most screens hard-code spacing and font sizes, and there are no shared Header, Input, ListRow or Card primitives. A redesign therefore touches most screens.
+- **i18n:**
+  - Usage: `const { t } = useLanguage(); t('tabs.chats')`.
+  - Keys are the `StringKey` union in `src/i18n/strings.ts`. Add a new key to the union and to every language map. 31 languages are listed in `languages.ts`, with RTL support.
+  - Many screens still hard-code English.
+
+### Feature status (what is real vs mock)
+| Area | Status |
+|---|---|
+| Email OTP, review login, onboarding, consent, multi-account, delete account | Real |
+| Phone sign-in | Web only |
+| DM, group and broadcast text chat, receipts, typing, delete, translation | Real (polling) |
+| Images in chat | Web only |
+| Voice notes | **Local only.** `ChatContext.sendVoiceMessage` appends a local message and never uploads it, so it vanishes on reload |
+| Offer, poll and RSVP group posts | Real |
+| Catch Up | Real |
+| Gocha AI chat | Real, stateless |
+| "Order assistant" chat | Mock (`chat/orderAssistant.ts`, `seedData.ts`) |
+| Statuses | Real |
+| Profile cards, public `/c/{slug}` | Real |
+| Global search | Real (SQL `LIKE` on text) |
+| Around Me groups, join requests | Real; falls back to mock `data/mock.ts` groups when the API returns none |
+| Discover → Businesses list and detail | **Mock.** It reads `data/mock.ts`; `fetchPublicBusinesses` is never called |
+| Business owner listing flow (create, Google import, submit) and admin approve | Real |
+| Chatting with a business | **Not built.** `chat_enabled` is in the payload but unused in the app |
+| Verification document upload and review | API only; no app UI |
+| Settings privacy and notification toggles | Local `useState`; nothing saved |
+| Calls | Placeholder, web only |
+| Push notifications, realtime, payments, orders | Not built |
+
+### Admin panel
+There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Settings → Admin review, shown when `user.isAdmin`) uses the `/api/admin/*` routes for reports, business listings and verifications. Admins are set by hand in the database (`users.is_admin`); no command sets the flag.
+
+### Tests and type checking
+- **Jest:** 40 files in `__tests__/` (141 tests passing at the last run). Run with `npm test` or `npx jest __tests__/x.test.ts`.
+- **jest.config.js:** RN preset, Ionicons and AsyncStorage mocked.
+- **`npx tsc --noEmit`** is NOT clean (about 199 errors, mostly the missing DOM lib). Compare error counts before and after a change rather than expecting zero.
+- **`npm run lint`** is also noisy: it probably lints the build output.
+
+### Build and run
+- **Web:**
+  - `npm run web`: Vite on port 5173, proxying `/api` and `/sanctum` to `http://127.0.0.1:8000`.
+  - `npm run build:web` outputs to `web/dist`.
+- **Native:** `npm start`, `npm run android`, `npm run ios` (open `ios/GochaApp.xcworkspace`, pod install).
+- **Aliases** (Vite and Metro): `react-native` → `react-native-web` (web only), an `expo-font` stub, Ionicons → `src/components/Ionicons.tsx`, `fonts.ts` → `fonts.web.ts`.
+- **Local API:** from `app_gocha/`, run `cp .env.example .env && php artisan key:generate && php artisan serve`.
+
+## 4. Deploy and operations
+- **Backend (manual):** `GOCHA_SSH_KEY=/path ./scripts/deploy-to-contabo.sh`. The script:
+  1. pulls secrets from Infisical (`scripts/infisical-pull.sh`) and merges them into the server `.env`;
+  2. rsyncs `app_gocha/` to `/var/www/html/gocha`;
+  3. runs `composer install --no-dev`, `migrate --force`, `storage:link`, `gocha:sync-review-login-user`, `config:cache` and `route:cache`;
+  4. installs the cron line for `schedule:run`;
+  5. runs `scripts/deploy-web-preview-to-contabo.sh`, which builds the web app and rsyncs `web/dist` to `/var/www/html/gocha/public/`.
+- **CI:**
+  - `.github/workflows/deploy-web-contabo.yml` deploys the **web app only** on pushes to `main` that touch `mobile/gocha-app/**`, then smoke-checks `/` and `/api/health`. CI never deploys the API.
+  - `deploy-web-preview.yml` publishes a `gh-pages` preview only.
+- **Server:** nginx templates are in `deploy/nginx/`. Root is `public/`; `/api` and `/sanctum` go to `index.php`; everything else falls back to the SPA `index.html` (no-cache). php8.3-fpm, Let's Encrypt, `client_max_body_size 100M`.
+- **Runtime:**
+  - `QUEUE_CONNECTION=sync`, so there is no queue worker.
+  - The scheduler needs the cron line.
+  - Uploads go to the `public` disk and need `storage:link` and a correct `APP_URL`.
+- **Secrets** live only in Infisical (project `gocha`, env `prod`). Names: `OPENAI_API_KEY`, `GOOGLE_PLACES_API_KEY`, `FIREBASE_WEB_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_APP_ID`, `GOCHA_REVIEW_LOGIN_EMAIL`, `GOCHA_REVIEW_LOGIN_PASSWORD`, `GOCHA_REVIEW_LOGIN_NAME`, `RESEND_*`, `CONTABO_PRIVATE_SSH_KEY`, `GOCHA_ANDROID_KEYSTORE*`, `GOCHA_PLAY_SERVICE_ACCOUNT_JSON`. Never commit secrets. The gitignored `info.txt` holds keystore credentials: never copy from it.
+- **Post-deploy smoke checks** (README "Smoke checks"; required before reporting done):
+  - `/api/health` returns 200 with `status: ok`.
+  - `/api/version` matches the HEAD SHA.
+  - `/` returns 200.
+  - `/api/meta` returns 200.
+  - The protected endpoints return 401 `UNAUTHENTICATED` when logged out.
+  - `/c/{slug}` returns the shell.
+
+## 5. Mobile release
+- **Version bump** (update all of these together):
+  - `package.json` `version`
+  - `store/version.json` (`marketingVersion`, `androidVersionCode`, `iosBuildNumber`)
+  - `android/app/build.gradle` (`versionCode`, `versionName`)
+  - `ios/GochaApp.xcodeproj/project.pbxproj` (`MARKETING_VERSION`, `CURRENT_PROJECT_VERSION`, 2 places each)
+  - `app.json` still says 1.0.0 and is not the source of truth.
+  - The Android versionCode must increase for every Play upload, and the iOS build number for every App Store upload.
+- **Android:** `npm run android:bundle` (`scripts/build-android-release.sh`) produces the AAB. The keystore comes from `GOCHA_ANDROID_KEYSTORE*` or `android/keystore.properties`, alias `gocha-upload`. `build.gradle` **silently falls back to the debug key** if no keystore is found, so check the signing.
+- **Fastlane lanes:** `bundle`, `upload_internal`, `build`, `ios release`.
+- **Store metadata and privacy drafts:** `store/` (see `store/README.md`). Keep `ios/GochaApp/PrivacyInfo.xcprivacy` and the store privacy labels in line with what the app actually collects. Today the manifest declares no collected data, which is inaccurate.
+
+## 6. Protected behaviour (do not regress)
+- **Google Play and App Store review login:**
+  - Typing `google-review@gocha.ai` (or `meta.auth.reviewLoginEmail`) on Sign in or Create account must show a password field and skip OTP, on web and native.
+  - Frontend: `src/auth/reviewLogin.ts`. API: `POST /api/auth/review/login`.
+  - Tests that must not be weakened: `__tests__/reviewLoginField.test.ts` and `app_gocha/tests/Feature/AuthReviewLoginTest.php`.
+- **Session stability** (`.cursor/rules/auth-session-stability.mdc`):
+  - Clear the session only on a confirmed 401, 419, `UNAUTHENTICATED` or `CSRF_MISMATCH` from `/api/me`, or on explicit sign-out. Never on 429, 5xx or network errors.
+  - Search and conversation calls must never sign the user out.
+- **Store-compliance features:** account deletion, block and report, the AI consent screen and terms acceptance (covered by `__tests__/appStoreCompliance.test.tsx`).
+- **Web/mobile parity** (`.cursor/rules/web-mobile-parity.mdc`): every feature must behave the same on app.gocha.ai and native. Use `.web.tsx` only for DOM mechanics, and never use `Platform.OS==='web'` to skip a feature, except for the existing documented flags.
+- **Removing shipped behaviour:** don't, unless the owner asks.
+
+## 7. Known risks and tech debt
+- **Security:**
+  - Verification ID documents and chat images are on the **public** disk, with URLs returned to clients.
+  - Sanctum tokens never expire.
+  - Native tokens are stored in plain AsyncStorage.
+  - `/auth/switch` and GET `/auth/clear-session` need no login.
+- **Policy:**
+  - The iOS privacy manifest declares no collected data, which doesn't match reality.
+  - Google reviews are stored despite Places policy.
+  - Android signing falls back to the debug key.
+- **Scale:**
+  - Message history is the last 200 messages with no pagination; the conversation list is unpaginated.
+  - Payload building may run per-message queries.
+- **Code:** the giant files (`client.ts`, `ChatContext.tsx`, `ChatDetailScreen.tsx` at 835 lines, `StatusViewerScreen.tsx` at 680, `AuthContext.tsx`) have cross-cutting effects. Make small, targeted edits.
+- **Stale docs:** parts of `PRODUCT_ROADMAP.md` and `PLATFORM_MAP.txt` are outdated (they still say "mock" or "no DB"). `docs/AUDIT.md` has the 2026-11 audit.
+
+## 8. Workflow for any change
+1. `git pull`, then branch from `main` (`feature/…`, `fix/…`).
+2. Make the change on both the backend and the app when needed, keeping web/native parity (check the `.web` twins).
+3. Run `php artisan test` (from `app_gocha/`), `npm test` and `npm run build:web` (from `mobile/gocha-app/`). Make sure tsc errors don't increase.
+4. Commit, push and open a PR to `main`.
+5. Deploy only when asked: `scripts/deploy-to-contabo.sh`, then the README smoke checks.
+6. Native changes need a version bump and a store build (section 5).
+
+## 9. Rules files
+- `.cursor/rules/rulebook.mdc`: follow the external playbook `nateadmin/personal-playbook` (`standards/`), finish deploys with the smoke checks, and end reports with a `Rulebook:` line.
+- `.cursor/rules/web-mobile-parity.mdc`, `auth-session-stability.mdc`, `google-review-login.mdc`: summarized in section 6.
