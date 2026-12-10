@@ -59,6 +59,19 @@ Route::get('/meta', function (FirebasePhoneAuthService $firebasePhone, ReviewLog
             'phoneSignInEnabled' => $phoneEnabled,
             'multiAccount' => true,
         ],
+        // Null: realtime is off and the apps poll. Only published when events are really
+        // sent to Reverb, a key exists and the public socket host is set. The key is public.
+        'realtime' => config('broadcasting.default') === 'reverb'
+            && config('broadcasting.connections.reverb.key')
+            && config('gocha.realtime.client_host')
+            ? [
+                'key' => (string) config('broadcasting.connections.reverb.key'),
+                'host' => (string) config('gocha.realtime.client_host'),
+                'port' => (int) config('gocha.realtime.client_port'),
+                'scheme' => config('gocha.realtime.client_scheme') === 'http' ? 'http' : 'https',
+                'path' => (string) config('gocha.realtime.client_path'),
+            ]
+            : null,
         'languages' => AppLanguage::options(),
         'defaultLanguage' => AppLanguage::DEFAULT,
     ]);

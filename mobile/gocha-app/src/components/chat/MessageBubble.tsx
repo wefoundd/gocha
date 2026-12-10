@@ -19,9 +19,11 @@ type Props = {
   onAct?: (action: 'claim' | 'unclaim' | 'taken' | 'release' | 'vote' | 'close', choice?: string) => void;
   /** Sends again a photo, voice note or file whose upload failed. */
   onRetry?: () => void;
+  /** A photo, video, voice note or offer image failed to load (its signed link may have expired). */
+  onMediaError?: (mediaUrl: string) => void;
 };
 
-export function MessageBubble({ message, replyPreview, onLongPress, showSender, onAct, onRetry }: Props) {
+export function MessageBubble({ message, replyPreview, onLongPress, showSender, onAct, onRetry, onMediaError }: Props) {
   const { theme } = useGochaTheme();
   const { t } = useLanguage();
   const { stickerEmoji } = useChat();
@@ -44,6 +46,7 @@ export function MessageBubble({ message, replyPreview, onLongPress, showSender, 
           <VoiceMessagePlayer
             mediaUrl={message.mediaUrl}
             durationSec={message.durationSec}
+            onLoadError={onMediaError}
             outgoing={outgoing}
           />
         );
@@ -54,6 +57,7 @@ export function MessageBubble({ message, replyPreview, onLongPress, showSender, 
               <video
                 src={message.mediaUrl}
                 controls
+                onError={() => message.mediaUrl && onMediaError?.(message.mediaUrl)}
                 style={{
                   width: 220,
                   maxWidth: '100%',
@@ -88,6 +92,7 @@ export function MessageBubble({ message, replyPreview, onLongPress, showSender, 
               <Image
                 accessibilityLabel={message.fileName ?? 'Photo'}
                 source={{ uri: message.mediaUrl }}
+                onError={() => message.mediaUrl && onMediaError?.(message.mediaUrl)}
                 style={[styles.mediaImage, caption ? styles.mediaImageWithCaption : null]}
                 resizeMode="cover"
               />
@@ -144,7 +149,7 @@ export function MessageBubble({ message, replyPreview, onLongPress, showSender, 
       case 'emoji':
         return <Text style={{ fontSize: 40 }}>{message.text}</Text>;
       case 'offer':
-        return <OfferCard message={message} onAct={onAct} />;
+        return <OfferCard message={message} onAct={onAct} onMediaError={onMediaError} />;
       case 'poll':
         return <PollCard message={message} onAct={onAct} />;
       case 'rsvp':

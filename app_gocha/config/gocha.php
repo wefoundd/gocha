@@ -3,6 +3,16 @@
 return [
     'planned_hostname' => env('GOCHA_PLANNED_HOSTNAME', 'app.gocha.ai'),
 
+    // Where the apps open the realtime socket (docs/design/realtime.md). Published in
+    // GET /api/meta. With no REVERB_CLIENT_HOST the apps keep realtime off and poll.
+    'realtime' => [
+        'client_host' => env('REVERB_CLIENT_HOST'),
+        'client_port' => (int) env('REVERB_CLIENT_PORT', 443),
+        'client_scheme' => env('REVERB_CLIENT_SCHEME', 'https'),
+        // nginx serves the socket under /ws. Empty when the app talks to Reverb directly.
+        'client_path' => env('REVERB_CLIENT_PATH', '/ws'),
+    ],
+
     'auth' => [
         'closed_membership' => env('GOCHA_CLOSED_MEMBERSHIP', false),
         'otp_length' => 6,

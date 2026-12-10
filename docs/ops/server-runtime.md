@@ -110,11 +110,15 @@ Rehearse on staging first (`/var/www/html/gocha-staging`, `gocha-staging-*`), th
    `reverb:restart`.
 4. README smoke checks "Realtime and queue". Send a message between two accounts and watch
    `/var/log/supervisor/gocha-queue.log`; check `storage/logs/laravel.log` for broadcast errors.
+5. Last, switch the apps on (1A-06): `.env` `REVERB_CLIENT_HOST=<public host>` (`app.gocha.ai` in
+   production), `REVERB_CLIENT_PORT=443`, `REVERB_CLIENT_SCHEME=https`, `REVERB_CLIENT_PATH=/ws`, then
+   `php artisan config:cache`. `GET /api/meta` then answers `realtime: {key, host, port, scheme, path}`
+   and the apps open sockets on their next start. Until then it answers `realtime: null` and they poll.
 
 Never set `BROADCAST_DRIVER=reverb` while the queue is `sync`: every event would be published inside
 the request that caused it.
 
-Rollback: `BROADCAST_DRIVER=null` first, `config:cache`; then, if needed, `QUEUE_CONNECTION=sync`,
+Rollback: empty `REVERB_CLIENT_HOST` (apps stop opening sockets), `BROADCAST_DRIVER=null`, `config:cache`; then, if needed, `QUEUE_CONNECTION=sync`,
 `config:cache`. The apps keep working on REST polling. Jobs still waiting in Redis are run by the
 worker, which keeps consuming `redis` whatever the default connection is.
 
