@@ -18,6 +18,9 @@ jest.mock('../src/context/AccountsContext', () => ({
 jest.mock('../src/chat/ChatContext', () => ({
   ChatProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
+jest.mock('../src/context/AccountSettingsContext', () => ({
+  AccountSettingsProvider: ({ children }: { children: React.ReactNode }) => children,
+}));
 jest.mock('../src/i18n/LanguageContext', () => ({
   LanguageProvider: ({ children }: { children: React.ReactNode }) => children,
 }));

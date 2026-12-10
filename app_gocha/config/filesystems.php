@@ -36,6 +36,14 @@ return [
             'throw' => false,
         ],
 
+        // Chat media, offer images and verification documents (1A-16). Outside
+        // the web root; read only through signed URLs (App\Services\Media\PrivateMedia).
+        'private' => [
+            'driver' => 'local',
+            'root' => storage_path('app/private'),
+            'throw' => false,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),

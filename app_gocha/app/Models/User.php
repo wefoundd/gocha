@@ -61,6 +61,10 @@ class User extends Authenticatable
         'terms_accepted_at' => 'datetime',
         'ai_features_enabled' => 'boolean',
         'ai_consent_decided_at' => 'datetime',
+        'read_receipts_enabled' => 'boolean',
+        'notify_messages' => 'boolean',
+        'notify_previews' => 'boolean',
+        'notify_sound' => 'boolean',
     ];
 
 
@@ -110,6 +114,50 @@ class User extends Authenticatable
     public function allowsAiProcessing(): bool
     {
         return (bool) $this->ai_features_enabled;
+    }
+
+    /**
+     * Whether others may learn that this user read their messages. Off also hides
+     * other people's read receipts from this user, as in other messengers.
+     * Null (a model built before the column was read back) counts as on, the default.
+     */
+    public function sendsReadReceipts(): bool
+    {
+        return $this->read_receipts_enabled !== false;
+    }
+
+    /**
+     * Notification preferences, in the shape push (1A-08) reads them.
+     *
+     * - messages: send a push for new messages at all.
+     * - previews: put the sender and text in the push; off sends a generic "New message".
+     * - sound: play the notification sound; off delivers it silently.
+     *
+     * @return array{messages: bool, previews: bool, sound: bool}
+     */
+    public function notificationPreferences(): array
+    {
+        return [
+            'messages' => $this->notify_messages !== false,
+            'previews' => $this->notify_previews !== false,
+            'sound' => $this->notify_sound !== false,
+        ];
+    }
+
+    /**
+     * GET/PUT /api/me/settings.
+     *
+     * @return array{privacy: array{readReceipts: bool, discoverable: bool}, notifications: array{messages: bool, previews: bool, sound: bool}}
+     */
+    public function toSettingsPayload(): array
+    {
+        return [
+            'privacy' => [
+                'readReceipts' => $this->sendsReadReceipts(),
+                'discoverable' => (bool) $this->discoverable,
+            ],
+            'notifications' => $this->notificationPreferences(),
+        ];
     }
 
     public function needsOnboarding(): bool

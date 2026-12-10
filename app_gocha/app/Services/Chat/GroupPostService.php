@@ -12,7 +12,6 @@ use App\Models\UserBlock;
 use App\Support\MessageType;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -21,6 +20,8 @@ class GroupPostService
     public const RSVP_CHOICES = ['going', 'maybe', 'cant'];
 
     public const LOCATION_KINDS = ['pickup', 'meetup', 'ship'];
+
+    public function __construct(private readonly ChatMediaStorage $media) {}
 
     /**
      * @param  array<string, mixed>  $input
@@ -181,7 +182,7 @@ class GroupPostService
 
         $imagePath = null;
         if ($image) {
-            $imagePath = $image->store('conversation-posts/'.$sender->id, 'public');
+            $imagePath = $this->media->storeOfferImage($image, (int) $sender->id);
         }
 
         return [
@@ -500,7 +501,7 @@ class GroupPostService
             'description' => (string) ($offer['description'] ?? ''),
             'location' => (string) ($offer['location'] ?? ''),
             'locationKind' => (string) ($offer['locationKind'] ?? 'pickup'),
-            'imageUrl' => $imagePath ? Storage::disk('public')->url($imagePath) : null,
+            'imageUrl' => $this->media->url($imagePath),
             'status' => (string) ($offer['status'] ?? 'available'),
             'quantity' => max(1, (int) ($offer['quantity'] ?? 1)),
             'claimedCount' => $claims->count(),

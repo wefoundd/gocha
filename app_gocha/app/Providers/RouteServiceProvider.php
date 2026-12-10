@@ -29,6 +29,11 @@ class RouteServiceProvider extends ServiceProvider
             return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
         });
 
+        // Signed media URLs: one chat screen can request dozens of files at once.
+        RateLimiter::for('media', function (Request $request) {
+            return Limit::perMinute(600)->by($request->ip());
+        });
+
         RateLimiter::for('otp-request', function (Request $request) {
             $channel = strtolower((string) $request->input('channel', 'email'));
             $identifier = strtolower((string) $request->input('identifier', $request->input('email', '')));

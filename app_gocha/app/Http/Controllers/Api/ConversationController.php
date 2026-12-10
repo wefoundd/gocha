@@ -477,13 +477,23 @@ class ConversationController extends Controller
         $this->authorizeParticipant($user, $conversation);
 
         $now = now();
+        // Read receipts off (1A-11): the reader's unread count clears, but senders
+        // only ever see "delivered" from them.
+        $sendsReceipts = $user->sendsReadReceipts();
 
-        // Highest incoming message this call turns to "read"; null when nothing changes.
+        // Highest incoming message this call turns to "read" (receipts off: to
+        // "delivered"); null when nothing changes.
         $readUpTo = app(MessageSequencer::class)->attempt(fn () => Message::query()
             ->where('conversation_id', $conversation->id)
             ->where('sender_user_id', '!=', $user->id)
-            ->whereNull('read_at')
+            ->whereNull($sendsReceipts ? 'read_at' : 'delivered_at')
             ->max('sequence'));
+        // With receipts off no message turns "read", so the badge decides instead.
+        $hadUnread = ! $sendsReceipts && ConversationParticipant::query()
+            ->where('conversation_id', $conversation->id)
+            ->where('user_id', $user->id)
+            ->where('unread_count', '>', 0)
+            ->exists();
 
         ConversationParticipant::query()
             ->where('conversation_id', $conversation->id)
@@ -493,11 +503,13 @@ class ConversationController extends Controller
                 'unread_count' => 0,
             ]);
 
-        Message::query()
-            ->where('conversation_id', $conversation->id)
-            ->where('sender_user_id', '!=', $user->id)
-            ->whereNull('read_at')
-            ->update(['read_at' => $now]);
+        if ($sendsReceipts) {
+            Message::query()
+                ->where('conversation_id', $conversation->id)
+                ->where('sender_user_id', '!=', $user->id)
+                ->whereNull('read_at')
+                ->update(['read_at' => $now]);
+        }
 
         Message::query()
             ->where('conversation_id', $conversation->id)
@@ -506,7 +518,9 @@ class ConversationController extends Controller
             ->update(['delivered_at' => $now]);
 
         if ($readUpTo !== null) {
-            $this->realtime->receipts('read', $user, [(int) $conversation->id => (int) $readUpTo]);
+            $this->realtime->receipts($sendsReceipts ? 'read' : 'delivered', $user, [(int) $conversation->id => (int) $readUpTo]);
+        }
+        if ($sendsReceipts ? $readUpTo !== null : $hadUnread) {
             // The reader's other devices clear their unread badge.
             $this->realtime->conversationChanged($conversation, 'read', [(int) $user->id]);
         }

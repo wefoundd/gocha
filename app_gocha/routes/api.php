@@ -4,6 +4,7 @@ use App\Services\Auth\FirebasePhoneAuthService;
 use App\Http\Controllers\Api\AccountDeletionController;
 use App\Http\Controllers\Api\SafetyController;
 use App\Http\Controllers\Api\AccountLinkController;
+use App\Http\Controllers\Api\AccountSettingsController;
 use App\Http\Controllers\Api\Admin\AdminBusinessListingController;
 use App\Http\Controllers\Api\Admin\AdminVerificationController;
 use App\Http\Controllers\Api\AuthOtpController;
@@ -17,6 +18,7 @@ use App\Http\Controllers\Api\ConversationController;
 use App\Http\Controllers\Api\ConversationPreferenceController;
 use App\Http\Controllers\Api\GlobalSearchController;
 use App\Http\Controllers\Api\HealthController;
+use App\Http\Controllers\Api\MediaController;
 use App\Http\Controllers\Api\ProfileCardController;
 use App\Http\Controllers\Api\PlacesController;
 use App\Http\Controllers\Api\ProfileController;
@@ -70,6 +72,19 @@ Route::get('/businesses/{slug}', [BusinessListingController::class, 'show']);
 Route::get('/c/{slug}', [ProfileCardController::class, 'showPublic'])
     ->where('slug', '[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*');
 
+// Private media (1A-16). The signed URL is the permission; see MediaController.
+// A chat screen loads many files at once, so these skip the per-IP api limit.
+Route::prefix('media')
+    ->withoutMiddleware([ThrottleRequests::class.':api'])
+    ->middleware(['signed:relative', 'throttle:media'])
+    ->group(function () {
+        Route::get('/verification/{verificationSubmission}', [MediaController::class, 'verification'])
+            ->name('media.verification');
+        Route::get('/{path}', [MediaController::class, 'chat'])
+            ->where('path', '.+')
+            ->name('media.chat');
+    });
+
 Route::prefix('auth/otp')
     ->withoutMiddleware([ThrottleRequests::class.':api'])
     ->group(function () {
@@ -94,6 +109,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/accounts/unlink', [AccountLinkController::class, 'destroy']);
 
     Route::get('/me', [ProfileController::class, 'me']);
+    Route::get('/me/settings', [AccountSettingsController::class, 'show']);
+    Route::put('/me/settings', [AccountSettingsController::class, 'update']);
     Route::post('/account/delete', [AccountDeletionController::class, 'destroy'])
         ->middleware('throttle:5,1');
     Route::post('/profile/accept-terms', [ProfileController::class, 'acceptTerms']);

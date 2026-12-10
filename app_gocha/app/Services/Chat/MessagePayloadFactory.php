@@ -48,7 +48,7 @@ class MessagePayloadFactory
             'senderName' => $senderName,
             'senderAvatarLabel' => self::avatarLabel($senderName),
             'isOutgoing' => $senderUserId === (int) $viewer->id,
-            'status' => $this->receiptStatus($message),
+            'status' => $this->receiptStatus($message, $viewer),
             'post' => $this->groupPosts->payload($message, $viewer),
             ...$this->mediaPayload($message),
         ];
@@ -101,9 +101,15 @@ class MessagePayloadFactory
         $metadata = is_array($message->metadata) ? $message->metadata : [];
         $mediaPath = is_string($metadata['mediaPath'] ?? null) ? $metadata['mediaPath'] : null;
 
+        $fileName = is_string($metadata['fileName'] ?? null) ? $metadata['fileName'] : null;
+
         $payload = [
-            'mediaUrl' => $this->media->url($mediaPath),
-            'fileName' => is_string($metadata['fileName'] ?? null) ? $metadata['fileName'] : null,
+            // A signed URL (1A-16). Documents download; images and voice notes play inline.
+            'mediaUrl' => $this->media->url(
+                $mediaPath,
+                $type === MessageType::FILE ? ($fileName ?? basename((string) $mediaPath)) : null,
+            ),
+            'fileName' => $fileName,
             'mimeType' => is_string($metadata['mimeType'] ?? null) ? $metadata['mimeType'] : null,
         ];
 
@@ -117,10 +123,11 @@ class MessagePayloadFactory
         return $payload;
     }
 
-    private function receiptStatus(Message $message): string
+    private function receiptStatus(Message $message, User $viewer): string
     {
+        // Someone with read receipts off does not see other people's either (1A-11).
         if ($message->read_at) {
-            return 'read';
+            return $viewer->sendsReadReceipts() ? 'read' : 'delivered';
         }
 
         if ($message->delivered_at) {

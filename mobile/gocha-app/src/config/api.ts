@@ -22,6 +22,7 @@ export const API_PATHS = {
   authSwitch: '/api/auth/switch',
   deviceToken: '/api/auth/device-token',
   me: '/api/me',
+  meSettings: '/api/me/settings',
   accountDelete: '/api/account/delete',
   acceptTerms: '/api/profile/accept-terms',
   aiConsent: '/api/profile/ai-consent',
