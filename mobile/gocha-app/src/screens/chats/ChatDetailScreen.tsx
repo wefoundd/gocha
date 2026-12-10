@@ -611,6 +611,7 @@ export function ChatDetailScreen() {
                 void chatApi.actOnMessage(chatId, item.id, action, choice).catch(() => undefined);
               }}
               onRetry={() => chatApi.retryMessage(chatId, item.id)}
+              onMediaError={(mediaUrl) => chatApi.refreshExpiredMedia(chatId, mediaUrl)}
               onLongPress={() => setMessageMenu(item)}
             />
           );

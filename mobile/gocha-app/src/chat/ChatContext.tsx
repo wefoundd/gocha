@@ -19,6 +19,8 @@ import {
 } from './chatDisappearingStore';
 import {
   cacheChatFlags,
+  cacheOneChatFlags,
+  chatFlagsFromRecord,
   chatFlagsOf,
   readCachedChatFlags,
   readStoredChatPreferences,
@@ -733,10 +735,10 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             return next;
           });
           store.ensure(chatId);
-          cacheChatFlags(
-            userId,
-            chatsRef.current.filter((chat) => /^\d+$/.test(chat.id)),
-          );
+          const flags = chatFlagsFromRecord(record);
+          if (flags) {
+            cacheOneChatFlags(userId, chatId, flags);
+          }
         })
         .catch((error: unknown) => {
           // No longer a member (or the chat is gone): drop the row. Anything
@@ -1618,7 +1620,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         () => postTextMessage(chatId, trimmed, user?.id),
       );
     },
-    [appendMessage, deliverMessage, setAssistantTypingForChat, signalComposerTyping, user?.aiFeaturesEnabled, user?.id],
+    [appendMessage, deliverMessage, setAssistantTypingForChat, signalComposerTyping, store, user?.aiFeaturesEnabled, user?.id],
   );
 
   const sendEmojiMessage = useCallback(

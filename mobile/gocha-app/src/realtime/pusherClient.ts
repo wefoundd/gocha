@@ -15,7 +15,6 @@ import type { CreateRealtimeClient } from './userSocket';
  * URL (`https://<host>`), which is what Reverb's allowed-origins check needs.
  */
 export const createPusherClient: CreateRealtimeClient = (config, authorize) => {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const loaded = require('pusher-js/worker');
   const Pusher: typeof import('pusher-js').default = loaded.default ?? loaded;
   return new Pusher(config.key, pusherOptions(config, authorize));
