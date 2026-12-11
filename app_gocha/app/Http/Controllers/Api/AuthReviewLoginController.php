@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\Auth\AccountLinkService;
 use App\Services\Auth\DeviceTokenService;
+use App\Services\Auth\OtpAuthService;
 use App\Services\Auth\ReviewLoginService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -42,11 +43,19 @@ class AuthReviewLoginController extends Controller
             ], 401);
         }
 
+        if ($user->isDisabled()) {
+            return response()->json([
+                'code' => 'ACCOUNT_DISABLED',
+                'message' => OtpAuthService::DISABLED_MESSAGE,
+            ], 403);
+        }
+
         if ($validated['linkCurrentAccount'] ?? false) {
+            // A disabled user (3-17) is no actor: nothing is linked to them.
             $actor = $request->user();
-            if (! $actor instanceof User) {
+            if (! $actor instanceof User || $actor->isDisabled()) {
                 $resolved = $this->deviceTokens->resolveUser($request->bearerToken());
-                $actor = $resolved instanceof User ? $resolved : null;
+                $actor = $resolved instanceof User && ! $resolved->isDisabled() ? $resolved : null;
             }
             if (! $actor) {
                 return response()->json([

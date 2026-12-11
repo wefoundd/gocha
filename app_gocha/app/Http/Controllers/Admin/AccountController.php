@@ -43,7 +43,12 @@ class AccountController extends AdminController
         }
         $this->auth->clearReauthFailures($request);
 
-        $account->forceFill(['password' => $data['password'], 'password_changed_at' => now()])->save();
+        $account->forceFill([
+            'password' => $data['password'],
+            'password_changed_at' => now(),
+            // A sign-in made on the Admins page is free to use once its own password is set.
+            'password_change_required' => false,
+        ])->save();
 
         // Every other session of this account ends; this one continues.
         $this->auth->bumpAuthVersion($account);

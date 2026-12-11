@@ -90,4 +90,32 @@ class Kernel extends HttpKernel
         'admin.can' => \App\Http\Middleware\Admin\EnsureAdminPermission::class,
         'calls.enabled' => \App\Http\Middleware\EnsureCallsEnabled::class,
     ];
+
+    /**
+     * Laravel's default order, plus the admin checks (3-17): sign-in, finished
+     * 2FA, the audit safety net and the role check run before route model
+     * binding. So a signed-out request for /admin/businesses/{id} is sent to
+     * the sign-in page without looking the id up, a wrong role is refused
+     * before the row is read, and a changing request for a missing row is
+     * still audited.
+     *
+     * @var array<int, class-string|string>
+     */
+    protected $middlewarePriority = [
+        \Illuminate\Foundation\Http\Middleware\HandlePrecognitiveRequests::class,
+        \Illuminate\Cookie\Middleware\EncryptCookies::class,
+        \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
+        \Illuminate\Session\Middleware\StartSession::class,
+        \Illuminate\View\Middleware\ShareErrorsFromSession::class,
+        \Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests::class,
+        \App\Http\Middleware\Admin\AuthenticateAdmin::class,
+        \App\Http\Middleware\Admin\EnsureAdminTwoFactor::class,
+        \App\Http\Middleware\Admin\AuditAdminMutations::class,
+        \App\Http\Middleware\Admin\EnsureAdminPermission::class,
+        \Illuminate\Routing\Middleware\ThrottleRequests::class,
+        \Illuminate\Routing\Middleware\ThrottleRequestsWithRedis::class,
+        \Illuminate\Contracts\Session\Middleware\AuthenticatesSessions::class,
+        \Illuminate\Routing\Middleware\SubstituteBindings::class,
+        \Illuminate\Auth\Middleware\Authorize::class,
+    ];
 }

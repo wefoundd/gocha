@@ -9,6 +9,10 @@
         <div class="muted small">Recovery codes left: {{ $account->recoveryCodesLeft() }}</div>
     </div>
 
+    @if ($account->password_change_required)
+        <div class="notice" role="status">Your sign-in was created by another admin. Choose your own password below before using the other pages.</div>
+    @endif
+
     <h2>Change password</h2>
     <form method="post" action="{{ route('admin.account.password') }}" class="card" autocomplete="off">
         @csrf

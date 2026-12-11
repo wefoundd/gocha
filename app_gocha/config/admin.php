@@ -50,6 +50,12 @@ return [
         'min_length' => 12,
     ],
 
+    // Verification documents (3-17): the signed link on the admin page works
+    // for this many minutes, and only with an admin session.
+    'documents' => [
+        'url_ttl_minutes' => (int) env('ADMIN_DOCUMENT_URL_MINUTES', 5),
+    ],
+
     'two_factor' => [
         'issuer' => env('ADMIN_TOTP_ISSUER', 'Gocha Admin'),
         // Codes one step (30 s) before or after the current one are accepted.

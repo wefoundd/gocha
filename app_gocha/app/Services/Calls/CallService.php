@@ -11,6 +11,7 @@ use App\Models\Conversation;
 use App\Models\ConversationParticipant;
 use App\Models\User;
 use App\Models\UserBlock;
+use App\Services\Business\BusinessChatService;
 use App\Support\CallEndReason;
 use App\Support\CallParticipantState;
 use App\Support\CallState;
@@ -44,6 +45,7 @@ class CallService
         private readonly CallRealtime $realtime,
         private readonly CallLog $log,
         private readonly CallMediaProvider $media,
+        private readonly BusinessChatService $businessChats,
     ) {}
 
     public static function enabled(): bool
@@ -108,6 +110,12 @@ class CallService
         if (! $conversation->isDirectMessage() && ! $conversation->isGroup()) {
             throw new CallException('CALL_NOT_SUPPORTED', 'Calls are not available in this chat.', 422);
         }
+
+        // A business chat (3-02): the same gate as sending a message. The customer
+        // cannot call a business that is gone, not approved (3-17 suspended
+        // included) or has turned chat off (403 BUSINESS_CHAT_UNAVAILABLE). The
+        // owner can always call back, as they can always reply.
+        $this->businessChats->assertCustomerCanSend($conversation, $initiator);
 
         // Read once: the call is encrypted or not for its whole life.
         $e2ee = self::e2eeForNewCalls();
@@ -868,6 +876,41 @@ class CallService
         }
 
         return $ended;
+    }
+
+    /**
+     * An admin disabled this user (3-17): they leave every call they are in,
+     * as if they hung up. A 1:1 call ends and its room is deleted; in a group
+     * call that goes on they are removed from the room. That takes them out
+     * of the media at once, whatever join token they still hold. A call that
+     * only rings for them is left to its ring timeout: their devices have no
+     * session or push token left, and a join token needs a session.
+     *
+     * @return int how many calls they left
+     */
+    public function endForDisabledUser(int $userId): int
+    {
+        $callIds = Call::query()
+            ->live()
+            ->whereHas('participants', fn ($rows) => $rows->where('user_id', $userId)->where('state', CallParticipantState::ACCEPTED))
+            ->pluck('id');
+
+        $left = 0;
+        foreach ($callIds as $callId) {
+            $left += $this->transaction(function () use ($callId, $userId) {
+                $call = Call::query()->whereKey($callId)->lockForUpdate()->first();
+                $row = $call?->isLive() ? $this->participant($call, $userId) : null;
+                if ($row === null || $row->state !== CallParticipantState::ACCEPTED) {
+                    return 0;
+                }
+
+                $this->leaveLocked($call, $row, CallEndReason::HANGUP);
+
+                return 1;
+            });
+        }
+
+        return $left;
     }
 
     /**

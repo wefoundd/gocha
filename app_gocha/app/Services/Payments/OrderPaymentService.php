@@ -3,9 +3,11 @@
 namespace App\Services\Payments;
 
 use App\Exceptions\PaymentException;
+use App\Models\BusinessListing;
 use App\Models\BusinessStripeAccount;
 use App\Models\Order;
 use App\Services\Commerce\CommerceService;
+use App\Support\BusinessListingStatus;
 use App\Support\OrderStatus;
 use Illuminate\Support\Facades\Log;
 
@@ -44,6 +46,12 @@ class OrderPaymentService
         }
         if ($order->expires_at !== null && ! $order->expires_at->isFuture()) {
             throw new PaymentException('PAYMENT_WINDOW_PASSED', 'The time to pay for this order has passed.', 409, ['status' => $order->status]);
+        }
+        // A suspended business takes no new money (3-17, docs/design/admin.md
+        // section 10.1): the unpaid order expires on its timer.
+        $business = $order->business_listing_id === null ? null : BusinessListing::query()->find($order->business_listing_id);
+        if (! $business || $business->status !== BusinessListingStatus::APPROVED) {
+            throw new PaymentException('BUSINESS_UNAVAILABLE', 'This business is not taking orders.', 409, ['status' => $order->status]);
         }
 
         // The account was fixed when the order was created. It must still be

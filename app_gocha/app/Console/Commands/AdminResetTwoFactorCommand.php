@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Admin\AdminAccountManager;
 use App\Admin\AdminAudit;
 use App\Models\AdminAccount;
 use Illuminate\Console\Command;
@@ -13,7 +14,7 @@ class AdminResetTwoFactorCommand extends Command
 
     protected $description = 'Remove a web admin\'s authenticator and recovery codes (lost phone). They set up a new one at the next sign-in.';
 
-    public function handle(AdminAudit $audit): int
+    public function handle(AdminAudit $audit, AdminAccountManager $manager): int
     {
         $email = Str::lower(trim((string) $this->argument('email')));
         $account = $email === '' ? null : AdminAccount::query()->where('email', $email)->first();
@@ -30,17 +31,7 @@ class AdminResetTwoFactorCommand extends Command
             return self::SUCCESS;
         }
 
-        $before = ['two_factor' => $account->hasTwoFactor(), 'recovery_codes_left' => $account->recoveryCodesLeft()];
-
-        $account->forceFill([
-            'totp_secret' => null,
-            'totp_confirmed_at' => null,
-            'totp_last_step' => null,
-            'recovery_codes' => null,
-            'failed_attempts' => 0,
-            'locked_until' => null,
-            'auth_version' => $account->auth_version + 1,
-        ])->save();
+        $before = $manager->resetTwoFactor($account);
 
         $audit->record('cli.2fa_reset', $account, $before, [
             'two_factor' => false,
