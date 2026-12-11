@@ -19,16 +19,111 @@ class BusinessListingController extends Controller
         private readonly GoogleBusinessImportService $googleImport,
     ) {}
 
-    public function index(): JsonResponse
+    private const INDEX_DEFAULT_LIMIT = 20;
+
+    private const INDEX_MAX_LIMIT = 50;
+
+    /**
+     * Public directory of approved listings (3-01). Optional `q` (name,
+     * description, address or category label), `category` (an id from
+     * config/business.php), `page` and `limit`. Ordered by name, then id.
+     * `categories` lists the categories that have approved listings (with
+     * counts, ignoring `q`/`category`) so the app shows only useful filters.
+     */
+    public function index(Request $request): JsonResponse
     {
-        $listings = BusinessListing::query()
+        $validated = $request->validate([
+            'q' => ['sometimes', 'nullable', 'string', 'max:100'],
+            'category' => ['sometimes', 'nullable', 'string', Rule::in(config('business.industries', []))],
+            'page' => ['sometimes', 'integer', 'min:1', 'max:1000'],
+            'limit' => ['sometimes', 'integer', 'min:1', 'max:'.self::INDEX_MAX_LIMIT],
+        ]);
+
+        $limit = (int) ($validated['limit'] ?? self::INDEX_DEFAULT_LIMIT);
+        $page = (int) ($validated['page'] ?? 1);
+        $search = trim((string) ($validated['q'] ?? ''));
+        $category = $validated['category'] ?? null;
+
+        $query = BusinessListing::query()
             ->where('status', BusinessListingStatus::APPROVED)
+            ->when($category, fn ($inner) => $inner->where('category', $category))
+            ->when($search !== '', function ($inner) use ($search) {
+                // `!` escapes LIKE wildcards the same way on MySQL and SQLite.
+                $like = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], mb_strtolower($search)).'%';
+                $categoryMatches = $this->categoriesMatching($search);
+                $inner->where(function ($match) use ($like, $categoryMatches) {
+                    $match->whereRaw("LOWER(name) LIKE ? ESCAPE '!'", [$like])
+                        ->orWhereRaw("LOWER(description) LIKE ? ESCAPE '!'", [$like])
+                        ->orWhereRaw("LOWER(address) LIKE ? ESCAPE '!'", [$like]);
+                    if ($categoryMatches !== []) {
+                        $match->orWhereIn('category', $categoryMatches);
+                    }
+                });
+            });
+
+        $rows = $query
             ->orderBy('name')
-            ->get()
+            ->orderBy('id')
+            ->offset(($page - 1) * $limit)
+            ->limit($limit + 1)
+            ->get();
+
+        $hasMore = $rows->count() > $limit;
+        $listings = $rows->take($limit)
             ->map(fn (BusinessListing $listing) => $listing->toPublicPayload())
             ->values();
 
-        return response()->json(['listings' => $listings]);
+        return response()->json([
+            'listings' => $listings,
+            'paging' => [
+                'page' => $page,
+                'limit' => $limit,
+                'hasMore' => $hasMore,
+                'nextPage' => $hasMore ? $page + 1 : null,
+            ],
+            'categories' => $this->categoriesInUse(),
+        ]);
+    }
+
+    /**
+     * Category ids whose id or English label contains the search text, so
+     * "coffee" finds cafes.
+     *
+     * @return list<string>
+     */
+    private function categoriesMatching(string $search): array
+    {
+        $needle = mb_strtolower($search);
+        $labels = config('business.industry_labels', []);
+
+        return collect(config('business.industries', []))
+            ->filter(fn (string $id) => str_contains(str_replace('_', ' ', $id), $needle)
+                || str_contains(mb_strtolower((string) ($labels[$id] ?? '')), $needle))
+            ->values()
+            ->all();
+    }
+
+    /** @return list<array{id: string, label: string, count: int}> */
+    private function categoriesInUse(): array
+    {
+        $labels = config('business.industry_labels', []);
+        $known = config('business.industries', []);
+
+        return BusinessListing::query()
+            ->where('status', BusinessListingStatus::APPROVED)
+            ->whereNotNull('category')
+            ->selectRaw('category, COUNT(*) as aggregate')
+            ->groupBy('category')
+            ->get()
+            ->filter(fn ($row) => in_array($row->category, $known, true))
+            ->map(fn ($row) => [
+                'id' => (string) $row->category,
+                'label' => (string) ($labels[$row->category] ?? $row->category),
+                'count' => (int) $row->aggregate,
+            ])
+            ->sortBy([['count', 'desc'], ['label', 'asc']])
+            ->values()
+            ->all();
     }
 
     public function industries(): JsonResponse
@@ -126,6 +221,20 @@ class BusinessListingController extends Controller
             'listing' => $listing->toOwnerPayload(),
             'message' => 'Listing unpublished.',
         ]);
+    }
+
+    /** The owner turns customer messages on or off (3-02); works on a live listing too. */
+    public function setChat(Request $request, BusinessListing $businessListing): JsonResponse
+    {
+        $this->authorizeOwner($request, $businessListing);
+
+        $validated = $request->validate([
+            'enabled' => ['required', 'boolean'],
+        ]);
+
+        $businessListing->forceFill(['chat_enabled' => (bool) $validated['enabled']])->save();
+
+        return response()->json(['listing' => $businessListing->fresh()->toOwnerPayload()]);
     }
 
     public function destroy(Request $request, BusinessListing $businessListing): JsonResponse

@@ -2,13 +2,23 @@ import { DEFAULT_LANGUAGE, type AppLanguageCode } from './languages';
 import { isScreenStringKey, screenString, type ScreenStringKey } from './screenStrings';
 import { settingsString, type SettingsStringKey } from './settingsStrings';
 import { chatString, type ChatStringKey } from './chatStrings';
+import { businessString, type BusinessStringKey } from './businessStrings';
+import { catalogString, type CatalogStringKey } from './catalogStrings';
 
 /**
  * Every key `t()` accepts: this file's keys, the settings keys in
  * settingsStrings.ts (2-03 batch A), the screen keys in screenStrings.ts
- * (2-03 batch B) and the chat keys in chatStrings.ts (2-03 batch C).
+ * (2-03 batch B), the chat keys in chatStrings.ts (2-03 batch C) and the
+ * Gocha Business keys in businessStrings.ts (Phase 3) and the catalog keys in
+ * catalogStrings.ts (3-09).
  */
-export type StringKey = CoreStringKey | SettingsStringKey | ScreenStringKey | ChatStringKey;
+export type StringKey =
+  | CoreStringKey
+  | SettingsStringKey
+  | ScreenStringKey
+  | ChatStringKey
+  | BusinessStringKey
+  | CatalogStringKey;
 
 type CoreStringKey =
   | 'tabs.chats'
@@ -1311,6 +1321,14 @@ export function translate(language: string, key: StringKey): string {
   const chat = chatString(language, key);
   if (chat !== null) {
     return chat;
+  }
+  const business = businessString(language, key);
+  if (business !== null) {
+    return business;
+  }
+  const catalog = catalogString(language, key);
+  if (catalog !== null) {
+    return catalog;
   }
   const coreKey = key as CoreStringKey;
   const dict = DICTIONARIES[language as AppLanguageCode] ?? en;

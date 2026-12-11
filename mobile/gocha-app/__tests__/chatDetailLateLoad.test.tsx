@@ -75,7 +75,7 @@ const chat = {
   blocked: false,
   isGroup: false,
   isBroadcast: false,
-  isOrderAssistant: false,
+  isGochaAi: false,
   groupCount: 0,
 };
 

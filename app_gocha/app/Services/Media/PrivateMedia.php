@@ -38,6 +38,8 @@ class PrivateMedia
         'png' => 'image/png',
         'gif' => 'image/gif',
         'webp' => 'image/webp',
+        'heic' => 'image/heic',
+        'heif' => 'image/heif',
         'bmp' => 'image/bmp',
         'svg' => 'image/svg+xml',
         'm4a' => 'audio/mp4',

@@ -33,11 +33,17 @@ export function Switch({ style, ...props }: SwitchProps) {
   const webDirection = web
     ? ({ direction: 'ltr', transform: rtl ? [{ scaleX: -1 }] : undefined } as object)
     : null;
+  // Since 2-07 `DirectionScope.web` gives react-native-web an RTL context, and
+  // the web switch places its thumb with `marginStart` / `insetInlineStart`,
+  // which then resolve to the right and push the "on" thumb out of the track.
+  // `dir="ltr"` (passed through to the switch's root View) keeps the inside LTR.
+  const webDir = web ? ({ dir: 'ltr' } as object) : null;
 
   return (
     <RNSwitch
       {...props}
       {...webColors}
+      {...webDir}
       style={[webDirection, style]}
       trackColor={{ false: colors.border, true: colors.primary }}
       thumbColor={colors.onPrimary}

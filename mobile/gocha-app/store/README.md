@@ -24,18 +24,20 @@ store/
   google-play/
     listing/en-US/          # Play Console text fields
     graphics/               # 512 icon, 1024x500 feature graphic
-    screenshots/phone/      # Phone screenshots (1080x1920 or larger)
+    screenshots/phone/      # Phone screenshots, 1080x1920 (9:16)
   apple-app-store/
     metadata/en-US/         # App Store Connect text fields
     graphics/               # 1024 App Store icon
-    screenshots/iphone-6.7/ # 1290x2796 screenshots
+    screenshots/iphone-6.9/ # 1320x2868 (the size App Store Connect asks for)
+    screenshots/iphone-6.7/ # 1290x2796
+    screenshots/iphone-6.3/ # 1206x2622
   privacy/                  # App Privacy + Data safety answer sheets (update when push, phone sign-in or calls ship)
   calls-declarations.md     # Calls: background modes, Play foreground service + full-screen intent, review notes, export compliance
 fastlane/                   # Optional upload automation
 scripts/
-  generate-store-assets.sh  # Regenerate icons + store graphics from Logo.jpeg
+  generate-store-assets.sh  # Regenerate launcher and store icons from Logo.jpeg
   build-android-release.sh  # Build signed AAB
-  capture-store-screenshots.mjs
+  capture-store-screenshots.mjs  # Screenshots + Play feature graphic
 ```
 
 ## Regenerate icons and graphics
@@ -46,7 +48,7 @@ From `mobile/gocha-app/`:
 ./scripts/generate-store-assets.sh
 ```
 
-Source logo: `assets/branding/Logo.jpeg`.
+Source logo: `assets/branding/Logo.jpeg`. The script needs ImageMagick and bash 4. It does not draw the Play feature graphic; `capture-store-screenshots.mjs` does (brand blue `#1B00D8`, logo, name, the App Store subtitle).
 
 ## Android release (Google Play)
 
@@ -78,19 +80,40 @@ Requires macOS with Xcode 16+ and an Apple Developer account.
    Or use `fastlane ios release` after configuring `fastlane/Appfile`.
 5. Upload metadata from `store/apple-app-store/metadata/en-US/`.
 6. Upload `store/apple-app-store/graphics/app-icon-1024.png` if not embedded from Xcode.
-7. Upload 6.7" screenshots from `store/apple-app-store/screenshots/iphone-6.7/`.
+7. Upload 6.9" screenshots from `store/apple-app-store/screenshots/iphone-6.9/` (Apple scales them for smaller iPhones; the 6.7" and 6.3" sets are there if a size is asked for).
 8. Complete App Privacy details using `store/privacy/app-privacy-details.md`. Keep it in step with `ios/GochaApp/PrivacyInfo.xcprivacy`.
 
 ## Screenshots
 
-Capture fresh screenshots from production or a local web build:
+Six screens, light mode, English, in the same order in every set:
 
-```bash
-npm run build:web
-node scripts/capture-store-screenshots.mjs
-```
+| File | Screen |
+| --- | --- |
+| `01-chats` | Chat list (unread badges, status rings) |
+| `02-group-posts` | Group chat with poll, giveaway and community ride cards |
+| `03-catch-up` | Catch Up briefing |
+| `04-discover` | Discover, Around Me groups |
+| `05-status` | A text status |
+| `06-profile-card` | A shared profile card page |
 
-Replace placeholders before final submission if flows change.
+| Set | Folder | Pixels |
+| --- | --- | --- |
+| Google Play phone | `google-play/screenshots/phone/` | 1080x1920 |
+| iPhone 6.9" | `apple-app-store/screenshots/iphone-6.9/` | 1320x2868 |
+| iPhone 6.7" | `apple-app-store/screenshots/iphone-6.7/` | 1290x2796 |
+| iPhone 6.3" | `apple-app-store/screenshots/iphone-6.3/` | 1206x2622 |
+
+`screenshots-manifest.json` records the last run. Play needs the long side at most twice the short side, so the Play set is 9:16, not a tall iPhone shape.
+
+They are shot from the local web build (the same UI as the apps) against a local API with fictional demo data. Nobody and no business in them is real.
+
+1. In `app_gocha/`, use a throwaway `.env` with no real secrets: copy `.env.example`, set `DB_CONNECTION=sqlite` and `DB_DATABASE` to an empty file, `APP_URL=http://127.0.0.1:8000`, run `php artisan key:generate` and `php artisan storage:link`.
+2. `php artisan migrate:fresh --seed --seeder=StoreScreenshotSeeder` (refuses to run outside `local`/`testing`). It writes the demo sign-in to `storage/app/store-demo/session.json`.
+3. `php artisan serve --port=8000`
+4. In `mobile/gocha-app/`: `npm run build:web`, then `npm run capture:store-screenshots`. Playwright with Chromium must be installed, or set `GOCHA_PLAYWRIGHT` to a `playwright-core` folder. `GOCHA_SHOTS_ONLY=02-group-posts` and `GOCHA_DEVICES_ONLY=iphone-6.9` re-shoot a part; `GOCHA_SHOTS_ONLY=feature-graphic` redraws only the feature graphic (a full run draws it too).
+5. Look at every image, then delete the throwaway `.env` and database.
+
+The script freezes the browser clock at the seeded time (UTC), stops read receipts and status views so every set shows the same state, and hides the web-only Calls tab: calls are off and the native apps have no Calls tab. Do not add screens for features that are off or not built (calls, voice-note transcription, Rydit rides, payments). Change the seeder and the `SCREENS` list in the script together.
 
 ## Version bumps
 

@@ -95,6 +95,13 @@ return [
         'concurrency' => 25,
     ],
 
+    // Chat with a business (3-02). Only a new business conversation counts;
+    // reopening an existing one is free.
+    'business_chat' => [
+        'new_per_hour' => (int) env('GOCHA_BUSINESS_CHAT_NEW_PER_HOUR', 10),
+        'new_per_day' => (int) env('GOCHA_BUSINESS_CHAT_NEW_PER_DAY', 30),
+    ],
+
     // Voice and video calls (docs/design/calls-backend.md). Off until the call client ships.
     'calls' => [
         // Kill switch: false makes every call endpoint answer 404 CALLS_DISABLED, except

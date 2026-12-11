@@ -1,9 +1,4 @@
-import {
-  ORDER_ASSISTANT_CHAT_ID,
-  ORDER_ASSISTANT_DEFAULT_NAME,
-} from './orderAssistant';
-import type { ChatMessage, ChatRecord } from './types';
-
+/** Sticker packs and the emoji grid for the chat pickers. */
 export const STICKER_PACKS = [
   {
     id: 'gotcha',
@@ -44,43 +39,3 @@ export const EMOJI_GRID = [
   '🍕', '☕', '🍺', '🌮', '🍣', '🍩', '🍦', '🥤',
   '🐶', '🐱', '🦊', '🐸', '🦄', '🐼', '🐧', '🦋',
 ];
-
-export function createOrderAssistantChat(): ChatRecord {
-  return {
-    id: ORDER_ASSISTANT_CHAT_ID,
-    name: ORDER_ASSISTANT_DEFAULT_NAME,
-    avatarLabel: 'GA',
-    avatarColor: '#5b42f3',
-    preview: 'Ask me anything. I am here to help.',
-    dateLabel: 'Today',
-    lastActivityAt: Date.now() + 1000,
-    unreadCount: 0,
-    pinned: true,
-    archived: false,
-    muted: false,
-    blocked: false,
-    locked: false,
-    hidden: false,
-    favorite: false,
-    markedUnread: false,
-    isGroup: false,
-    isBusiness: false,
-    isOrderAssistant: true,
-    isSecret: false,
-    listIds: [],
-    labelIds: [],
-  };
-}
-
-export function createOrderAssistantMessages(): ChatMessage[] {
-  return [
-    {
-      id: 'welcome',
-      type: 'text',
-      text:
-        'Hi. I am Gocha AI. Ask me questions, get help planning, writing, or finding local options.',
-      sentAt: 'Now',
-      isOutgoing: false,
-    },
-  ];
-}

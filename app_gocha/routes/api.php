@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\AuthTokenController;
 use App\Services\Auth\ReviewLoginService;
 use App\Http\Controllers\Api\BusinessListingController;
 use App\Http\Controllers\Api\BusinessWebsiteReadController;
+use App\Http\Controllers\Api\CatalogController;
 use App\Http\Controllers\Api\CallController;
 use App\Http\Controllers\Api\CallWebhookController;
 use App\Http\Controllers\Api\CatchUpController;
@@ -90,6 +91,8 @@ Route::get('/businesses/industries', [BusinessListingController::class, 'industr
 Route::get('/businesses/mine', [BusinessListingController::class, 'mine'])
     ->middleware('auth:sanctum');
 Route::get('/businesses/{slug}', [BusinessListingController::class, 'show']);
+// Catalog (3-09): available items of an approved business; {business} is the slug or id.
+Route::get('/businesses/{business}/catalog', [CatalogController::class, 'showPublic']);
 Route::get('/c/{slug}', [ProfileCardController::class, 'showPublic'])
     ->where('slug', '[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*');
 
@@ -242,11 +245,28 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/businesses/mine/{businessListing}/cover', [BusinessListingController::class, 'uploadCover']);
     Route::post('/businesses/mine/{businessListing}/logo', [BusinessListingController::class, 'uploadLogo']);
     Route::post('/businesses/mine/{businessListing}/sync-reviews', [BusinessListingController::class, 'syncReviews']);
+    Route::post('/businesses/mine/{businessListing}/chat', [BusinessListingController::class, 'setChat']);
     Route::delete('/businesses/mine/{businessListing}', [BusinessListingController::class, 'destroy']);
     // Safe website reader (3-04). Owner only; per-business and per-user limits are in the service.
     Route::post('/businesses/mine/{businessListing}/website-read', [BusinessWebsiteReadController::class, 'store']);
     Route::get('/businesses/mine/{businessListing}/website-read', [BusinessWebsiteReadController::class, 'latest']);
     Route::get('/businesses/mine/{businessListing}/website-read/{websiteRead}', [BusinessWebsiteReadController::class, 'show']);
+    // Chat with a business (3-02). New threads have their own hourly/daily cap in BusinessChatService.
+    Route::post('/businesses/{businessListing}/conversation', [ConversationController::class, 'startBusiness'])
+        ->whereNumber('businessListing')
+        ->middleware('throttle:30,1');
+
+    // Catalog (3-09, docs/design/catalog.md): owner only (BusinessListingPolicy::manageCatalog).
+    Route::prefix('/businesses/mine/{businessListing}/catalog')->whereNumber('businessListing')->group(function () {
+        Route::get('/', [CatalogController::class, 'index']);
+        Route::post('/', [CatalogController::class, 'store']);
+        Route::post('/reorder', [CatalogController::class, 'reorder']);
+        Route::put('/{catalogItem}', [CatalogController::class, 'update'])->whereNumber('catalogItem');
+        Route::post('/{catalogItem}/availability', [CatalogController::class, 'availability'])->whereNumber('catalogItem');
+        Route::post('/{catalogItem}/photo', [CatalogController::class, 'uploadPhoto'])->whereNumber('catalogItem');
+        Route::delete('/{catalogItem}/photo', [CatalogController::class, 'removePhoto'])->whereNumber('catalogItem');
+        Route::delete('/{catalogItem}', [CatalogController::class, 'destroy'])->whereNumber('catalogItem');
+    });
 
     Route::get('/groups/mine', [CommunityGroupController::class, 'mine']);
     Route::post('/groups', [CommunityGroupController::class, 'store']);
