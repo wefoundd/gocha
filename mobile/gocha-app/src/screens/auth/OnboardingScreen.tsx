@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { fetchAppMeta, type AccountChannel } from '../../api/client';
 import { formatApiError } from '../../api/formatApiError';
@@ -10,7 +10,7 @@ import { MEDIA_PICKING_SUPPORTED, pickImage, toUploadFile } from '../../chat/pic
 import { AuthLayout } from '../../components/auth/AuthLayout';
 import { RecaptchaLegalNote } from '../../components/auth/RecaptchaLegalNote';
 import { RecaptchaSlot } from '../../components/auth/RecaptchaSlot';
-import { Avatar, Banner, Button, ListRow, TextField } from '../../components/ui';
+import { Avatar, Banner, Button, ListRow, Switch, TextField } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
@@ -255,7 +255,6 @@ export function OnboardingScreen() {
             <Switch
               value={discoverable}
               onValueChange={setDiscoverable}
-              trackColor={{ false: colors.border, true: colors.primary }}
               accessibilityLabel={t('onboarding.discoverable')}
             />
           }

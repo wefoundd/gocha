@@ -40,7 +40,7 @@ export function BusinessDetailScreen() {
         backLabel={t('common.back')}
       />
 
-      <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }}>
+      <ScrollView contentContainerStyle={[styles.column, { padding: spacing.lg, gap: spacing.md }]}>
         {/* The listing's own colour stands in for a cover photo (mock data). */}
         <View
           style={[styles.hero, { backgroundColor: business.imageColor, borderRadius: radii.card }]}
@@ -114,6 +114,8 @@ export function BusinessDetailScreen() {
 }
 
 const styles = StyleSheet.create({
+  // Readable width on a wide web window.
+  column: { width: '100%', maxWidth: 720, alignSelf: 'center' },
   hero: { width: '100%', aspectRatio: 3 },
   metaRow: { flexDirection: 'row', flexWrap: 'wrap' },
   row: { flexDirection: 'row', alignItems: 'center' },

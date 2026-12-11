@@ -1,10 +1,10 @@
 import { useState, type ReactNode } from 'react';
-import { Linking, Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { formatApiError } from '../../api/formatApiError';
 import { AuthLayout } from '../../components/auth/AuthLayout';
-import { Banner, Button, ListRow } from '../../components/ui';
+import { Banner, Button, ListRow, Switch } from '../../components/ui';
 import { LEGAL_URLS } from '../../config/api';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../i18n/LanguageContext';
@@ -120,7 +120,6 @@ export function ConsentScreen() {
                 <Switch
                   value={aiEnabled}
                   onValueChange={setAiEnabled}
-                  trackColor={{ false: colors.border, true: colors.primary }}
                   accessibilityLabel={t('consent.allowAi')}
                 />
               }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Image, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MEDIA_PICKING_SUPPORTED, pickImage as pickImageMedia, toUploadFile } from '../../chat/pickMedia';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation, useRoute } from '@react-navigation/native';
@@ -21,7 +21,7 @@ import {
 } from '../../api/client';
 import { IndustryPicker } from '../../components/business/IndustryPicker';
 import { ScreenContainer } from '../../components/app/ScreenContainer';
-import { Banner, Button, ListRow, ScreenHeader, TextField } from '../../components/ui';
+import { Banner, Button, ListRow, ScreenHeader, Switch, TextField } from '../../components/ui';
 import { AddressAutocompleteField } from '../../components/places/AddressAutocompleteField';
 import { isSelectedPlace } from '../../places/addressPlaces';
 import { formatApiError } from '../../api/formatApiError';
@@ -440,7 +440,6 @@ export function BusinessListingFormScreen() {
               right={
                 <Switch
                   value={noPhysicalAddress}
-                  trackColor={{ false: colors.border, true: colors.primary }}
                   accessibilityLabel={t('businessForm.noPhysicalAddress')}
                   onValueChange={(value) => {
                     if (!readOnly) {

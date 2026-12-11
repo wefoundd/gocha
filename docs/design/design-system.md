@@ -59,6 +59,7 @@ The older `spacing.screen/section/stack`, `typography.*` sizes, `radius` and `sh
 | `ScreenHeader` | Top bar inside `ScreenContainer`. iOS centres the title. |
 | `Sheet` | Bottom sheet for a short task or choice. |
 | `TextField` | Labelled input with helper or error text. |
+| `Switch` | On/off in a `ListRow` `right` slot: primary track, white thumb on every platform (2-03). Always an `accessibilityLabel`. |
 | `Avatar` | `name` (initials + spoken label), `uri`, `size` small/medium/large. Falls back to initials when the photo is missing, SVG or broken. `decorative` when the row already says the name. |
 | `Badge` | `count` (`max` 99 → `99+`) or `dot`; tone `alert` (unread), `primary`, `neutral` (muted). Hidden at 0. Give `accessibilityLabel` or it is silent. |
 | `Chip` | Filter / choice (`selected`, announces it) or input chip (`onRemove` + `removeLabel`). 32 high, 44 touch. |
