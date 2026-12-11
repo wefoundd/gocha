@@ -32,6 +32,12 @@ class NullMediaProvider implements CallMediaProvider
 
     public function removeParticipant(string $room, string $identity): void {}
 
+    /** No media, so nobody can say who is in the room. */
+    public function roomPresence(string $room): ?CallRoomPresence
+    {
+        return null;
+    }
+
     public function parseWebhook(string $body, ?string $authorization): CallWebhookEvent
     {
         throw new InvalidCallWebhook('no call provider is configured');

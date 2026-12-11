@@ -4,6 +4,7 @@ namespace App\Services\Calls;
 
 use Firebase\JWT\JWT;
 use Firebase\JWT\Key;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
@@ -89,17 +90,91 @@ class LiveKitMediaProvider implements CallMediaProvider
 
     public function removeParticipant(string $room, string $identity): void
     {
-        $this->roomService('RemoveParticipant', ['room' => $room, 'identity' => $identity], ['room' => $room, 'roomAdmin' => true]);
+        $response = $this->send('RemoveParticipant', ['room' => $room, 'identity' => $identity], ['room' => $room, 'roomAdmin' => true]);
+
+        // "participant not found" (or no room): they already left, which is what we wanted.
+        if ($response !== null && ! $response->successful() && ! self::isNotFound($response)) {
+            Log::warning('gocha.calls.livekit_api_failed', ['method' => 'RemoveParticipant', 'status' => $response->status()]);
+        }
+    }
+
+    public function roomPresence(string $room): ?CallRoomPresence
+    {
+        $response = $this->send('ListParticipants', ['room' => $room], ['room' => $room, 'roomAdmin' => true]);
+        if ($response === null) {
+            return null;
+        }
+
+        // Only LiveKit's own "no such room" answer counts; any other failure says nothing.
+        if (self::isNotFound($response)) {
+            return new CallRoomPresence(false);
+        }
+
+        if (! $response->successful()) {
+            Log::warning('gocha.calls.livekit_api_failed', ['method' => 'ListParticipants', 'status' => $response->status()]);
+
+            return null;
+        }
+
+        // Protobuf JSON leaves out an empty list: `{}` is an empty room.
+        $data = $response->json();
+        $list = is_array($data) ? ($data['participants'] ?? []) : null;
+        if (! is_array($list)) {
+            return null;
+        }
+
+        $participants = [];
+        foreach ($list as $participant) {
+            $identity = is_array($participant) ? ($participant['identity'] ?? null) : null;
+            $state = $participant['state'] ?? null;
+            // DISCONNECTED (3) is on its way out of the room.
+            if (! is_string($identity) || $identity === '' || $state === 'DISCONNECTED' || $state === 3) {
+                continue;
+            }
+            $sid = $participant['sid'] ?? null;
+            $participants[$identity] = is_string($sid) ? $sid : '';
+        }
+
+        return new CallRoomPresence(true, $participants);
+    }
+
+    /** Twirp's `not_found` error: the room or the participant does not exist. */
+    private static function isNotFound(Response $response): bool
+    {
+        return $response->status() === 404 && $response->json('code') === 'not_found';
     }
 
     /**
-     * POST {https url}/twirp/livekit.RoomService/{method}. Short timeouts: these
-     * run inside call requests and webhooks, which must answer fast.
+     * Call a RoomService method; any non-success is logged.
      *
      * @param  array<string, mixed>  $body
      * @param  array<string, mixed>  $grant
      */
     private function roomService(string $method, array $body, array $grant): bool
+    {
+        $response = $this->send($method, $body, $grant);
+        if ($response === null) {
+            return false;
+        }
+
+        if ($response->successful()) {
+            return true;
+        }
+
+        Log::warning('gocha.calls.livekit_api_failed', ['method' => $method, 'status' => $response->status()]);
+
+        return false;
+    }
+
+    /**
+     * POST {https url}/twirp/livekit.RoomService/{method}. Short timeouts: these
+     * run inside call requests, webhooks and the sweep, which must answer fast.
+     * Null (logged) when the request itself failed.
+     *
+     * @param  array<string, mixed>  $body
+     * @param  array<string, mixed>  $grant
+     */
+    private function send(string $method, array $body, array $grant): ?Response
     {
         try {
             $token = JWT::encode([
@@ -110,22 +185,17 @@ class LiveKitMediaProvider implements CallMediaProvider
             ], $this->apiSecret, 'HS256');
 
             $base = (string) preg_replace(['#^wss://#i', '#^ws://#i'], ['https://', 'http://'], rtrim($this->url, '/'));
-            $response = Http::withToken($token)
+
+            return Http::withToken($token)
                 ->acceptJson()
                 ->connectTimeout(2)
                 ->timeout(3)
                 ->post($base.'/twirp/livekit.RoomService/'.$method, $body);
-
-            if ($response->successful()) {
-                return true;
-            }
-
-            Log::warning('gocha.calls.livekit_api_failed', ['method' => $method, 'status' => $response->status()]);
         } catch (Throwable $e) {
             Log::warning('gocha.calls.livekit_api_failed', ['method' => $method, 'error' => class_basename($e)]);
         }
 
-        return false;
+        return null;
     }
 
     public function parseWebhook(string $body, ?string $authorization): CallWebhookEvent

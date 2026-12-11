@@ -18,6 +18,7 @@ use App\Support\ConversationType;
 use Closure;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Throwable;
@@ -52,7 +53,7 @@ class CallService
 
     public static function maxGroupParticipants(): int
     {
-        return max(2, (int) config('gocha.calls.max_group_participants', 32));
+        return max(2, (int) config('gocha.calls.max_group_participants', 8));
     }
 
     /** How long a participant whose connection dropped has to come back before they count as gone. */
@@ -597,10 +598,13 @@ class CallService
      * Run the ring timeouts that are due and close stale calls. The safety net
      * behind the delayed job (`gocha:calls-sweep`, every minute).
      *
-     * @return array{expired: int, stale: int, dropped: int}
+     * @return array{expired: int, stale: int, dropped: int, reconciled: int}
      */
     public function sweep(): array
     {
+        // First, so a drop it confirms is ended below and a return it sees cancels one.
+        $reconciled = $this->reconcile();
+
         $droppedRows = CallParticipant::query()
             ->where('state', CallParticipantState::ACCEPTED)
             ->where('provider_left_at', '<=', now()->subSeconds(self::reconnectGraceSeconds()))
@@ -635,7 +639,138 @@ class CallService
             $stale += $this->endStale((int) $callId) ? 1 : 0;
         }
 
-        return ['expired' => $expired, 'stale' => $stale, 'dropped' => $dropped];
+        return ['expired' => $expired, 'stale' => $stale, 'dropped' => $dropped, 'reconciled' => $reconciled];
+    }
+
+    /**
+     * Catch up with webhooks the provider dropped (it drops them when this API
+     * is slow). For each call answered a while ago, ask the provider who is in
+     * its room:
+     *
+     * - no such room: the room closed, the call ends (`room_finished`);
+     * - an accepted participant who is in the room: a lost join, recorded, and a
+     *   pending drop is cancelled;
+     * - one who is not: their drop starts now (`provider_left_at`), and the
+     *   dropped-participant step ends it once the grace is over. Seen again in
+     *   the room before that, it is cancelled. So it takes two polls a sweep
+     *   apart to take someone out;
+     * - an empty room whose every participant was already gone for longer than
+     *   the grace: the call ends (`room_finished`).
+     *
+     * A provider that cannot answer changes nothing, and after a few failures in
+     * a row the rest waits for the next run.
+     *
+     * @return int calls and participants changed
+     */
+    public function reconcile(): int
+    {
+        if ($this->media->name() !== LiveKitMediaProvider::NAME) {
+            return 0;
+        }
+
+        $calls = Call::query()
+            ->where('state', CallState::ACTIVE)
+            ->where('answered_at', '<=', now()->subSeconds(self::reconcileAfterSeconds()))
+            ->inRandomOrder()
+            ->limit(max(1, (int) config('gocha.calls.reconcile_per_run', 100)))
+            ->get(['id', 'room_name']);
+
+        $changed = 0;
+        $failures = 0;
+        foreach ($calls as $call) {
+            $polledAt = now();
+            $presence = $this->media->roomPresence((string) $call->room_name);
+            if ($presence === null) {
+                if (++$failures >= 3) {
+                    break;
+                }
+
+                continue;
+            }
+            $failures = 0;
+
+            try {
+                $changed += $this->reconcileCall((int) $call->id, $presence, $polledAt);
+            } catch (Throwable $e) {
+                // One call must never stop the sweep.
+                report($e);
+            }
+        }
+
+        return $changed;
+    }
+
+    private static function reconcileAfterSeconds(): int
+    {
+        return max(30, (int) config('gocha.calls.reconcile_after_seconds', 120));
+    }
+
+    private function reconcileCall(int $callId, CallRoomPresence $presence, Carbon $polledAt): int
+    {
+        return $this->transaction(function () use ($callId, $presence, $polledAt) {
+            $call = Call::query()->whereKey($callId)->lockForUpdate()->first();
+            if ($call === null || $call->state !== CallState::ACTIVE) {
+                return 0;
+            }
+
+            if (! $presence->roomExists) {
+                $this->close($call, CallEndReason::ROOM_FINISHED);
+
+                return 1;
+            }
+
+            $grace = self::reconnectGraceSeconds();
+            $rows = CallParticipant::query()
+                ->where('call_id', $call->id)
+                ->where('state', CallParticipantState::ACCEPTED)
+                ->get();
+
+            $goneLongEnough = $rows->isNotEmpty() && $presence->participants === [] && $rows->every(
+                fn (CallParticipant $row) => $row->provider_left_at !== null
+                    && $row->provider_left_at->lte($polledAt->copy()->subSeconds($grace)),
+            );
+            if ($goneLongEnough) {
+                $this->close($call, CallEndReason::ROOM_FINISHED);
+
+                return 1;
+            }
+
+            $changed = 0;
+            foreach ($rows as $row) {
+                // A webhook or an accept touched this row after the poll: it knows better.
+                if ($row->updated_at !== null && $row->updated_at->gte($polledAt->copy()->startOfSecond())) {
+                    continue;
+                }
+
+                $sid = $presence->participants[(string) $row->user_id] ?? null;
+                if ($sid !== null) {
+                    $update = [];
+                    if ($sid !== '' && $row->provider_session_id !== $sid) {
+                        $update['provider_session_id'] = $sid;
+                    }
+                    if ($row->provider_left_at !== null) {
+                        $update['provider_left_at'] = null;
+                    }
+                    if ($update !== []) {
+                        $row->forceFill($update)->save();
+                        $changed++;
+                    }
+
+                    continue;
+                }
+
+                // Not in the room. Someone who answered moments ago may still be connecting.
+                if ($row->provider_left_at !== null
+                    || ($row->joined_at !== null && $row->joined_at->gt($polledAt->copy()->subSeconds(self::reconcileAfterSeconds())))) {
+                    continue;
+                }
+
+                $row->forceFill(['provider_left_at' => $polledAt])->save();
+                $changed++;
+            }
+
+            return $changed;
+        });
     }
 
     /**

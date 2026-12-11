@@ -32,9 +32,10 @@ A provider that is named but not fully configured falls back to `null` and logs
 `gocha.calls.livekit_refused`.
 
 Fixed values in `config/gocha.php` (`calls`): ring timeout 45 s, join token 60 s, reconnect grace 15 s,
-a call still open after 12 h is closed (4 h with the `null` provider, see section 8), at most 32 in a
+a call still open after 12 h is closed (4 h with the `null` provider, see section 8), at most 8 in a
 group call that starts: the caller plus the members who are actually rung (hidden and busy members do not
-count; placeholder until the 1B-10 load test), 10 call starts, 120 call actions and 120 call reads a
+count; 8 from the 1B-10 load test, Q6, see `calls-load.md`), the sweep checks calls answered 2 min ago or more
+against the provider, at most 100 a run (section 8), 10 call starts, 120 call actions and 120 call reads a
 minute per user, 6000 webhooks a minute per address (the signature is the real gate; a low limit would
 drop events that end calls).
 
@@ -231,9 +232,10 @@ LiveKit needs no SDK on the server. Both directions are HS256 JWTs made with the
   timeout + 15 s. If it fails, the first join opens the room with LiveKit's defaults. A call that ends
   calls `deleteRoom`.
 - Room calls use the RoomService Twirp API, `POST {LIVEKIT_URL with wss→https}/twirp/livekit.RoomService/
-  CreateRoom|DeleteRoom|RemoveParticipant`, with a 60 s admin token made on the server (`roomCreate`, or
+  CreateRoom|DeleteRoom|RemoveParticipant|ListParticipants`, with a 60 s admin token made on the server (`roomCreate`, or
   `roomAdmin` for that one room) that never leaves it. Timeouts 2 s connect, 3 s total; a failure is
-  logged as `gocha.calls.livekit_api_failed` and changes nothing in our state.
+  logged as `gocha.calls.livekit_api_failed` and changes nothing in our state. A `RemoveParticipant` answered
+  404 `not_found` (they already left) is success and is not logged.
 
 `POST /api/calls/webhook/{provider}` (no session; 404 for any name except the configured provider; open
 while calls are switched off, so ending events still land):
@@ -276,6 +278,23 @@ same API key.
   safety net for a lost job and the only timeout while the queue is `sync` (there the job runs at once,
   finds the call not due and does nothing). With only the sweep a ring can last up to about 105 s and a
   drop about 75 s.
+- **Reconcile (lost webhooks).** LiveKit drops webhooks when this API is slow (1B-10: 273 of 499 in the
+  group runs). So each sweep, before the steps above and only with the LiveKit provider, asks
+  `ListParticipants` for every `active` call answered at least `reconcile_after_seconds` (120) ago, at
+  most `reconcile_per_run` (100) calls in random order:
+  - LiveKit answers 404 `not_found` (no such room): the call ends, reason `room_finished`.
+  - An accepted participant who is in the room: their session id is recorded and a pending drop
+    (`provider_left_at`) is cleared (a lost `participant_joined`).
+  - One who is not, and answered more than 120 s ago: `provider_left_at` is set to the poll time. The
+    dropped-participant step ends it once the grace is over, which in practice is the next sweep, after
+    a second poll that did not see them come back. They leave through `leaveLocked` (a 1:1 call ends
+    `hangup`, a group call goes on and they are removed from the room). No job is queued for this.
+  - The room exists but is empty and every accepted participant was already gone for longer than the
+    grace: the call ends, reason `room_finished`.
+  - A row touched after the poll started (a webhook, an accept) is left alone that run.
+  - Any other answer (an error, a timeout, a 404 that is not LiveKit's `not_found`, a body that is not
+    JSON) changes nothing; after three failures in a row the rest of the calls wait for the next run.
+    One call that throws is reported and never stops the sweep. Tests: `CallReconcileTest`.
 - **Gate: calls must not be switched on before the queue worker runs** (the same gate as Reverb and
   push). Without it the ring timeout and the reconnect grace depend on the minute sweep alone.
 - With the `null` provider there is no media and no webhook, so nothing ever says that someone left.
@@ -320,7 +339,7 @@ after commit with the callees that are rung. Today it only writes the log line
   plus the members rung) and, since 1B-06, again on accept: a group call that already has that many
   `accepted` participants refuses one more joiner with `422 CALL_GROUP_TOO_LARGE` ("This call is full."),
   so late joiners and members added after the start cannot pass the room's provider cap. Not built:
-  `canPublish: false` tokens for listeners.
+  `canPublish: false` tokens for listeners. Since 1B-10 the cap is 8 (`calls-load.md`, Q6).
 - **Removing someone from a group call** (a removal from the group, an admin kick, a block inside the
   group): it must go through `CallService::leaveLocked` under the call lock, so the state, the live
   column and the events stay right, and then call `removeParticipant` after commit, so their media
@@ -413,7 +432,7 @@ keeps old builds out.
 - Reconnects: the 1B-01 spike measured that LiveKit sends `participant_left` then `participant_joined`
   with a new `sid`; the sid check and the 15 s grace are built on that. Not yet run end to end against
   this server.
-- The RoomService calls (create, delete, remove) are tested against `Http::fake` only, not a LiveKit
+- The RoomService calls (create, delete, remove, list participants) are tested against `Http::fake` only, not a LiveKit
   server.
 - Encryption (section 12): ran web ↔ web only (headless Chromium, 1:1 and a 3-person group, local
   LiveKit 1.14). Not run with this server and this app: Android, iOS, Safari, Firefox, LiveKit Cloud. The

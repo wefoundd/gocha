@@ -11,6 +11,16 @@ import {
   type RemoteMedia,
 } from './types';
 import { isUsableCallE2ee, type CallE2ee, type CallKind } from '../types';
+import {
+  AUDIO_ONLY_AFTER_MS,
+  INITIAL_VIDEO_BACKOFF,
+  STATS_INTERVAL_MS,
+  intervalLoss,
+  linkPoor,
+  nextStatsPoor,
+  nextVideoBackoff,
+  type AudioCounters,
+} from './qualityPolicy';
 
 /**
  * LiveKit room logic shared by web and native. It only takes the
@@ -21,9 +31,7 @@ import { isUsableCallE2ee, type CallE2ee, type CallKind } from '../types';
 
 type LiveKitModule = typeof LiveKit;
 
-/** Group calls: how long a weak connection lasts before incoming video stops, and how long good before it returns. */
-export const AUDIO_ONLY_AFTER_MS = 4_000;
-export const VIDEO_BACK_AFTER_MS = 15_000;
+export { AUDIO_ONLY_AFTER_MS, VIDEO_BACK_AFTER_MS } from './qualityPolicy';
 /** How long encryption may take to report "on" after the room connected, before the call is left. */
 export const E2EE_READY_TIMEOUT_MS = 5_000;
 const E2EE_READY_POLL_MS = 50;
@@ -139,7 +147,7 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
       }
       const teardown = async () => {
         closed = true;
-        stopQualityTimer();
+        stopTimers();
         room.removeAllListeners();
         await room.disconnect().catch(() => undefined);
         await hooks.afterDisconnect().catch(() => undefined);
@@ -217,14 +225,22 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
       /*
        * Group calls on a weak connection: stop receiving video (unsubscribe), keep audio.
        * LiveKit's adaptive stream and dynacast already lower and pause layers; this is the
-       * last step. Poor for AUDIO_ONLY_AFTER_MS turns it on; good for VIDEO_BACK_AFTER_MS
-       * turns it off again.
+       * last step. Poor for AUDIO_ONLY_AFTER_MS turns it on; good for the backoff's wait
+       * (15 s, doubling while it keeps falling back, see qualityPolicy) turns it off again.
        */
       let audioOnly = false;
+      let videoBackoff = INITIAL_VIDEO_BACKOFF;
       let qualityTimer: ReturnType<typeof setTimeout> | null = null;
+      let statsTimer: ReturnType<typeof setInterval> | null = null;
       const stopQualityTimer = () => {
         if (qualityTimer) clearTimeout(qualityTimer);
         qualityTimer = null;
+      };
+      /** Every timer of this room; the room is over. */
+      const stopTimers = () => {
+        stopQualityTimer();
+        if (statsTimer) clearInterval(statsTimer);
+        statsTimer = null;
       };
       const setRemoteVideo = (publication: LiveKit.RemoteTrackPublication) => {
         if (publication.kind === lk.Track.Kind.Video && publication.isDesired === audioOnly) {
@@ -234,6 +250,7 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
       const applyAudioOnly = (on: boolean) => {
         if (closed || audioOnly === on) return;
         audioOnly = on;
+        videoBackoff = nextVideoBackoff(videoBackoff, on ? 'audioOnly' : 'videoBack', Date.now());
         room.remoteParticipants.forEach((participant) => participant.trackPublications.forEach(setRemoteVideo));
         emit({ type: 'audioOnly', on });
       };
@@ -258,8 +275,62 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
             pendingPoor = null;
             applyAudioOnly(poor);
           },
-          poor ? AUDIO_ONLY_AFTER_MS : VIDEO_BACK_AFTER_MS,
+          poor ? AUDIO_ONLY_AFTER_MS : videoBackoff.waitMs,
         );
+      };
+      /*
+       * "Poor connection" also from this client's own audio loss and jitter: LiveKit's
+       * quality stays good at 5-15% loss while NACK repairs video (1B-10 finding 2). Read
+       * from getStats every few seconds, the microphone and up to four remote audio
+       * streams. Only the label uses it; the audio-only fallback stays on LiveKit's quality.
+       */
+      let statsPoor = { poor: false, good: 0 };
+      let statsBusy = false;
+      const lastCounters = new Map<string, AudioCounters>();
+      const counted = (id: string, counters: AudioCounters | null) => {
+        if (!counters) return null;
+        const loss = intervalLoss(lastCounters.get(id), counters);
+        lastCounters.set(id, counters);
+        return loss;
+      };
+      const readAudioStats = async () => {
+        if (closed || statsBusy) return;
+        statsBusy = true;
+        try {
+          const mic = room.localParticipant.getTrackPublication(lk.Track.Source.Microphone)?.track as
+            | LiveKit.LocalAudioTrack
+            | undefined;
+          const remotes: LiveKit.RemoteAudioTrack[] = [];
+          for (const participant of room.remoteParticipants.values()) {
+            const track = participant.getTrackPublication(lk.Track.Source.Microphone)?.track;
+            if (track && remotes.length < 4) remotes.push(track as LiveKit.RemoteAudioTrack);
+          }
+          const [sent, received] = await Promise.all([
+            mic ? mic.getSenderStats().catch(() => undefined) : Promise.resolve(undefined),
+            Promise.all(remotes.map((track) => track.getReceiverStats().catch(() => undefined))),
+          ]);
+          if (closed) return;
+          // Sent counts every packet; lost is the part of them the SFU reports missing.
+          const sentLoss = counted(
+            'mic',
+            sent ? { lost: sent.packetsLost ?? 0, total: sent.packetsSent ?? 0 } : null,
+          );
+          const receivedLoss = received.map((stats, index) => ({
+            loss: counted(
+              remotes[index].sid ?? String(index),
+              stats ? { lost: stats.packetsLost ?? 0, total: (stats.packetsReceived ?? 0) + (stats.packetsLost ?? 0) } : null,
+            ),
+            jitter: stats?.jitter,
+          }));
+          const next = nextStatsPoor(statsPoor, linkPoor({ sent: sentLoss, received: receivedLoss }));
+          const changed = next.poor !== statsPoor.poor;
+          statsPoor = next;
+          if (changed) emitQuality();
+        } catch {
+          // Stats are a hint only; LiveKit's quality still drives the label.
+        } finally {
+          statsBusy = false;
+        }
       };
       const emitQuality = () => {
         if (closed) return;
@@ -268,7 +339,10 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
         const participants: LiveKit.Participant[] = options.group
           ? [room.localParticipant]
           : [room.localParticipant, ...room.remoteParticipants.values()];
-        emit({ type: 'quality', poor: participants.some((p) => bad.includes(p.connectionQuality)) });
+        emit({
+          type: 'quality',
+          poor: statsPoor.poor || participants.some((p) => bad.includes(p.connectionQuality)),
+        });
         watchLocalQuality();
       };
 
@@ -307,7 +381,7 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
         .on(lk.RoomEvent.Disconnected, (reason) => {
           if (closed) return;
           closed = true;
-          stopQualityTimer();
+          stopTimers();
           void hooks.afterDisconnect().catch(() => undefined);
           e2ee?.dispose();
           emit({ type: 'disconnected', reason: mapDisconnect(lk, reason) });
@@ -318,7 +392,7 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
         await room.connect(options.url, options.token);
       } catch (error) {
         closed = true;
-        stopQualityTimer();
+        stopTimers();
         await hooks.afterDisconnect().catch(() => undefined);
         e2ee?.dispose();
         throw error;
@@ -366,6 +440,7 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
       }
       emitVideo();
       emitQuality();
+      if (!closed) statsTimer = setInterval(() => void readAudioStats(), STATS_INTERVAL_MS);
 
       const localCamera = () =>
         room.localParticipant.getTrackPublication(lk.Track.Source.Camera)?.track as
@@ -410,7 +485,7 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
             return;
           }
           closed = true;
-          stopQualityTimer();
+          stopTimers();
           room.removeAllListeners();
           room.remoteParticipants.forEach((participant) =>
             participant.trackPublications.forEach((publication) => {

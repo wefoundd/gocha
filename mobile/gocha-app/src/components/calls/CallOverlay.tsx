@@ -31,6 +31,7 @@ const OUTCOME_TEXT: Record<CallOutcome, StringKey> = {
   updateRequired: 'calls.outcomeUpdateRequired',
   encryptionFailed: 'calls.outcomeEncryptionFailed',
   left: 'calls.outcomeLeft',
+  disconnected: 'calls.outcomeDisconnected',
   tooLarge: 'calls.outcomeTooLarge',
 };
 

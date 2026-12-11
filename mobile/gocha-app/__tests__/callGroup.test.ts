@@ -168,6 +168,38 @@ describe('joining a group call that is going on', () => {
     expect(engine.getSnapshot().session).toMatchObject({ callId: 20, phase: 'joined' });
   });
 
+  test('a long outage that took me out of a call that goes on says disconnected, not ended', async () => {
+    // The room removed us and the server already counts us as left.
+    const api = fakeApi({ get: jest.fn(async () => groupCall({ myState: 'left' })) });
+    const media = fakeMedia();
+    const { engine } = makeEngine(api, media);
+    await engine.join(groupCall(), 'Neighbours');
+    media.options[0].onEvent({ type: 'disconnected', reason: 'closed' });
+    await flush();
+    expect(engine.getSnapshot().session).toMatchObject({ phase: 'ended', outcome: 'disconnected' });
+
+    // The room was lost instead: the fresh token is refused because we are out.
+    jest.useFakeTimers();
+    const notJoined = apiError(409, { code: 'CALL_NOT_JOINED', callId: 20, state: 'active' });
+    const lostApi = fakeApi({ token: jest.fn(async () => Promise.reject(notJoined)) });
+    const lostMedia = fakeMedia();
+    const lost = makeEngine(lostApi, lostMedia).engine;
+    await lost.join(groupCall(), 'Neighbours');
+    lostMedia.options[0].onEvent({ type: 'disconnected', reason: 'lost' });
+    jest.advanceTimersByTime(500);
+    await flush();
+    expect(lost.getSnapshot().session).toMatchObject({ phase: 'ended', outcome: 'disconnected' });
+
+    // The call itself ended meanwhile: that is still "ended".
+    const overApi = fakeApi({ get: jest.fn(async () => groupCall({ state: 'ended', myState: 'left' })) });
+    const overMedia = fakeMedia();
+    const over = makeEngine(overApi, overMedia).engine;
+    await over.join(groupCall(), 'Neighbours');
+    overMedia.options[0].onEvent({ type: 'disconnected', reason: 'closed' });
+    await flush();
+    expect(over.getSnapshot().session).toMatchObject({ phase: 'ended', outcome: 'ended' });
+  });
+
   test('a network failure on join ends it as failed instead of ringing', async () => {
     const api = fakeApi({ accept: jest.fn(async () => Promise.reject(new TypeError('Network request failed'))) });
     const { engine, ringer } = makeEngine(api);
