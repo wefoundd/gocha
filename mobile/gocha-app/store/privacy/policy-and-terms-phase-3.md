@@ -4,8 +4,8 @@
 (https://gocha.ai/terms) live on the marketing site, which is a separate host and not in
 this repository; there are no in-repo drafts to edit. This file lists the facts of the
 `phase/3` build that those pages must cover, and the points only the client and the
-client's lawyer can decide. Checked against `origin/phase/3` at `7ff271f` on 2026-12-12
-and the open PR #107 (3-17 admin pages), marked **(3-17)**.
+client's lawyer can decide. Checked against `origin/phase/3` at `73a8c8e` on 2026-12-12
+(3-17 admin pages merged as #107; **(3-17)** marks what they added).
 
 Markers used below:
 

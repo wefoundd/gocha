@@ -173,8 +173,8 @@ policy.
 
 ## Phase 3 (Gocha Business): answers for the release built from `phase/3`
 
-Checked against `origin/phase/3` at `7ff271f` on 2026-12-12 (3-01 to 3-16 merged,
-3-15 web part only) and the open PR #107 (3-17 admin pages), marked **(3-17)**.
+Checked against `origin/phase/3` at `73a8c8e` on 2026-12-12 (3-01 to 3-17 merged,
+3-15 web part only). **(3-17)** marks what the admin pages added.
 Use this section, together with the Calls section if calls ship in the same
 release, for the first store build from `phase/3`. The release checklist is
 `docs/ops/release-3-18.md`; the policy and terms input is

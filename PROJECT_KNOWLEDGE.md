@@ -2,7 +2,7 @@
 
 Read this before changing code. It describes how the project is built today, the conventions to follow, and the traps that cause regressions.
 
-Snapshot: 2026-12-12, integration branch `phase/3` (it carries Phase 1A, 1B and 2 plus Phase 3 through 3-16 and the 3-15 web part; 3-17 is PR #107; nothing of it is merged into `main` or deployed). The shipped store build is v1.0.1 (iOS build 1, Android versionCode 4). If code and this file disagree, trust the code, then update this file.
+Snapshot: 2026-12-12, integration branch `phase/3` (it carries Phase 1A, 1B and 2 plus Phase 3 through 3-17 and the 3-15 web part; 3-18 docs done, builds and deploy pending; nothing of it is merged into `main` or deployed). The shipped store build is v1.0.1 (iOS build 1, Android versionCode 4). If code and this file disagree, trust the code, then update this file.
 
 **Built but not live.** Phase 1A code is on `phase/1a`, not on `main` and not on the production server. Even after it ships, three parts stay dark until an operator acts: realtime needs the 1A-02 server runtime (queue worker, Reverb, `/ws/` proxy; section 4), push needs the Firebase project, the APNs key and the 1A-10 client, and existing media files need the `gocha:media-make-private` run (`docs/ops/private-media.md`). Section 4 "Phase 1A rollout state" has the full list. Phase 3 adds more parts that stay dark until the owner acts (payments, the website reader, AI extraction, the `/admin` nginx rule): `docs/ops/release-3-18.md`.
 

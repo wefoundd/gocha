@@ -122,8 +122,8 @@ are in `store/calls-declarations.md`.
 
 ## Phase 3 (Gocha Business): answers for the release built from `phase/3`
 
-Checked against `origin/phase/3` at `7ff271f` on 2026-12-12 and the open PR #107
-(3-17 admin pages), marked **(3-17)**. The iOS sheet (`app-privacy-details.md`,
+Checked against `origin/phase/3` at `73a8c8e` on 2026-12-12 (3-17 admin pages
+merged as #107; **(3-17)** marks what they added). The iOS sheet (`app-privacy-details.md`,
 "Phase 3") has the full description of what each feature stores; in short:
 
 - Owners: business listing (now with **phone**, email, opening hours), photos with

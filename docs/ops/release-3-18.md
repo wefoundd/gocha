@@ -1,6 +1,6 @@
 # Phase 3 release checklist (3-18)
 
-Release of Gocha Business: business directory and chat, AI onboarding, photos, catalog, orders and reservations in chat, Stripe payments (switched off), web admin. Checked against `origin/phase/3` at `7ff271f` (after #104 3-14 and #108 3-15 web) on 2026-12-12, plus the open PR #107 (3-17 admin pages), marked **(3-17)** wherever it matters.
+Release of Gocha Business: business directory and chat, AI onboarding, photos, catalog, orders and reservations in chat, Stripe payments (switched off), web admin. Checked against `origin/phase/3` at `73a8c8e` (after #104 3-14, #108 3-15 web and #107 3-17 admin pages) on 2026-12-12. **(3-17)** marks what the admin pages added.
 
 Nothing in this file has been run. Every server, console and store step is the owner's (marked **Owner**). Secrets are named, never valued. Do not read or copy `info.txt`.
 
@@ -24,15 +24,14 @@ Related runbooks, not repeated here: `docs/ops/payments-go-live.md` (Stripe test
 
 ## 1. Before merging `phase/3` into `main`
 
-1. **Owner:** decide whether 3-17 (PR #107) is in this release. Sections 2, 7, 10 and 11 note what changes with it.
-2. CI green on `phase/3` (`php artisan test`, Jest, tsc baseline, MariaDB job).
-3. **Owner:** staging rehearsal with a production copy: `scripts/server/staging-refresh-db.sh`, then `GOCHA_DEPLOY_TARGET=staging GOCHA_DEPLOY_BRANCH=phase/3 GOCHA_SSH_KEY=... ./scripts/deploy-to-contabo.sh` (the script's staging default is still `phase/1a`, so the branch must be given). Staging installs no cron and gets no OpenAI or Stripe key from the deploy, so run the scheduled commands by hand there when testing orders.
-4. **Owner:** a database backup of production right before the deploy (`docs/ops/encryption-at-rest.md` has the backup script; any dump will do).
-5. **Owner:** the store steps in section 11 can be prepared in parallel; submit only after the server is deployed and the smoke checks pass, because review runs against production.
+1. CI green on `phase/3` (`php artisan test`, Jest, tsc baseline, MariaDB job).
+2. **Owner:** staging rehearsal with a production copy: `scripts/server/staging-refresh-db.sh`, then `GOCHA_DEPLOY_TARGET=staging GOCHA_DEPLOY_BRANCH=phase/3 GOCHA_SSH_KEY=... ./scripts/deploy-to-contabo.sh` (the script's staging default is still `phase/1a`, so the branch must be given). Staging installs no cron and gets no OpenAI or Stripe key from the deploy, so run the scheduled commands by hand there when testing orders.
+3. **Owner:** a database backup of production right before the deploy (`docs/ops/encryption-at-rest.md` has the backup script; any dump will do).
+4. **Owner:** the store steps in section 11 can be prepared in parallel; submit only after the server is deployed and the smoke checks pass, because review runs against production.
 
 ## 2. Migrations, in the order Laravel runs them
 
-Laravel sorts by file name, so files with the same date run alphabetically. All Phase 3 migrations add tables or nullable columns; none rewrites existing rows. The deploy script runs them inside `artisan down` / `up` when any is pending.
+Laravel sorts by file name, so files with the same date run alphabetically. All Phase 3 migrations add tables, nullable columns or columns with a default; none rewrites existing rows. The deploy script runs them inside `artisan down` / `up` when any is pending.
 
 | # | File | Task | What it does | Rollback note |
 |---|---|---|---|---|
@@ -47,7 +46,8 @@ Laravel sorts by file name, so files with the same date run alphabetically. All 
 | 9 | `2026_12_22_000001_add_message_to_orders` | 3-11 | `message_id` on `orders` and `reservations` (null on delete, unique) | Drops the link. The card messages stay in the chats but stop updating |
 | 10 | `2026_12_22_000001_create_payments_tables` | 3-14 | `business_stripe_accounts`, `platform_fee_settings`, payment columns on `orders`, `order_refunds`, `order_disputes`, `stripe_payouts`, `stripe_events`, `payment_ledger`, `payment_reconciliation_issues` | **Never after a live payment**: it deletes the ledger and refund state Stripe reconciles against. Use `GOCHA_PAYMENTS_ENABLED=false` |
 | 11 | `2026_12_22_000002_add_payment_claims_and_onboarding_nonce` | 3-14 | `stripe_events.claim_token`, `business_stripe_accounts.onboarding_refresh_hash` / `_expires_at` | Drops the columns. Roll back with 10, never alone while 3-14 code runs |
-| 12 | `2026_12_23_000001_add_admin_moderation_fields` **(3-17)** | 3-17 | `business_listings.suspended_at`, `suspended_by_user_id`, `suspension_reason`; `users.disabled_at`, `disabled_by_user_id`, `disabled_reason`; `content_reports.resolution_note` | Drops the columns: disabled users could sign in again and suspended listings keep a `suspended` status the old code does not know. Roll back code and migration together |
+| 12 | `2026_12_23_000001_add_admin_moderation_fields` | 3-17 | `business_listings.suspended_at`, `suspended_by_user_id`, `suspension_reason`; `users.disabled_at`, `disabled_by_user_id`, `disabled_reason`; `content_reports.resolution_note` | Drops the columns, but the `suspended` listing status and `dismissed` report status stay in their string columns. **First** unsuspend every suspended listing and move `dismissed` reports to `resolved`, and decide about disabled users (they can sign in again after the rollback): `docs/ops/admin.md` section 8 |
+| 13 | `2026_12_23_000002_add_password_change_required_to_admin_accounts` | 3-17 | `admin_accounts.password_change_required` (default false) | Drops the column; an admin created on the Admins page is then no longer forced to choose a new password |
 
 How to roll back:
 
@@ -79,7 +79,7 @@ Names only. Defaults are the code's (`config/*.php`) when the key is missing; `.
 | `GOCHA_RESERVATION_CAPACITY` | `1` | Overlapping bookings per service |
 | `GOCHA_RESERVATION_PAYMENT` | `none` | Q12. `none` = free requests, `full` = paid in full through a linked order |
 
-The fee (default 100 bps, max 1000) and the Q9 refund rule are not env keys: they live in `platform_fee_settings`, changed through `PUT /api/admin/payments/fee` or the web admin Fees page **(3-17)**, and apply to new orders only.
+The fee (default 100 bps, max 1000) and the Q9 refund rule are not env keys: they live in `platform_fee_settings`, changed only on the web admin Fees page (`/admin/fees`, 3-17; the 3-14 API fee route was removed in the 3-17 review), and apply to new orders only.
 
 **Business onboarding (3-04, 3-05, 3-07), `config/gocha.php`**
 
@@ -220,8 +220,8 @@ Apple and Google decide the reviews and their timing; nothing here guarantees ap
 | Payments misbehave | `GOCHA_PAYMENTS_ENABLED=false`, `config:cache`. Refunds and webhooks keep running; do not remove the Stripe keys while any paid order is open |
 | Automatic refunds misbehave | `GOCHA_PAYMENTS_REFUNDS_PAUSED=true` |
 | AI drafts or the website reader misbehave | `GOCHA_BUSINESS_EXTRACTION_ENABLED=false` / `GOCHA_WEBSITE_READER_ENABLED=false` |
-| A business must disappear | **(3-17)** Admin → Businesses → Suspend. Without 3-17: `POST /api/admin/business-listings/{id}/reject` with an `is_admin` account's token also takes a live listing out of Discover (the in-app Admin review screen lists only pending ones). The owner can then edit and resubmit it |
-| A user must be locked out | **(3-17)** Admin → Users → Disable. Without 3-17: no product feature; `gocha:admin --revoke` only removes admin rights |
+| A business must disappear | Admin → Businesses → Suspend with a reason (3-17). Open orders stay with the owner to finish |
+| A user must be locked out | Admin → Users → Disable with a reason (3-17, admin role). Tokens are revoked at once. The review account cannot be disabled, on purpose |
 | The admin must go dark | `ADMIN_PANEL_ENABLED=false` |
 
 ## 13. Owner-only items, in one list

@@ -37,7 +37,7 @@ off again.
 
 ## Phase 3 (Gocha Business): additions for the first build from `phase/3`
 
-Checked against `origin/phase/3` at `7ff271f` (2026-12-12) by reading the code.
+Checked against `origin/phase/3` at `73a8c8e` (2026-12-12) by reading the code.
 Nothing here has been tried with the review account on production yet.
 
 ### Owner setup before submitting (production)
