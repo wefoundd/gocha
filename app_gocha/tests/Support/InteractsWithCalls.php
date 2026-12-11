@@ -32,6 +32,8 @@ trait InteractsWithCalls
         config([
             'gocha.calls.enabled' => true,
             'gocha.calls.provider' => $provider,
+            // Whatever a local .env says: the encryption tests turn it on themselves.
+            'gocha.calls.e2ee' => false,
             'gocha.calls.livekit.url' => 'wss://calls.example.test',
             'gocha.calls.livekit.api_key' => self::LIVEKIT_KEY,
             'gocha.calls.livekit.api_secret' => self::LIVEKIT_SECRET,

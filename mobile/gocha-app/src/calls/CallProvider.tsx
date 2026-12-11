@@ -56,6 +56,7 @@ const IDLE: CallSnapshot = {
   video: { local: null, remote: null },
   remotes: [],
   audioOnly: false,
+  encrypted: false,
   chatCall: null,
   supportsSpeaker: false,
 };

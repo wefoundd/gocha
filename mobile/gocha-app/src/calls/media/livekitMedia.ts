@@ -1,6 +1,7 @@
 import type * as LiveKit from 'livekit-client';
 
 import {
+  E2eeSetupError,
   E2eeUnsupportedError,
   type CallMedia,
   type CallMediaSession,
@@ -9,7 +10,7 @@ import {
   type MediaDisconnectReason,
   type RemoteMedia,
 } from './types';
-import type { CallE2ee, CallKind } from '../types';
+import { isUsableCallE2ee, type CallE2ee, type CallKind } from '../types';
 
 /**
  * LiveKit room logic shared by web and native. It only takes the
@@ -23,6 +24,19 @@ type LiveKitModule = typeof LiveKit;
 /** Group calls: how long a weak connection lasts before incoming video stops, and how long good before it returns. */
 export const AUDIO_ONLY_AFTER_MS = 4_000;
 export const VIDEO_BACK_AFTER_MS = 15_000;
+/** How long encryption may take to report "on" after the room connected, before the call is left. */
+export const E2EE_READY_TIMEOUT_MS = 5_000;
+const E2EE_READY_POLL_MS = 50;
+
+/** One call's encryption, made by the platform (`createE2ee`). Never shared between rooms. */
+export type E2eeSetup = {
+  /** `RoomOptions.encryption`: key provider + worker on web, the RN manager on native. */
+  encryption: NonNullable<LiveKit.RoomOptions['encryption']>;
+  /** Gives the shared key to the key provider. */
+  setKey(): Promise<void>;
+  /** Frees the key provider and the worker. Safe to call twice. */
+  dispose(): void;
+};
 
 export type PlatformHooks = {
   supportsSpeaker: boolean;
@@ -37,19 +51,43 @@ export type PlatformHooks = {
   afterConnect?(room: LiveKit.Room): Promise<void>;
   /** Native fallback when `restartTrack({facingMode})` is not supported. */
   switchCamera?(track: LiveKit.LocalVideoTrack): Promise<boolean>;
+  /**
+   * Shared-key end-to-end encryption for one room (docs/design/calls.md section 4):
+   * `ExternalE2EEKeyProvider` + the e2ee worker on web, `RNKeyProvider` +
+   * `RNE2EEManager` on native. Throws when this device cannot do it. `onFatal` is
+   * called if it breaks later (the web worker failed).
+   */
+  createE2ee?(e2ee: CallE2ee, onFatal: () => void): Promise<E2eeSetup>;
 };
 
 /**
- * 1B-07 seam: where the per-call key from `join.e2ee` becomes room options
- * (`ExternalE2EEKeyProvider.setKey` on web, `RNKeyProvider.setSharedKey` on
- * native, see docs/design/calls.md section 4). Until then a call that asks for
- * encryption is refused rather than joined in the clear.
+ * Where the per-call key from `join.e2ee` becomes room options. Fails closed:
+ * a call that asks for encryption gets an encrypted room or an error, never a
+ * plain room. No `e2ee`: a plain room (transport encryption only).
  */
-function roomOptionsForE2ee(e2ee: CallE2ee | null): LiveKit.RoomOptions {
-  if (e2ee) {
+async function prepareE2ee(
+  e2ee: CallE2ee | null,
+  hooks: PlatformHooks,
+  onFatal: () => void,
+): Promise<E2eeSetup | null> {
+  if (!e2ee) {
+    return null;
+  }
+  if (!isUsableCallE2ee(e2ee)) {
     throw new E2eeUnsupportedError();
   }
-  return { adaptiveStream: true, dynacast: true };
+  if (!hooks.createE2ee) {
+    throw new E2eeSetupError();
+  }
+  let setup: E2eeSetup | null = null;
+  try {
+    setup = await hooks.createE2ee(e2ee, onFatal);
+    await setup.setKey();
+    return setup;
+  } catch {
+    setup?.dispose();
+    throw new E2eeSetupError();
+  }
 }
 
 function mapDisconnect(lk: LiveKitModule, reason: LiveKit.DisconnectReason | undefined): MediaDisconnectReason {
@@ -72,9 +110,71 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
     supportsSpeaker: hooks.supportsSpeaker,
     ensurePermissions: (kind) => hooks.ensurePermissions(kind),
     async connect(options: MediaConnectOptions): Promise<CallMediaSession> {
-      const room = new lk.Room(roomOptionsForE2ee(options.e2ee));
-      let closed = false;
       const emit = options.onEvent;
+      let closed = false;
+      // Encryption: `e2ee` is null for a plain call. Once it broke, nothing brings it back.
+      let e2eeBroken = false;
+      /** `setE2EEEnabled(true)` returned: from here on every local track must be encrypted. */
+      let e2eeArmed = false;
+      /** The join is complete: a failure from here on leaves the room and tells the engine. */
+      let e2eeReady = false;
+      let e2eeActive: boolean | null = null;
+      /** Frames the SDK could not encrypt or decrypt. Logged only (1, 2, 4, 8...), never shown. */
+      let encryptionErrors = 0;
+      let failE2ee = () => {
+        e2eeBroken = true;
+      };
+      const e2ee = await prepareE2ee(options.e2ee, hooks, () => failE2ee());
+      let room: LiveKit.Room;
+      try {
+        room = new lk.Room({
+          adaptiveStream: true,
+          dynacast: true,
+          ...(e2ee ? { encryption: e2ee.encryption } : {}),
+        });
+      } catch (error) {
+        if (!e2ee) throw error;
+        e2ee.dispose();
+        throw new E2eeSetupError();
+      }
+      const teardown = async () => {
+        closed = true;
+        stopQualityTimer();
+        room.removeAllListeners();
+        await room.disconnect().catch(() => undefined);
+        await hooks.afterDisconnect().catch(() => undefined);
+        e2ee?.dispose();
+      };
+      failE2ee = () => {
+        if (e2eeBroken) return;
+        e2eeBroken = true;
+        // During the join `connect` sees the flag and throws; afterwards the room is left here.
+        if (e2eeReady && !closed) {
+          void teardown();
+          emit({ type: 'e2eeFailed' });
+        }
+      };
+      /**
+       * Encrypted calls: every local track must be encrypted, or the call is left.
+       * "Encrypted" is shown only while every track of everyone else is encrypted too.
+       */
+      const checkEncryption = () => {
+        // Not armed yet: nothing local is published, and room events of the others arrive early.
+        if (!e2ee || !e2eeArmed || closed || e2eeBroken) return;
+        const local = room.localParticipant;
+        if (!local.isE2EEEnabled || [...local.trackPublications.values()].some((track) => !track.isEncrypted)) {
+          failE2ee();
+          return;
+        }
+        if (!e2eeReady) return;
+        const active = [...room.remoteParticipants.values()].every((participant) =>
+          [...participant.trackPublications.values()].every((track) => track.isEncrypted),
+        );
+        if (active !== e2eeActive) {
+          e2eeActive = active;
+          emit({ type: 'encryption', active });
+        }
+      };
 
       const cameraRef = (participant: LiveKit.Participant, local: boolean): CallVideoRef | null => {
         const publication = participant.getTrackPublication(lk.Track.Source.Camera);
@@ -92,6 +192,8 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
         return Number.isSafeInteger(id) && id > 0 ? id : null;
       };
       const emitVideo = () => {
+        if (closed) return;
+        checkEncryption();
         if (closed) return;
         const remotes: RemoteMedia[] = [];
         let remote: CallVideoRef | null = null;
@@ -178,6 +280,15 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
         })
         .on(lk.RoomEvent.TrackPublished, (publication) => {
           if (audioOnly) setRemoteVideo(publication);
+          checkEncryption();
+        })
+        .on(lk.RoomEvent.TrackUnpublished, checkEncryption)
+        .on(lk.RoomEvent.ParticipantEncryptionStatusChanged, checkEncryption)
+        .on(lk.RoomEvent.EncryptionError, () => {
+          encryptionErrors += 1;
+          if (Number.isInteger(Math.log2(encryptionErrors))) {
+            console.warn(`[calls] encryption errors in this room: ${encryptionErrors}`);
+          }
         })
         .on(lk.RoomEvent.ParticipantConnected, emitVideo)
         .on(lk.RoomEvent.ActiveSpeakersChanged, emitVideo)
@@ -198,17 +309,40 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
           closed = true;
           stopQualityTimer();
           void hooks.afterDisconnect().catch(() => undefined);
+          e2ee?.dispose();
           emit({ type: 'disconnected', reason: mapDisconnect(lk, reason) });
         });
 
-      await hooks.beforeConnect({ kind: options.kind, speaker: options.speaker });
       try {
+        await hooks.beforeConnect({ kind: options.kind, speaker: options.speaker });
         await room.connect(options.url, options.token);
       } catch (error) {
         closed = true;
         stopQualityTimer();
         await hooks.afterDisconnect().catch(() => undefined);
+        e2ee?.dispose();
         throw error;
+      }
+
+      if (e2ee) {
+        // Before anything is published. Encryption reports "on" by itself (the web worker
+        // answers, the native manager emits); if it does not, the room is left.
+        try {
+          await room.setE2EEEnabled(true);
+          e2eeArmed = true;
+          const deadline = Date.now() + E2EE_READY_TIMEOUT_MS;
+          while (!room.isE2EEEnabled && !e2eeBroken && !closed && Date.now() < deadline) {
+            await new Promise((resolve) => setTimeout(resolve, E2EE_READY_POLL_MS));
+          }
+          if (!room.isE2EEEnabled || !room.localParticipant.isE2EEEnabled || e2eeBroken) {
+            throw new E2eeSetupError();
+          }
+        } catch {
+          const lost = closed;
+          await teardown();
+          // The room closed by itself meanwhile (the call ended): the usual recover path decides.
+          throw lost ? new Error('disconnected while joining') : new E2eeSetupError();
+        }
       }
       await hooks.afterConnect?.(room).catch(() => undefined);
 
@@ -220,6 +354,15 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
       }
       if (options.camera) {
         await room.localParticipant.setCameraEnabled(true).catch(() => undefined);
+      }
+      if (e2ee) {
+        checkEncryption();
+        if (e2eeBroken) {
+          // A local track was published without encryption: out, before anyone is told "connected".
+          await teardown();
+          throw new E2eeSetupError();
+        }
+        e2eeReady = true;
       }
       emitVideo();
       emitQuality();
@@ -278,6 +421,7 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
           );
           await room.disconnect().catch(() => undefined);
           await hooks.afterDisconnect().catch(() => undefined);
+          e2ee?.dispose();
         },
       };
     },

@@ -6,7 +6,7 @@ has carried a real call.
 
 Code: `app/Services/Calls`, `app/Http/Controllers/Api/CallController.php` and `CallWebhookController.php`,
 `app/Events/Calls`, `app/Jobs/Calls`, `app/Models/Call.php` and `CallParticipant.php`.
-Tests: `tests/Feature/CallTest.php`, `tests/Feature/CallWebhookTest.php`.
+Tests: `tests/Feature/CallTest.php`, `tests/Feature/CallWebhookTest.php`, `tests/Feature/CallE2eeTest.php`.
 
 ## 1. Shape
 
@@ -25,6 +25,7 @@ Tests: `tests/Feature/CallTest.php`, `tests/Feature/CallWebhookTest.php`.
 | `GOCHA_CALLS_ENABLED` | `false` | Kill switch. Off: every call endpoint answers `404 CALLS_DISABLED` except `POST /calls/{id}/leave` and the webhook, which stay open so a live call can always end. The sweep (and any `ExpireCallRing` or `EndDroppedParticipant` job that runs) closes every live call with end reason `disabled`, so nobody stays blocked by `ALREADY_IN_CALL`. |
 | `GOCHA_CALLS_PROVIDER` | `null` | `livekit` or `null`. `null`: signalling works, the join object has no token and no URL, every webhook is refused. |
 | `LIVEKIT_URL` | empty | `wss://…`, returned to the app with each join token. |
+| `GOCHA_CALLS_E2EE` | `false` | End-to-end media encryption for new calls (section 12). Leave it off until the real-device tests in section 12 pass: turning it on is the owner's decision. |
 | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | empty | Infisical only. The secret must be 32 characters or longer (HS256 needs a 256-bit key). A LiveKit dev server started with `--dev` uses the 6-character secret `secret` and is refused; start it with your own key. |
 
 A provider that is named but not fully configured falls back to `null` and logs
@@ -44,7 +45,9 @@ After changing any of these: `php artisan config:cache` and `php artisan queue:r
 ## 3. Tables
 
 `calls`: `conversation_id`, `initiator_user_id`, `kind` (`audio|video`), `state`, `end_reason`,
-`room_name`, `active_conversation_id`, `started_at`, `answered_at`, `ended_at`.
+`room_name`, `active_conversation_id`, `started_at`, `answered_at`, `ended_at`, and since 1B-07 `e2ee`
+(boolean, fixed when the call is created) and `e2ee_key` (the media key, encrypted, NULL once the call is
+over; section 12).
 
 `call_participants`: `call_id`, `user_id`, `state`, `reason`, `active_user_id`, `accepted_device`,
 `joined_at`, `left_at`, `provider_session_id` (the provider's id of the user's current visit to the room,
@@ -152,7 +155,7 @@ endedAt, durationSec, myState, participants[{userId, name, state, reason, joined
 
 `join`: `provider, url, room, identity, token, canPublish, expiresAt, e2ee`. Only the start, accept and
 token responses carry it, and only for the user who is then in the call. The identity is the user id.
-`e2ee` is always `null` until 1B-07 adds `{key, keyIndex}`.
+`e2ee` is `null` for a plain call and `{key, keyIndex}` for an encrypted one (section 12).
 
 `POST /calls/{id}/token` is for reconnecting: the same rules as accept (still a member, no block in a 1:1
 chat, the call ringing or active), and only for an `accepted` participant from the device that answered
@@ -167,9 +170,9 @@ Who sees what:
 
 Error codes (all with the usual error body, plus `callId`, `state`, `endReason` where they help):
 `CALLS_DISABLED` 404, `FORBIDDEN` 403, `USER_BLOCKED` 403, `CALL_NOT_SUPPORTED` 422,
-`CALL_NO_PARTICIPANTS` 422, `CALL_GROUP_TOO_LARGE` 422, and 409 for `CALL_IN_PROGRESS`,
-`ALREADY_IN_CALL`, `CALL_ANSWERED_ELSEWHERE`, `CALL_ALREADY_ACCEPTED`, `CALL_ENDED`, `CALL_NOT_RINGING`,
-`CALL_NOT_JOINED`, `CALL_INVALID_ACTION`.
+`CALL_NO_PARTICIPANTS` 422, `CALL_GROUP_TOO_LARGE` 422, `CALL_UPDATE_REQUIRED` 426 (section 12), and 409
+for `CALL_IN_PROGRESS`, `ALREADY_IN_CALL`, `CALL_ANSWERED_ELSEWHERE`, `CALL_ALREADY_ACCEPTED`, `CALL_ENDED`,
+`CALL_NOT_RINGING`, `CALL_NOT_JOINED`, `CALL_INVALID_ACTION`, `CALL_ENCRYPTION_UNAVAILABLE` (section 12).
 
 `ALREADY_IN_CALL` carries the user's current live call, `{callId, conversationId, state}`, so the app can
 take them back to it or hang it up (empty only if that call is not committed yet).
@@ -205,7 +208,7 @@ Call fields in every event except `call.participant`:
 | `call.ended` | `byUserId`, `durationSec` | everyone |
 | `call.participant` | `{callId, conversationId, userId, state, reason, callState, at}` | everyone, when one participant changes and the call goes on |
 
-Ids and states only. No token, no room name, no names. When the call ends there is one final event, not
+Ids and states only. No token, no room name, no names, no media key. When the call ends there is one final event, not
 one per participant.
 
 ## 7. Provider and webhook
@@ -322,10 +325,86 @@ after commit with the callees that are rung. Today it only writes the log line
   group): it must go through `CallService::leaveLocked` under the call lock, so the state, the live
   column and the events stay right, and then call `removeParticipant` after commit, so their media
   connection is cut. There is no such path yet.
-- **1B-07:** key exchange for end-to-end media encryption. Nothing here carries keys.
+- **1B-07:** done, off by default: section 12.
 - **Ops:** LiveKit project and keys in Infisical, webhook URL, scheduler and queue worker running.
 
-## 12. Not verified
+## 12. End-to-end media encryption (1B-07)
+
+Built, **off by default** (`GOCHA_CALLS_E2EE=false`). Transport encryption (DTLS-SRTP) is always on and
+does not depend on this.
+
+**What it is.** LiveKit shared-key encryption: every participant of one call encrypts and decrypts media
+frames with the same key, so LiveKit and the network only carry ciphertext.
+**What it is not.** This server makes the key and holds it while the call is live. Do not describe it as
+"only the participants can read it"; the app says "Encrypted" and nothing more. Closing that gap needs
+per-device keys (L-01).
+
+**Server rules**
+
+- `calls.e2ee` is set when the call is created, from `GOCHA_CALLS_E2EE`, and never changes: switching the
+  config does not touch a live call.
+- An encrypted call gets a key at creation: 32 random bytes (`random_bytes`), kept as base64 text in
+  `calls.e2ee_key` through Laravel's `encrypted` cast (AES-256 with `APP_KEY`), so a database dump has
+  ciphertext only. The column is `hidden` on the model. A call that is created already over (everyone
+  busy) gets no key.
+- The key leaves the server in one place: `join.e2ee = {key, keyIndex: 0}`, added in
+  `CallService::joinToken`, which only answers a user whose participant row is `accepted` in a live call.
+  So it is only in the start, accept and token responses, next to the join token, and under the same
+  checks (member of the chat, no block, answered on this device).
+- It is never in the `call` object, `GET /calls`, `GET /calls/{id}`, `GET …/calls/active`, a `call.*`
+  event, the call-log message, a log line or the ringing-push seam. `CallE2eeTest` checks each.
+- `CallService::finish` sets `e2ee_key` to NULL in the same update that ends the call, whatever ended it
+  (hang-up, cancel, decline, timeout, webhook, sweep, block, calls switched off).
+- An encrypted call whose key is missing gives no token: `409 CALL_ENCRYPTION_UNAVAILABLE`.
+- No rotation. Someone who leaves a group call keeps the key they had; the server removes them from the
+  room and gives them no new token, so they receive no media. `APP_KEY` must not change while calls are
+  live (the key could not be read; those calls answer `CALL_ENCRYPTION_UNAVAILABLE`).
+
+**Old builds: the capability header.** Builds with 1B-07 send `X-Gocha-Call-E2EE: 1` on every call request.
+While a call is encrypted, start, accept and token refuse a request without it with
+`426 CALL_UPDATE_REQUIRED` ("Update Gocha to use calls."), before any state changes: no call is created,
+nobody is rung, an accept does not answer and does not stop the ring on the user's other devices.
+Decline, cancel, leave and the reads never need the header. Someone who is not in the chat still gets 403.
+
+- Start checks the header only when `GOCHA_CALLS_E2EE` is on; accept and token check it against the call's
+  own flag.
+- A build from before 1B-07 shows "Call couldn't connect" for that answer (it does not know the code). Its
+  incoming ring then runs to the timeout and is recorded as missed. So before turning encryption on, every
+  build in use should be a 1B-07 build. No released build has calls yet, so today that is every build.
+
+- Accept checks that the key can be read before it changes anything: an encrypted call whose key is
+  unreadable or missing answers `409 CALL_ENCRYPTION_UNAVAILABLE` and stays ringing for the user.
+- The token request (`rejoin`) holds no lock, so `joinToken` reads the call again from the database and
+  refuses one that is no longer live or has lost its key.
+
+**Client** (`mobile/gocha-app/src/calls/media/`): PROJECT_KNOWLEDGE "Calls client". It joins encrypted or
+not at all, and a call it joined encrypted is never rejoined in the clear. On iOS and Android the first
+frames of a track may still go out unencrypted (`calls.md` section 4): not proven fail-closed there.
+A remote participant who publishes plain tracks only clears the "Encrypted" label; the capability header
+keeps old builds out.
+
+**Before `GOCHA_CALLS_E2EE=true` in production** (owner decision):
+
+1. Real devices, both directions, audio and video: iPhone ↔ Android, iPhone ↔ web, iPhone ↔ iPhone,
+   Android ↔ web. Sending from an iPhone is the direction of the open bug
+   `livekit/react-native-webrtc#88` (black video on a Samsung receiver) and has never run here. Include
+   one Samsung phone.
+2. Safari on macOS and on iOS (never run; the web client needs `RTCRtpScriptTransform`).
+3. A group call of three or more across the platforms, with a late joiner.
+4. During an encrypted call: camera off and on, flip camera, mute, a Wi-Fi ↔ mobile switch (new token,
+   same key), the audio-only fallback, app to background and back.
+5. On the production host: the web bundle serves `/assets/livekit-client.e2ee.worker-*.js` as JavaScript
+   (and any CSP added later allows same-origin workers), the 1B-07 migration has run on the production
+   MariaDB (it has only run on SQLite and a local MariaDB), `APP_KEY` is stable.
+6. Against LiveKit Cloud, not only a local server.
+7. Verify on real iOS and Android that the first packets are ciphertext (packet capture). `RNE2EEManager`
+   attaches the sender cryptor on `LocalTrackPublished` and `RNKeyProvider` uses
+   `discardFrameWhenCryptorNotReady=false`, so the first frames may be plain. If they are: publish muted
+   and enable the track only after the cryptor exists.
+8. If any platform fails: leave the flag off. Calls stay transport-encrypted and the app shows no
+   "Encrypted" label.
+
+## 13. Not verified
 
 - No real call, client or device has used this.
 - LiveKit: a local `livekit-server` 1.14 accepted a minted join token (`/rtc/validate`) and refused one
@@ -336,6 +415,9 @@ after commit with the callees that are rung. Today it only writes the log line
   this server.
 - The RoomService calls (create, delete, remove) are tested against `Http::fake` only, not a LiveKit
   server.
+- Encryption (section 12): ran web ↔ web only (headless Chromium, 1:1 and a 3-person group, local
+  LiveKit 1.14). Not run with this server and this app: Android, iOS, Safari, Firefox, LiveKit Cloud. The
+  1B-07 migration ran on SQLite only, not MariaDB.
 - MariaDB: the migration, its rollback and the call tests were run on a local MariaDB 10.11, and the
   races in section 4 were run with real parallel processes there (150 rounds each, one winner every
   time). Not run on the production server or its exact version. CI runs SQLite only.

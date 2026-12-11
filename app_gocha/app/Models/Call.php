@@ -21,6 +21,8 @@ class Call extends Model
         'state',
         'end_reason',
         'room_name',
+        'e2ee',
+        'e2ee_key',
         'active_conversation_id',
         'started_at',
         'answered_at',
@@ -28,11 +30,16 @@ class Call extends Model
     ];
 
     // The room name is a capability: it only leaves the server next to a join token.
+    // The media key (1B-07) is a secret: it only leaves the server inside a join object.
     protected $hidden = [
         'room_name',
+        'e2ee_key',
     ];
 
     protected $casts = [
+        'e2ee' => 'boolean',
+        // Encrypted at rest with the app key; NULL once the call is over.
+        'e2ee_key' => 'encrypted',
         'started_at' => 'datetime',
         'answered_at' => 'datetime',
         'ended_at' => 'datetime',
