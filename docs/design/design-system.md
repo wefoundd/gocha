@@ -28,6 +28,8 @@ Direction: iOS and Material conventions, compact, few components with many uses.
 | `success`, `successSoft` / `warning`, `warningSoft` | status text and icons, banners | `#1d7a34` / `#8a5300` | `#6fcf87` / `#f0b44a` |
 | `badge` + `onBadge` | unread count | `#d32f2f` + white | same |
 | `scrim` | behind sheets | 45% black | 60% black |
+| `media` + `onMedia`, `onMediaSecondary` | full-screen photo/video (status viewer, composer) and text on it | black + white, `#c4c4cc` | same |
+| `mediaScrim`, `mediaTrack` | dark plate over media, unfilled progress track | 72% black, 30% white | same |
 
 Fill and text are separate tokens on purpose: in dark mode `#1B00D8` or a red that carries white text is unreadable as text on a dark surface.
 
@@ -65,9 +67,12 @@ The older `spacing.screen/section/stack`, `typography.*` sizes, `radius` and `sh
 | `SegmentedControl` | Two to four equal options for views of the same content. Announced as a radio group. More options: chips or a picker row. |
 | `Banner` | Inline `info` / `warning` / `error` / `success` message with one optional action and a close button. Errors and warnings are announced. Not a toast. |
 | `EmptyState` | Icon, title, one line, one optional primary action. Empty lists, no search results. |
+| `Switch` | Themed on/off (brand track, white thumb). Use instead of the React Native `Switch`: it fixes the web teal thumb and the web RTL thumb position. |
 | `Skeleton`, `SkeletonRow` | Loading placeholders (`line`, `circle`, `block`; a `ListRow`-shaped row). Pulse, still under Reduce Motion. Mark the container busy with a spoken "Loading". |
 
 `StructuredCard` is plan 6.2 (task 2-02).
+
+**Settings layout (2-03).** `components/app/SettingsGroup.tsx`: `SettingsPage` (ScreenContainer + `ScreenHeader` with back + scroll, centred 720 column, optional intro and keyboard avoidance) and `SettingsGroup` (inset grouped surface with an optional section title and footer) holding `ListRow`s. Every Settings sub-screen uses them. Chat label colours come from `LABEL_SWATCHES` in `theme/palette.ts`.
 
 **Gallery.** Dev builds only: Settings → "Component gallery (dev)" (`src/screens/dev/ComponentGalleryScreen.tsx`). It shows every token and component in light, dark or both side by side, LTR or RTL. It is registered behind `__DEV__`, so release apps and the production web bundle have no route to it. Use it for visual QA after changing a token or component.
 

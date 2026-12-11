@@ -33,36 +33,44 @@ export function ProfileAvatar({
   const initials = useMemo(() => profileAvatarInitials(displayName), [displayName]);
   const svgUri = avatarUrl && !failed && isSvgAvatarUrl(avatarUrl) ? avatarUrl : null;
 
-  if (svgUri) {
-    return (
-      <img
-        alt={accessibilityLabel ?? displayName ?? ''}
-        src={svgUri}
-        onError={() => setFailed(true)}
-        style={{
-          width: size,
-          height: size,
-          borderRadius: theme.radii.avatar,
-          backgroundColor: theme.colors.surfaceAlt,
-          objectFit: 'cover',
-          display: 'block',
-          flexShrink: 0,
-          pointerEvents: 'none',
-          ...style,
-        }}
-      />
-    );
-  }
-
+  // Initials always render; a stored SVG avatar is laid on top, so a slow or
+  // broken image never leaves an empty circle.
   return (
-    <div style={{ pointerEvents: 'none', flexShrink: 0, display: 'flex' }}>
+    <div
+      style={{
+        pointerEvents: 'none',
+        flexShrink: 0,
+        display: 'flex',
+        position: 'relative',
+        width: size,
+        height: size,
+        ...style,
+      }}
+    >
       <Avatar
         name={displayName || initials}
         initials={initials}
-        uri={avatarUrl}
+        uri={svgUri ? null : avatarUrl}
         size={size}
         accessibilityLabel={accessibilityLabel}
       />
+      {svgUri ? (
+        <img
+          alt=""
+          aria-hidden
+          src={svgUri}
+          onError={() => setFailed(true)}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: size,
+            height: size,
+            borderRadius: theme.radii.avatar,
+            objectFit: 'cover',
+            display: 'block',
+          }}
+        />
+      ) : null}
     </div>
   );
 }
