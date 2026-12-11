@@ -53,6 +53,25 @@ export function formatIsoDate(raw: string, language: string, now: Date = new Dat
 }
 
 /** "8:30 AM" in English, "08:30" in German ...; raw value when it cannot be read. */
+/**
+ * An instant (ISO 8601 with offset) in the device's timezone: "Fri, Jan 5,
+ * 7:30 PM" in English (3-11 reservation cards). Raw value back when it
+ * cannot be read.
+ */
+export function formatInstant(iso: string, language: string): string {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return iso;
+  return (
+    format(new Date(ms), language, {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    }) ?? iso
+  );
+}
+
 export function formatClock(raw: string, language: string): string {
   const match = CLOCK.exec(raw.trim());
   if (!match) return raw;

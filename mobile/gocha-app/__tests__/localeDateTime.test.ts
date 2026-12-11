@@ -53,9 +53,11 @@ describe('localizeCardRows', () => {
     choiceMode: 'single',
     primaryAction: null,
     secondaryAction: null,
+    extraActions: [],
     statusBadge: null,
     footnote: null,
     compact: false,
+    subject: null,
   });
   const post = { ride: { date: '2026-12-13', time: '08:30' } } as MessagePost;
 

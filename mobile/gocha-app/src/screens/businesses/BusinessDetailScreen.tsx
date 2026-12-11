@@ -10,6 +10,8 @@ import { useChat } from '../../chat/ChatContext';
 import { ScreenContainer } from '../../components/app/ScreenContainer';
 import { BusinessCatalogSection } from '../../components/business/BusinessCatalogSection';
 import { BusinessPhotoGallery } from '../../components/business/BusinessPhotoGallery';
+import { OrderSheet } from '../../components/commerce/OrderSheet';
+import { ReservationSheet } from '../../components/commerce/ReservationSheet';
 import { SettingsGroup } from '../../components/app/SettingsGroup';
 import { Avatar, Banner, Button, EmptyState, ListRow, ScreenHeader, SkeletonRow } from '../../components/ui';
 import { isolate } from '../../components/ui/structuredCardModel';
@@ -58,6 +60,9 @@ export function BusinessDetailScreen() {
   );
   const [starting, setStarting] = useState(false);
   const [chatError, setChatError] = useState<StringKey | null>(null);
+  // 3-11: what the catalog offers, and the open order / booking sheet.
+  const [offers, setOffers] = useState({ products: false, services: false });
+  const [commerceSheet, setCommerceSheet] = useState<'order' | 'book' | null>(null);
 
   const load = useCallback(() => {
     setLoadState((prev) => (prev === 'ready' ? prev : 'loading'));
@@ -80,6 +85,18 @@ export function BusinessDetailScreen() {
   useEffect(() => {
     load();
   }, [load]);
+
+  /** The customer's chat with this business (opened if new), as the order's conversation. */
+  async function businessConversation(target: PublicBusinessListing): Promise<number> {
+    return Number(await startBusinessChat(target.id));
+  }
+
+  function showChat(conversationId: number) {
+    setCommerceSheet(null);
+    navigation
+      .getParent<NativeStackNavigationProp<RootTabParamList>>()
+      ?.navigate('ChatsTab', { screen: 'ChatDetail', params: { chatId: String(conversationId) } });
+  }
 
   async function openChat(target: PublicBusinessListing) {
     setStarting(true);
@@ -187,6 +204,31 @@ export function BusinessDetailScreen() {
           </Text>
         )}
 
+        {!isOwner && listing.chatEnabled && (offers.products || offers.services) ? (
+          <View style={[styles.commerceRow, { gap: spacing.sm }]}>
+            {offers.products ? (
+              <Button
+                variant="secondary"
+                icon="bag-handle-outline"
+                label={t('commerce.entry.order')}
+                onPress={() => setCommerceSheet('order')}
+                style={styles.commerceButton}
+                testID="business-order"
+              />
+            ) : null}
+            {offers.services ? (
+              <Button
+                variant="secondary"
+                icon="calendar-outline"
+                label={t('commerce.entry.book')}
+                onPress={() => setCommerceSheet('book')}
+                style={styles.commerceButton}
+                testID="business-book"
+              />
+            ) : null}
+          </View>
+        ) : null}
+
         {chatError ? <Banner tone="error" message={t(chatError)} onDismiss={() => setChatError(null)} dismissLabel={t('common.close')} /> : null}
 
         {listing.description ? (
@@ -198,7 +240,15 @@ export function BusinessDetailScreen() {
         ) : null}
 
         {/* 3-09: the real catalog; draws nothing until the business has one. */}
-        <BusinessCatalogSection business={listing.slug} />
+        <BusinessCatalogSection
+          business={listing.slug}
+          onLoaded={(items) =>
+            setOffers({
+              products: items.some((item) => item.type === 'product'),
+              services: items.some((item) => item.type === 'service'),
+            })
+          }
+        />
 
         <SettingsGroup>
           {category ? (
@@ -231,6 +281,26 @@ export function BusinessDetailScreen() {
           ) : null}
         </SettingsGroup>
       </ScrollView>
+      {!isOwner && listing.chatEnabled ? (
+        <>
+          <OrderSheet
+            visible={commerceSheet === 'order'}
+            onClose={() => setCommerceSheet(null)}
+            businessId={listing.id}
+            businessName={listing.name}
+            resolveConversation={() => businessConversation(listing)}
+            onPlaced={showChat}
+          />
+          <ReservationSheet
+            visible={commerceSheet === 'book'}
+            onClose={() => setCommerceSheet(null)}
+            businessId={listing.id}
+            businessName={listing.name}
+            resolveConversation={() => businessConversation(listing)}
+            onPlaced={showChat}
+          />
+        </>
+      ) : null}
     </ScreenContainer>
   );
 }
@@ -240,5 +310,7 @@ const styles = StyleSheet.create({
   column: { width: '100%', maxWidth: 720, alignSelf: 'center' },
   cover: { width: '100%', aspectRatio: 3 },
   row: { flexDirection: 'row', alignItems: 'center' },
+  commerceRow: { flexDirection: 'row' },
+  commerceButton: { flex: 1 },
   flex: { flex: 1 },
 });

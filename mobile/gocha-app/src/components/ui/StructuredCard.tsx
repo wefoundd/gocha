@@ -181,7 +181,10 @@ export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProp
         {badge(card.statusBadge)}
       </View>
       {card.body ? (
-        <Text style={[text.caption, line, { color: colors.textSecondary }]} numberOfLines={3}>{isolate(card.body)}</Text>
+        // An order's receipt lists every line (3-11); a post's description stays short.
+        <Text style={[text.caption, line, { color: colors.textSecondary }]} numberOfLines={card.subject ? undefined : 3}>
+          {isolate(card.body)}
+        </Text>
       ) : null}
       {rows}
       {card.choices.map((choice) => {
@@ -247,6 +250,18 @@ export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProp
           onPress={() => card.secondaryAction && press(card.secondaryAction)}
         />
       ) : null}
+      {card.extraActions.map((action) => (
+        <Button
+          key={`${action.id}:${action.choice ?? ''}`}
+          label={say(action.labelKey, action.label)}
+          variant={action.style === 'destructive' ? 'destructive' : 'secondary'}
+          size="small"
+          fullWidth
+          loading={busy(action)}
+          disabled={!action.enabled || pending !== null}
+          onPress={() => press(action)}
+        />
+      ))}
     </View>
   );
 }

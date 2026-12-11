@@ -5,13 +5,15 @@ import { chatString, type ChatStringKey } from './chatStrings';
 import { businessString, type BusinessStringKey } from './businessStrings';
 import { catalogString, type CatalogStringKey } from './catalogStrings';
 import { photoString, type PhotoStringKey } from './photoStrings';
+import { orderString, type OrderStringKey } from './orderStrings';
 
 /**
  * Every key `t()` accepts: this file's keys, the settings keys in
  * settingsStrings.ts (2-03 batch A), the screen keys in screenStrings.ts
  * (2-03 batch B), the chat keys in chatStrings.ts (2-03 batch C) and the
  * Gocha Business keys in businessStrings.ts (Phase 3) and the catalog keys in
- * catalogStrings.ts (3-09) and the business photo keys in photoStrings.ts (3-07).
+ * catalogStrings.ts (3-09) and the business photo keys in photoStrings.ts (3-07)
+ * and the ordering / booking keys in orderStrings.ts (3-11).
  */
 export type StringKey =
   | CoreStringKey
@@ -20,7 +22,8 @@ export type StringKey =
   | ChatStringKey
   | BusinessStringKey
   | CatalogStringKey
-  | PhotoStringKey;
+  | PhotoStringKey
+  | OrderStringKey;
 
 type CoreStringKey =
   | 'tabs.chats'
@@ -1335,6 +1338,10 @@ export function translate(language: string, key: StringKey): string {
   const photo = photoString(language, key);
   if (photo !== null) {
     return photo;
+  }
+  const order = orderString(language, key);
+  if (order !== null) {
+    return order;
   }
   const coreKey = key as CoreStringKey;
   const dict = DICTIONARIES[language as AppLanguageCode] ?? en;

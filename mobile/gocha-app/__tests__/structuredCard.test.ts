@@ -103,10 +103,10 @@ describe('cardMode', () => {
 
   it('falls back for an unknown type or a newer contract version', () => {
     const card = parseStructuredCard(offerCard)!;
-    expect(cardMode({ ...card, type: 'order' })).toBe('fallback');
+    expect(cardMode({ ...card, type: 'quote' })).toBe('fallback');
     expect(cardMode({ ...card, version: 2 })).toBe('fallback');
-    expect(cardMode({ ...card, type: 'order', compact: true })).toBe('fallback');
-    expect(cardMode({ ...card, type: 'order' }, 1, ['offer', 'order'])).toBe('full');
+    expect(cardMode({ ...card, type: 'quote', compact: true })).toBe('fallback');
+    expect(cardMode({ ...card, type: 'quote' }, 1, ['offer', 'quote'])).toBe('full');
   });
 
   it('draws a ride (2-06) as a known type', () => {
@@ -182,9 +182,18 @@ describe('message mapping', () => {
   });
 
   it('keeps the card of a type this build does not know, mapped to text', () => {
-    const message = mapMessageRecord(record({ type: 'order', card: { ...offerCard, type: 'order' } }));
+    const message = mapMessageRecord(record({ type: 'quote', card: { ...offerCard, type: 'quote' } }));
     expect(message.type).toBe('text');
-    expect(message.card?.type).toBe('order');
+    expect(message.card?.type).toBe('quote');
+  });
+
+  it('maps order and reservation cards (3-11) with their list preview', () => {
+    const order = mapMessageRecord(record({ type: 'order', text: '2 items · $22.00', card: { ...offerCard, type: 'order' } }));
+    expect(order.type).toBe('order');
+    expect(previewForMessage(order)).toBe('Order: 2 items · $22.00');
+    const booking = mapMessageRecord(record({ type: 'reservation', text: 'Fri 7:30 PM', card: { ...offerCard, type: 'reservation' } }));
+    expect(booking.type).toBe('reservation');
+    expect(previewForMessage(booking)).toBe('Reservation: Fri 7:30 PM');
   });
 
   it('maps a ride (2-06) with its card and a list preview', () => {
