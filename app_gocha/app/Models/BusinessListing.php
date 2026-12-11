@@ -40,11 +40,15 @@ class BusinessListing extends Model
         'chat_enabled',
     ];
 
+    // suspended_at, suspended_by_user_id and suspension_reason are set only
+    // by BusinessListingService::suspend / unsuspend (forceFill), never mass-assigned.
+
     protected $casts = [
         'no_physical_address' => 'boolean',
         'verified_at' => 'datetime',
         'submitted_at' => 'datetime',
         'reviewed_at' => 'datetime',
+        'suspended_at' => 'datetime',
         'chat_enabled' => 'boolean',
         'opening_hours' => 'array',
     ];
@@ -196,6 +200,8 @@ class BusinessListing extends Model
             'submittedAt' => $this->submitted_at?->toIso8601String(),
             'reviewedAt' => $this->reviewed_at?->toIso8601String(),
             'rejectionReason' => $this->rejection_reason,
+            // 3-17: why an admin suspended it (the owner sees it in My listings).
+            'suspensionReason' => $this->status === BusinessListingStatus::SUSPENDED ? $this->suspension_reason : null,
         ]);
     }
 }

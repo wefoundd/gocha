@@ -731,6 +731,8 @@ export type OwnerBusinessListing = PublicBusinessListing & {
   submittedAt: string | null;
   reviewedAt: string | null;
   rejectionReason: string | null;
+  /** Set while Gocha has suspended the listing (status `suspended`, 3-17). */
+  suspensionReason?: string | null;
 };
 
 export type BusinessIndustry = {

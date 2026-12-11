@@ -66,6 +66,7 @@ class User extends Authenticatable
         'notify_messages' => 'boolean',
         'notify_previews' => 'boolean',
         'notify_sound' => 'boolean',
+        'disabled_at' => 'datetime',
     ];
 
 
@@ -115,6 +116,16 @@ class User extends Authenticatable
     public function statusItems(): HasMany
     {
         return $this->hasMany(StatusItem::class);
+    }
+
+    /**
+     * Disabled by an admin (3-17): cannot sign in, every token was revoked, and
+     * a request with an old session is refused (Middleware\Authenticate).
+     * Set only by Services\Auth\UserDisableService.
+     */
+    public function isDisabled(): bool
+    {
+        return $this->disabled_at !== null;
     }
 
     /** Whether this user agreed to send their content to the AI provider (OpenAI). */

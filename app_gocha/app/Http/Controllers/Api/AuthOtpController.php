@@ -217,6 +217,13 @@ class AuthOtpController extends Controller
             ], 403);
         }
 
+        if ($target->isDisabled()) {
+            return response()->json([
+                'code' => 'ACCOUNT_DISABLED',
+                'message' => OtpAuthService::DISABLED_MESSAGE,
+            ], 403);
+        }
+
         Auth::guard('web')->login($target);
 
         // Token clients keep the presented token until the new one is first

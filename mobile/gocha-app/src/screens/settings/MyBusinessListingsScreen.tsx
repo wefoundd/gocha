@@ -41,6 +41,7 @@ const STATUS_KEYS: Record<string, StringKey> = {
   draft: 'myListings.status.draft',
   unpublished: 'myListings.status.unpublished',
   rejected: 'myListings.status.rejected',
+  suspended: 'myListings.status.suspended',
 };
 
 function statusLabel(status: string, t: (key: StringKey) => string): string {
@@ -189,8 +190,7 @@ export function MyBusinessListingsScreen() {
       ) : (
         visible.map((listing) => {
           const busy = actionId === listing.id;
-          const canEdit =
-            listing.status !== 'pending_review' && listing.status !== 'approved';
+          const canEdit = !['pending_review', 'approved', 'suspended'].includes(listing.status);
           const canRepublish =
             ['draft', 'unpublished', 'rejected'].includes(listing.status);
           const canUnpublish = listing.status === 'approved';
@@ -233,6 +233,12 @@ export function MyBusinessListingsScreen() {
                 {listing.rejectionReason ? (
                   <Text style={{ color: theme.colors.destructive, fontSize: 13, marginTop: 6 }}>
                     {listing.rejectionReason}
+                  </Text>
+                ) : null}
+                {listing.status === 'suspended' ? (
+                  <Text style={{ color: theme.colors.destructive, fontSize: 13, marginTop: 6 }}>
+                    {t('myListings.suspendedHelp')}
+                    {listing.suspensionReason ? `\n${listing.suspensionReason}` : ''}
                   </Text>
                 ) : null}
 

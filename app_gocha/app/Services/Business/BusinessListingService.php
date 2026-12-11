@@ -16,6 +16,8 @@ use Illuminate\Validation\ValidationException;
 
 class BusinessListingService
 {
+    public const SUSPENDED_MESSAGE = 'Gocha suspended this listing. Contact support.';
+
     public function create(User $user, array $data, bool $submit = true): BusinessListing
     {
         $slug = $this->uniqueSlug($data['name']);
@@ -42,6 +44,12 @@ class BusinessListingService
 
     public function update(BusinessListing $listing, array $data): BusinessListing
     {
+        if ($listing->status === BusinessListingStatus::SUSPENDED) {
+            throw ValidationException::withMessages([
+                'listing' => [self::SUSPENDED_MESSAGE],
+            ]);
+        }
+
         if (! $this->canEdit($listing)) {
             throw ValidationException::withMessages([
                 'listing' => ['This listing cannot be edited while it is under review.'],
@@ -91,6 +99,12 @@ class BusinessListingService
 
     public function submitForReview(BusinessListing $listing): BusinessListing
     {
+        if ($listing->status === BusinessListingStatus::SUSPENDED) {
+            throw ValidationException::withMessages([
+                'listing' => [self::SUSPENDED_MESSAGE],
+            ]);
+        }
+
         if ($listing->status === BusinessListingStatus::PENDING_REVIEW) {
             throw ValidationException::withMessages([
                 'listing' => ['This listing is already pending review.'],
@@ -208,6 +222,8 @@ class BusinessListingService
 
     public function approve(BusinessListing $listing, User $admin): BusinessListing
     {
+        $this->refuseIfSuspended($listing);
+
         $listing->forceFill([
             'status' => BusinessListingStatus::APPROVED,
             'reviewed_at' => now(),
@@ -220,6 +236,8 @@ class BusinessListingService
 
     public function reject(BusinessListing $listing, User $admin, string $reason): BusinessListing
     {
+        $this->refuseIfSuspended($listing);
+
         $listing->forceFill([
             'status' => BusinessListingStatus::REJECTED,
             'reviewed_at' => now(),
@@ -228,6 +246,71 @@ class BusinessListingService
         ])->save();
 
         return $listing->fresh();
+    }
+
+    /**
+     * Admin suspension (3-17). Only a live listing can be suspended. The
+     * listing disappears from every public path at once (they all check for
+     * `approved`); open orders and reservations stay with the owner
+     * (docs/design/admin.md section 10). Runs on the locked row so two
+     * admins cannot interleave.
+     *
+     * @return array{before: string, listing: BusinessListing}
+     */
+    public function suspend(BusinessListing $listing, User $admin, string $reason): array
+    {
+        return DB::transaction(function () use ($listing, $admin, $reason) {
+            $locked = BusinessListing::query()->whereKey($listing->id)->lockForUpdate()->firstOrFail();
+            if ($locked->status !== BusinessListingStatus::APPROVED) {
+                throw ValidationException::withMessages([
+                    'listing' => ['Only a live listing can be suspended.'],
+                ]);
+            }
+
+            $before = $locked->status;
+            $locked->forceFill([
+                'status' => BusinessListingStatus::SUSPENDED,
+                'suspended_at' => now(),
+                'suspended_by_user_id' => $admin->id,
+                'suspension_reason' => $reason,
+            ])->save();
+
+            return ['before' => $before, 'listing' => $locked->fresh()];
+        });
+    }
+
+    /** Back to live. Only from `suspended`. */
+    public function unsuspend(BusinessListing $listing, User $admin): BusinessListing
+    {
+        return DB::transaction(function () use ($listing, $admin) {
+            $locked = BusinessListing::query()->whereKey($listing->id)->lockForUpdate()->firstOrFail();
+            if ($locked->status !== BusinessListingStatus::SUSPENDED) {
+                throw ValidationException::withMessages([
+                    'listing' => ['This listing is not suspended.'],
+                ]);
+            }
+
+            $locked->forceFill([
+                'status' => BusinessListingStatus::APPROVED,
+                'suspended_at' => null,
+                'suspended_by_user_id' => null,
+                'suspension_reason' => null,
+                'reviewed_at' => now(),
+                'reviewed_by_user_id' => $admin->id,
+            ])->save();
+
+            return $locked->fresh();
+        });
+    }
+
+    /** Approve and reject never lift a suspension: only unsuspend does (the API path included). */
+    private function refuseIfSuspended(BusinessListing $listing): void
+    {
+        if ($listing->status === BusinessListingStatus::SUSPENDED) {
+            throw ValidationException::withMessages([
+                'listing' => ['This listing is suspended. Unsuspend it first.'],
+            ]);
+        }
     }
 
     public function attachContactEmail(User $user, string $email): void
@@ -273,8 +356,7 @@ class BusinessListingService
 
     private function canEdit(BusinessListing $listing): bool
     {
-        return $listing->status !== BusinessListingStatus::PENDING_REVIEW
-            && $listing->status !== BusinessListingStatus::APPROVED;
+        return ! in_array($listing->status, BusinessListingStatus::lockedForOwner(), true);
     }
 
     private function uniqueSlug(string $name): string

@@ -178,3 +178,26 @@ Notes:
 | "Codes never work" | Check the server time (`timedatectl`) and the phone's time |
 | Signed out on the account page | 3 wrong current passwords or codes in one session sign it out (audit `account.reauth_locked`). Sign in again |
 | Setup key changed after signing in again | Expected: each password step makes a new key until a code confirms one. Use the key on the current page |
+
+## 8. Pages (3-17)
+
+Design: `docs/design/admin.md` section 10.
+
+- The deploy runs migration `2026_12_23_000001_add_admin_moderation_fields` (nullable
+  columns on `business_listings`, `users`, `content_reports`). Nothing else to set up.
+- Optional: `ADMIN_DOCUMENT_URL_MINUTES` (default 5), how long the signed link to a
+  verification document works. It also needs an admin session, so a copied link is useless
+  outside the admin.
+- **Fees** and **Payouts** say "not installed" until 3-14 (PR #104) is merged and its
+  migration has run. After that they read its tables; nothing to configure.
+- After the deploy, in a browser: open Businesses, Verifications (open one document),
+  Reports, Users (look yourself up), Orders and Admins, then find the rows in the audit log
+  (`verifications.document_viewed` for the document).
+
+| Problem | Do |
+|---|---|
+| A business must disappear now | Businesses → open it → Suspend with a reason. Its open orders stay with the owner |
+| A user must be locked out now | Users → look up → Disable with a reason (admin role). Their tokens are revoked at once |
+| Disable is refused for the review account | On purpose: the Google Play / App Store review sign-in must keep working |
+| An admin lost their phone | Admins → Reset two-step (after confirming who they are), or `gocha:admin-reset-2fa` |
+| A document link says 403 | It is older than 5 minutes: reload the verification page |

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\User;
 use App\Services\Auth\AccountLinkService;
 use App\Services\Auth\DeviceTokenService;
+use App\Services\Auth\OtpAuthService;
 use App\Services\Auth\ReviewLoginService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -40,6 +41,13 @@ class AuthReviewLoginController extends Controller
                 'code' => 'INVALID_CREDENTIALS',
                 'message' => 'That email or password is incorrect.',
             ], 401);
+        }
+
+        if ($user->isDisabled()) {
+            return response()->json([
+                'code' => 'ACCOUNT_DISABLED',
+                'message' => OtpAuthService::DISABLED_MESSAGE,
+            ], 403);
         }
 
         if ($validated['linkCurrentAccount'] ?? false) {

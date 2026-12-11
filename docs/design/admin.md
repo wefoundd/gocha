@@ -1,9 +1,9 @@
-# Web admin foundation (3-16)
+# Web admin (3-16 foundation, 3-17 pages)
 
-The staff admin at `https://app.gocha.ai/admin`. This task builds the base: sign-in with
+The staff admin at `https://app.gocha.ai/admin`. 3-16 built the base: sign-in with
 mandatory two-step codes, roles, the audit log, a dashboard and the pattern for pages.
-3-17 builds the pages (fees, businesses, verifications, reports, orders, payouts, users)
-on top. Server steps are in `docs/ops/admin.md`.
+3-17 built the pages on top (businesses, verifications, reports, users, orders, fees,
+payouts, admin sign-ins): section 10. Server steps are in `docs/ops/admin.md`.
 
 ## 0. Summary
 
@@ -194,15 +194,20 @@ that is not in a role's list is refused. An unknown role has no permissions.
 | Permission | admin | support |
 |---|---|---|
 | `dashboard.view`, `account.self` | yes | yes |
-| `reports.view`, `reports.handle` | yes | yes |
-| `users.view`, `users.handle` | yes | yes |
-| `businesses.view`, `businesses.manage` (approve, reject, suspend) | yes | no |
+| `reports.view`, `reports.handle` (close with a note) | yes | yes |
+| `users.view` (lookup and detail) | yes | yes |
+| `users.disable` (disable, enable; 3-17) | yes | no |
+| `businesses.view`, `businesses.manage` (approve, reject, suspend, unsuspend) | yes | no |
 | `verifications.view` (requests and private documents), `verifications.manage` | yes | no |
 | `fees.view`, `fees.manage` | yes | no |
 | `orders.view`, `payouts.view` | yes | no |
 | `audit.view` | yes | no |
+| `admins.view`, `admins.manage` (admin sign-ins; 3-17) | yes | no |
 
-Support is limited to what the task names (reports and users). If support should also
+3-17 replaced `users.handle` (support and admin, unused) with `users.disable` (admin only):
+the task made disabling a user an admin action.
+
+Support is limited to what the task names (reports, and looking users up). If support should also
 read businesses or orders, add the `*.view` permission to the support list: one line, and
 `AdminRolesTest::test_permission_map` must be updated with it.
 
@@ -291,7 +296,9 @@ php artisan gocha:admin-disable helper@example.com --enable
 - After `gocha:admin-reset-2fa`, the password alone starts a new setup at the next
   sign-in. If the password may be known to someone else, reset it too.
 - Every command writes an audit row.
-- Until 3-17 adds an "admins" page these commands are the only way to manage admins.
+- The Admins page (3-17, section 10.8) does create, disable / enable and reset 2FA from
+  the web through the same `App\Admin\AdminAccountManager`. A new password or role for an
+  existing sign-in is still only `gocha:admin-create`.
 
 ## 7. How to add a page (for 3-17)
 
@@ -398,7 +405,6 @@ nothing.
 
 ## 9. Not done here
 
-- The pages themselves (3-17), including an "admins" page to manage sign-ins in the UI.
 - No QR code at setup (key entry or phone link instead).
 - No IP allow-list in the app. nginx can add one for `/admin` (`docs/ops/admin.md`).
 - No email alert on lockout or new sign-in.
@@ -410,3 +416,174 @@ nothing.
 - The triggers run on a local MySQL 9.6 and, in CI, on MariaDB 10.11 as root (the job
   "API row-lock tests (MariaDB)" runs `tests/Feature/Admin`). Whether the server's database
   user may create triggers is only known at the first deploy (`docs/ops/admin.md` section 4).
+- 3-17 leftovers: section 10.10.
+
+## 10. Pages (3-17)
+
+All server-rendered Blade under `/admin`, built with the section 7 pattern: a route with
+`admin.can`, a controller extending `AdminController`, the change and its audit row in one
+transaction, `@csrf` on every form, `{{ }}` everywhere, no script and no inline style.
+Migration `2026_12_23_000001_add_admin_moderation_fields` adds only nullable columns.
+
+**Middleware order.** `Kernel::$middlewarePriority` now puts `AuthenticateAdmin`,
+`EnsureAdminTwoFactor`, `AuditAdminMutations` and `EnsureAdminPermission` before route model
+binding. So a signed-out request for `/admin/businesses/5` goes to the sign-in page without
+reading row 5, a wrong role is refused before the row is read, and a changing request for a
+missing row is still audited. The API order is unchanged (none of these run there).
+
+| # | Page | Who | Routes | Audit actions |
+|---|---|---|---|---|
+| 10.1 | Businesses | admin | `GET businesses`, `GET businesses/{id}`, `POST .../approve`, `.../reject`, `.../suspend`, `.../unsuspend` | `businesses.approved`, `.rejected`, `.suspended`, `.unsuspended` |
+| 10.2 | Verifications | admin | `GET verifications`, `GET verifications/{id}`, `GET .../document` (signed), `POST .../approve`, `.../reject` | `verifications.approved`, `.rejected`, `.document_viewed` |
+| 10.3 | Reports | support, admin | `GET reports`, `GET reports/{id}`, `POST .../close` | `reports.resolved`, `reports.dismissed` |
+| 10.4 | Users | support (lookup), admin (disable) | `GET users`, `GET users/{id}`, `POST .../disable`, `.../enable` | `users.disabled`, `users.enabled` |
+| 10.5 | Orders | admin | `GET orders` (`kind=orders|reservations`), `GET orders/{id}`, `GET reservations/{id}` | none (read only) |
+| 10.6 | Fees | admin | `GET fees`, `POST fees` | `fees.changed` |
+| 10.7 | Payouts | admin | `GET payouts` | none (read only) |
+| 10.8 | Admins | admin | `GET admins`, `POST admins`, `POST admins/{id}/disable`, `.../enable`, `.../reset-2fa` | `admins.created`, `.disabled`, `.enabled`, `.2fa_reset` |
+
+### 10.1 Businesses and suspension
+
+List with a status filter and a search on name, slug or id; detail with owner, contact
+fields, verification documents, open orders and bookings. Approve and reject (reason
+required) only from `pending_review`, on the locked row, through `BusinessListingService`
+(the service behind `/api/admin/business-listings`).
+
+`suspended` is a new `BusinessListingStatus` value (the column is a string, no change
+needed), with `suspended_at`, `suspended_by_user_id` and `suspension_reason`. Suspend only
+from `approved`; unsuspend returns to `approved`. Rules:
+
+- **Hidden and closed to new business.** Every public path already checks for `approved`,
+  so a suspended listing is out of Discover and search, its page and catalog answer 404, a
+  new business chat is 404, a customer cannot send in an existing business chat
+  (`BUSINESS_CHAT_UNAVAILABLE`), and new orders and reservations are refused (404, and
+  `BUSINESS_UNAVAILABLE` in `CommerceService`, which also covers submitting a draft).
+- **Open orders stay workable by the owner** (the rule recommended by the task). The owner
+  keeps answering in existing chats and moves, cancels or refunds open orders and confirms,
+  declines or completes open bookings, exactly as before (`manageOrders` is owner-only and
+  does not look at the status). Customers can still cancel their own unpaid orders and
+  bookings. Unpaid orders are not cancelled by the suspension: they expire on their normal
+  payment timer (15 minutes). Nothing is refunded automatically.
+- **Frozen for the owner.** The owner cannot edit, save as draft, submit, unpublish or apply
+  an AI draft while suspended (`BusinessListingStatus::lockedForOwner()`), so they cannot
+  leave the state on their own. Delete still works (account and business deletion are never
+  refused). In the app the listing stays under Live with a "Suspended" label and the reason,
+  so its Orders screen is still reachable.
+- **Only unsuspend lifts it.** `approve` and `reject` refuse a suspended listing on every
+  path, the app's `/api/admin` included.
+
+### 10.2 Verifications
+
+Queue of `verification_submissions`: user identity documents and the 3-03 business
+documents, filter by status and type, oldest pending first. Approve, or reject with a
+reason, only while `pending`, on the locked row, through `VerificationService` (the service
+behind `/api/admin/verifications`).
+
+The document is read from the private disk by `VerificationController::document`, a route
+inside the admin panel with `verifications.view` **and** `signed:relative`. The page builds
+a relative URL signed for `admin.documents.url_ttl_minutes` (5, `ADMIN_DOCUMENT_URL_MINUTES`).
+So the file needs both a signed-in admin with the permission and a fresh signature; the
+link alone, or the session alone, gets nothing. Images (JPEG, PNG, GIF, WebP) are shown in
+the page with `<img>` (the content policy allows `img-src 'self'`); a PDF opens in its own
+tab; anything else (HEIC) downloads. Every serve writes `verifications.document_viewed`.
+The admin response headers apply (`no-store`, no scripts, no framing). The app's
+`/api/media/verification/{id}` link (6 hours, for `AdminReviewScreen`) is unchanged.
+
+### 10.3 Reports
+
+The `content_reports` table the app fills (`POST /api/reports`) already existed, so this is
+the real queue, not a new feature. Filters by status (`open`, `resolved`, `dismissed`, all)
+and reason; oldest open first. Close a report as resolved (action taken) or dismissed (no
+breach) with a required note (`resolution_note`, new column; `dismissed` is a new status
+value). `ContentReportService::close` is the one rule, also used by
+`POST /api/admin/reports/{id}/resolve` now: an open report closes once, closing it again the
+same way changes nothing, a closed report is not closed the other way. The page shows the
+message excerpt the reporter sent with the report; no other message content.
+
+### 10.4 Users
+
+Lookup: digits = id; contains `@` = email prefix; `+` = phone prefix; otherwise username
+prefix. The pages select a fixed column list: never the password hash, remember token,
+any token value, message content or AI summaries. Token counts and last use are shown.
+
+There was no way to disable a user, so 3-17 adds one (`users.disabled_at`,
+`disabled_by_user_id`, `disabled_reason`, `App\Services\Auth\UserDisableService`):
+
+- Disable deletes every Sanctum token of the user (device tokens included) and their push
+  tokens, in one transaction with the audit row.
+- Sign-in is refused: OTP verify answers 422 `ACCOUNT_DISABLED` after a correct code; the
+  review login and an account switch answer 403 `ACCOUNT_DISABLED`; a device token of a
+  disabled user is never valid (`DeviceTokenService::findValid`).
+- `App\Http\Middleware\Authenticate` refuses a disabled user on every `auth:sanctum`
+  request (the API, broadcasting auth, calls), so an app web session still in a session
+  file ends at its next request (401, and the web session is invalidated).
+- Refused: disabling yourself, and the configured store review account
+  (`gocha.review_login.email`). Enable clears the fields; the person signs in again.
+- Content, chats and businesses stay. A disabled owner's business is not suspended
+  automatically: the page says to suspend it separately.
+
+### 10.5 Orders
+
+Read only: lists of orders and reservations with status, business and customer filters;
+detail with lines, money, the fee copied on the order, and the status history from
+`commerce_transitions` (the 3-10 audit trail). Once the 3-14 tables exist the order page
+also lists refunds and disputes. No admin route changes an order (a test checks that every
+`admin/orders*` and `admin/reservations*` route is GET only).
+
+### 10.6 Fees and 10.7 Payouts: built before 3-14 is merged
+
+The fee table, ledger and payout tables come from 3-14 (PR #104), which was open and not
+merged when 3-17 was built. Both pages are built against its design and its migration as
+written on `feature/3-14-stripe`, behind `App\Admin\Pages\PaymentTables::exist()`:
+
+- Without the tables, both pages say "not installed" and the fee form refuses changes
+  (`phase/3` works as before).
+- `App\Admin\Pages\FeeSettings` uses 3-14's `App\Services\Payments\PlatformFeeSettings`
+  when that class exists, so after the merge the page and `PUT /api/admin/payments/fee`
+  share one rule. Before that it applies the same rule on the table directly: the newest
+  row is current, before any row the config default (100 bps), 0 to `max_fee_bps` (1000).
+- **Fee**: current value, refund rule, history with who changed it, and a change (percent
+  with up to two decimals, stored as basis points, plus "return the fee on refunds"). A
+  change is a new history row. It applies to orders created after it: 3-14 copies
+  `fee_bps` / `fee_minor` onto each order at creation, and nothing here touches orders.
+- **Payouts**: ledger totals per currency for 7 / 30 / 90 / 365 days (gross, Gocha fee,
+  Stripe fee as Stripe reported it, net, not yet reconciled), totals per business, the
+  connected accounts summary, the latest `stripe_payouts`, and open reconciliation
+  issues. No Stripe call is made from the admin.
+- Tests create the 3-14 fee table with its migration's columns when it is missing.
+
+### 10.8 Admins
+
+List of admin sign-ins (role, 2FA set up, last sign-in, locked, on / off). Create a new
+sign-in for an existing Gocha user (email, role, password twice, at least 12 characters;
+the password is never in the audit row), turn one off or on, reset its 2FA. The same
+`AdminAccountManager` as the commands, so `auth_version` rises and sessions end the same
+way. An admin cannot turn off or reset their own sign-in here.
+
+### 10.9 Tests
+
+`tests/Feature/Admin/AdminPagesTest.php` and `AdminModerationRulesTest.php`: support is
+refused (403, audited) on every route its role lacks, with any id (role before binding);
+CSRF on the new actions; every action writes its audit row; approve / reject / suspend /
+unsuspend follow the status; suspension on Discover, page, catalog, new chat, customer
+message, new order and booking, the owner's open order, the owner's edits, the API approve,
+and unsuspend; the document only with an admin session, the permission and a valid
+signature, and refused after 5 minutes; verification decisions once; reports closed with a
+note, not reopened; a fee change is a new row and leaves an existing order's fee alone;
+disable revokes tokens and push tokens, refuses the old token, a web session, OTP sign-in
+and the review login, and enable restores sign-in; admin sign-ins created, toggled and
+reset, never on yourself; orders pages are read only. The 3-16 sweeps (sign-in and 2FA on
+every page, CSRF and an audit row on every changing route, a known permission on every
+route) cover the new routes automatically.
+
+### 10.10 Leftovers
+
+- After #104 merges: its `PUT /api/admin/payments/fee` changes the fee behind `is_admin`
+  only (no 2FA, no admin audit row). Remove it, or move fee changes to the web admin only.
+- After #104 merges: `OrderPaymentService::start` does not check the business status, so a
+  customer could still pay an `awaiting_payment` order of a suspended business inside its
+  15-minute window. One check (`business is approved`) closes it.
+- Disabling a user does not drop a realtime socket that is already open; it fails at the
+  next reconnect or channel auth.
+- No live Stripe balance on the payouts page (the ledger only).
+- Admin pages were checked in a local browser only, not behind nginx.

@@ -11,6 +11,7 @@ use App\Models\User;
 use App\Models\UserBlock;
 use App\Services\Alerts\SuperAdminAlerter;
 use App\Services\Calls\CallService;
+use App\Services\Safety\ContentReportService;
 use App\Services\Status\StatusService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -217,11 +218,8 @@ class SafetyController extends Controller
 
     public function resolveReport(Request $request, ContentReport $contentReport): JsonResponse
     {
-        $contentReport->forceFill([
-            'status' => ContentReport::STATUS_RESOLVED,
-            'resolved_by_user_id' => $request->user()->id,
-            'resolved_at' => now(),
-        ])->save();
+        // Same rule as the web admin (3-17). Resolving again is a no-op.
+        app(ContentReportService::class)->close($contentReport, ContentReport::STATUS_RESOLVED, $request->user());
 
         return response()->json(['report' => $contentReport->fresh(['reporter', 'reportedUser'])->toAdminPayload()]);
     }

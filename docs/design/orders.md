@@ -209,7 +209,7 @@ Locking: the deletion locks the user's conversations, then the user, then the bu
 ## 10. Not handled here
 
 - A business cancelling a paid **reservation** may still pass `refund: false` from `confirmed` (the order rule in section 3 does not cover reservations). The client's terms should decide; the order rule is the model.
-- An admin suspending a business (3-17) does nothing to its open orders yet.
+- An admin suspending a business (3-17) leaves its open orders and bookings with the owner and refuses new ones (`docs/design/admin.md` section 10.1). Unpaid orders expire on their timer; nothing is cancelled or refunded by the suspension.
 - Account deletion racing a message send in one of the user's chats no longer deadlocks (section 5), but a message stored after the deletion committed fails on its sender reference; the app cannot get there because the user's tokens are gone.
 - A refund made outside the app on a live paid reservation marks the order `refunded` and leaves the reservation as it is.
 - 429 answers use the shared wording, which mentions sign-in attempts.
