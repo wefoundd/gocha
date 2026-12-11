@@ -6,21 +6,21 @@ use App\Admin\AdminPermission as P;
 use App\Http\Middleware\Admin\EnsureAdminPermission;
 use App\Models\AdminAccount;
 use App\Models\AdminAuditLog;
-use App\Models\BusinessListing;
 use App\Models\ContentReport;
 use App\Models\Order;
+use App\Models\PlatformFeeSetting;
 use App\Models\User;
 use App\Models\VerificationSubmission;
+use App\Services\Payments\PlatformFeeSettings;
 use App\Support\BusinessListingStatus;
 use App\Support\VerificationStatus;
-use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Route;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
 use Tests\Support\ActsAsAdmin;
 use Tests\Support\CommerceFixtures;
+use Tests\Support\PaymentFixtures;
 use Tests\TestCase;
 
 /**
@@ -30,7 +30,7 @@ use Tests\TestCase;
  */
 class AdminPagesTest extends TestCase
 {
-    use ActsAsAdmin, CommerceFixtures, RefreshDatabase;
+    use ActsAsAdmin, CommerceFixtures, PaymentFixtures, RefreshDatabase;
 
     public function test_support_is_refused_on_every_page_and_action_its_role_lacks(): void
     {
@@ -232,55 +232,44 @@ class AdminPagesTest extends TestCase
         $this->actingAs($apiAdmin)->postJson("/api/admin/reports/{$first->id}/resolve")->assertOk()->assertJsonPath('report.status', 'resolved');
     }
 
-    public function test_fee_page_waits_for_the_payments_tables(): void
+    public function test_a_fee_change_is_a_new_history_row_and_applies_to_new_orders_only(): void
     {
-        if (Schema::hasTable('platform_fee_settings')) {
-            $this->markTestSkipped('3-14 is merged: the fee table exists.');
-        }
-
-        $this->signInAdmin($this->makeAdmin());
-        $this->adminGet('/admin/fees')->assertOk()->assertSee('not installed');
-        $this->adminPost('/admin/fees', ['fee_percent' => '2', 'refund_returns_fee' => '1'])->assertRedirect('/admin/fees');
-        $this->assertAdminErrors('fee');
-        $this->adminGet('/admin/payouts')->assertOk()->assertSee('not installed');
-    }
-
-    public function test_a_fee_change_is_a_new_history_row_and_leaves_existing_orders_alone(): void
-    {
-        $this->createFeeTableIfMissing();
+        $this->enablePayments();
         $owner = User::factory()->create();
-        $listing = $this->listing($owner);
-        $existing = Order::query()->create([
-            'kind' => 'order', 'business_listing_id' => $listing->id, 'business_name' => $listing->name,
-            'customer_user_id' => User::factory()->create()->id, 'status' => 'paid', 'fulfilment_type' => 'pickup',
-            'currency' => 'USD', 'total_minor' => 1250, 'fee_bps' => 100, 'fee_minor' => 13,
-            'idempotency_key' => 'fee-test-0001', 'request_hash' => str_repeat('a', 64),
-        ]);
+        $customer = User::factory()->create();
+        $shop = $this->listing($owner);
+        $this->connect($shop);
+        $pizza = $this->product($shop);   // 12.50
+        $place = fn () => Order::query()->findOrFail(
+            $this->placeOrder($customer, $shop, [['itemId' => $pizza->id, 'quantity' => 1]])->assertCreated()->json('order.id'),
+        );
+
+        // Before any change: the config default, 1%.
+        $before = $place();
+        $this->assertSame([100, 13], [$before->fee_bps, $before->fee_minor]);
 
         $admin = $this->makeAdmin();
         $this->signInAdmin($admin);
-        $this->adminGet('/admin/fees')->assertOk()->assertSee('1.00%');
+        $this->adminGet('/admin/fees')->assertOk()->assertSee('1.00%')->assertSee('config default');
 
         $this->adminPost('/admin/fees', ['fee_percent' => '10.5', 'refund_returns_fee' => '1'])->assertRedirect();
         $this->assertAdminErrors('fee_percent');
+        $this->assertSame(0, PlatformFeeSetting::query()->count());
 
         $this->adminPost('/admin/fees', ['fee_percent' => '2.5', 'refund_returns_fee' => '0'])->assertRedirect('/admin/fees');
-        $row = \Illuminate\Support\Facades\DB::table('platform_fee_settings')->orderByDesc('id')->first();
-        $this->assertSame(250, (int) $row->fee_bps);
-        $this->assertFalse((bool) $row->refund_returns_fee);
-        $this->assertSame($admin->user_id, (int) $row->changed_by_user_id);
-        $this->assertSame(['feeBps' => 250, 'refundReturnsFee' => false], array_intersect_key(app(\App\Admin\Pages\FeeSettings::class)->current(), ['feeBps' => 0, 'refundReturnsFee' => 0]));
+        $row = PlatformFeeSetting::query()->sole();
+        $this->assertSame([250, false, $admin->user_id], [$row->fee_bps, $row->refund_returns_fee, (int) $row->changed_by_user_id]);
+        $this->assertSame(['feeBps' => 250, 'refundReturnsFee' => false], app(PlatformFeeSettings::class)->current());
         $this->assertAudit('fees.changed', (string) $row->id, ['fee_bps' => 250]);
         $this->assertSame(100, AdminAuditLog::query()->where('action', 'fees.changed')->sole()->before['fee_bps']);
 
-        // The order made before the change keeps its own copy.
-        $existing->refresh();
-        $this->assertSame(100, $existing->fee_bps);
-        $this->assertSame(13, $existing->fee_minor);
+        // New orders take the new fee; the order made before keeps its copy.
+        $after = $place();
+        $this->assertSame([250, 31, false], [$after->fee_bps, $after->fee_minor, $after->fee_refundable]);
+        $this->assertSame([100, 13, true], [$before->fresh()->fee_bps, $before->fresh()->fee_minor, $before->fresh()->fee_refundable]);
 
-        $this->adminPost('/admin/fees', ['fee_percent' => '1', 'refund_returns_fee' => '1'])->assertRedirect();
-        $this->assertSame(2, \Illuminate\Support\Facades\DB::table('platform_fee_settings')->count());
-        $this->adminGet('/admin/fees')->assertOk()->assertSee('2.50%')->assertSee('1.00%');
+        $this->adminGet('/admin/fees')->assertOk()->assertSee('2.50%');
+        $this->adminGet('/admin/payouts')->assertOk()->assertSee('Connected accounts');
     }
 
     public function test_admin_sign_ins_are_managed_from_the_web_and_audited(): void
@@ -373,22 +362,5 @@ class AdminPagesTest extends TestCase
             $this->assertSame($value, $row->after[$key] ?? null, "{$action}: {$key}");
         }
         $this->assertNotNull($row->admin_account_id);
-    }
-
-    /** The 3-14 table (PR #104), as its migration creates it, when this branch runs without it. */
-    private function createFeeTableIfMissing(): void
-    {
-        if (Schema::hasTable('platform_fee_settings')) {
-            return;
-        }
-
-        Schema::create('platform_fee_settings', function (Blueprint $table) {
-            $table->id();
-            $table->unsignedSmallInteger('fee_bps');
-            $table->boolean('refund_returns_fee');
-            $table->foreignId('changed_by_user_id')->nullable()->constrained('users')->nullOnDelete();
-            $table->dateTime('effective_at');
-            $table->dateTime('created_at');
-        });
     }
 }

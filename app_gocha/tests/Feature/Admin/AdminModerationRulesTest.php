@@ -3,9 +3,9 @@
 namespace Tests\Feature\Admin;
 
 use App\Models\AdminAuditLog;
-use App\Models\BusinessListing;
 use App\Models\DevicePushToken;
 use App\Models\LoginOtp;
+use App\Models\Order;
 use App\Models\User;
 use App\Services\Auth\DeviceTokenService;
 use App\Support\BusinessListingStatus;
@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Tests\Support\ActsAsAdmin;
 use Tests\Support\CommerceFixtures;
+use Tests\Support\PaymentFixtures;
 use Tests\TestCase;
 
 /**
@@ -22,7 +23,7 @@ use Tests\TestCase;
  */
 class AdminModerationRulesTest extends TestCase
 {
-    use ActsAsAdmin, CommerceFixtures, RefreshDatabase;
+    use ActsAsAdmin, CommerceFixtures, PaymentFixtures, RefreshDatabase;
 
     public function test_a_suspended_business_is_hidden_and_takes_nothing_new_while_open_orders_stay_with_the_owner(): void
     {
@@ -90,6 +91,27 @@ class AdminModerationRulesTest extends TestCase
         $this->assertContains($listing->id, collect($this->getJson('/api/businesses')->json('listings'))->pluck('id')->all());
         $this->actingAs($newCustomer)->postJson("/api/businesses/{$listing->id}/conversation")->assertCreated();
         $this->placeOrder($newCustomer, $listing, [['itemId' => $product->id, 'quantity' => 1]])->assertCreated();
+    }
+
+    public function test_a_suspended_business_takes_no_payment_on_an_unpaid_order(): void
+    {
+        $this->enablePayments();
+        $owner = User::factory()->create();
+        $customer = User::factory()->create();
+        $listing = $this->listing($owner);
+        $this->connect($listing);
+        $product = $this->product($listing);
+        $orderId = $this->placeOrder($customer, $listing, [['itemId' => $product->id, 'quantity' => 1]])->assertCreated()->json('order.id');
+
+        $this->signInAdmin($this->makeAdmin());
+        $this->adminPost("/admin/businesses/{$listing->id}/suspend", ['reason' => 'Chargebacks'])->assertRedirect();
+
+        $this->actingAs($customer)->postJson("/api/orders/{$orderId}/payment")
+            ->assertStatus(409)->assertJsonPath('code', 'BUSINESS_UNAVAILABLE');
+        $this->assertNull(Order::query()->findOrFail($orderId)->payment_intent_id);
+
+        $this->adminPost("/admin/businesses/{$listing->id}/unsuspend")->assertRedirect();
+        $this->actingAs($customer)->postJson("/api/orders/{$orderId}/payment")->assertOk();
     }
 
     public function test_disabling_a_user_revokes_their_tokens_and_blocks_every_sign_in(): void

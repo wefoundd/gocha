@@ -2,15 +2,8 @@
 @section('title', 'Fees')
 @section('content')
     <h1>Gocha fee</h1>
-    @if (! $available)
-        <div class="warnbox">
-            Payments are not installed on this server yet. The fee table comes with the Stripe build (3-14, PR #104).
-            This page shows the fee and its history, and changes it, once that is merged and migrated.
-        </div>
-        <p class="muted">Until then no order carries a fee: orders keep <span class="mono">fee_bps</span> empty.</p>
-    @else
         <div class="grid">
-            <div class="card stat"><b>{{ \App\Admin\Pages\FeeSettings::percent($current['feeBps']) }}</b><span class="muted">current fee ({{ $current['feeBps'] }} basis points)</span></div>
+            <div class="card stat"><b>{{ \App\Support\PlatformFee::percent($current['feeBps']) }}</b><span class="muted">current fee ({{ $current['feeBps'] }} basis points)</span></div>
             <div class="card stat"><b>{{ $current['refundReturnsFee'] ? 'Yes' : 'No' }}</b><span class="muted">fee returned on refunds, in proportion</span></div>
             <div class="card stat"><b>{{ $current['since']?->format('Y-m-d') ?? 'default' }}</b><span class="muted">{{ $current['isDefault'] ? 'no change made yet: the config default applies' : 'in effect since (UTC)' }}</span></div>
         </div>
@@ -43,8 +36,8 @@
             <tbody>
             @forelse ($history as $row)
                 <tr>
-                    <td class="mono small">{{ $row->effective_at }}</td>
-                    <td class="num mono">{{ \App\Admin\Pages\FeeSettings::percent((int) $row->fee_bps) }}</td>
+                    <td class="mono small">{{ $row->effective_at?->format('Y-m-d H:i') }}</td>
+                    <td class="num mono">{{ \App\Support\PlatformFee::percent((int) $row->fee_bps) }}</td>
                     <td>{{ $row->refund_returns_fee ? 'Yes' : 'No' }}</td>
                     <td>{{ $row->changed_by_email ?? $row->changed_by_username ?? ($row->changed_by_user_id ? '#'.$row->changed_by_user_id : '—') }}</td>
                 </tr>
@@ -54,5 +47,4 @@
             </tbody>
         </table>
         @include('admin.partials.pager', ['rows' => $history])
-    @endif
 @endsection

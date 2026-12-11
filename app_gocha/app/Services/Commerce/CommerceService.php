@@ -3,6 +3,9 @@
 namespace App\Services\Commerce;
 
 use App\Exceptions\OrderException;
+use App\Exceptions\PaymentException;
+use App\Jobs\Payments\CancelOrderPaymentIntent;
+use App\Jobs\Payments\RefundOrder;
 use App\Models\BusinessListing;
 use App\Models\CatalogItem;
 use App\Models\CommerceTransition;
@@ -11,6 +14,7 @@ use App\Models\Order;
 use App\Models\Reservation;
 use App\Models\User;
 use App\Models\UserBlock;
+use App\Services\Payments\PaymentTerms;
 use App\Services\Safety\ContentFilter;
 use App\Support\BusinessListingStatus;
 use App\Support\CatalogItemType;
@@ -27,6 +31,7 @@ use App\Support\ReservationStatus;
 use App\Support\ReservationTransitions;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
+use Closure;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -59,12 +64,21 @@ use Throwable;
  *
  * Nothing here marks an order paid for a client. `markOrderPaid` and
  * `markOrderRefunded` are for the payment webhook (3-14) only.
+ *
+ * Payments (3-14, docs/design/payments-stripe.md): the fee, the Q9 refund
+ * rule and the Stripe account are copied onto the order at creation
+ * (PaymentTerms), which also refuses a priced order the business cannot
+ * charge. This class never calls Stripe. When it asks for a refund
+ * (`requestRefund`) or closes an unpaid order that has a PaymentIntent, it
+ * queues a job after the transaction commits; the payment services come back
+ * in through `withLockedOrder`.
  */
 class CommerceService
 {
     public function __construct(
         private readonly ContentFilter $filter,
         private readonly CommerceCards $cards,
+        private readonly PaymentTerms $terms,
     ) {}
 
     // ---------------------------------------------------------------------
@@ -155,6 +169,7 @@ class CommerceService
                 if (UserBlock::existsBetween((int) $customer->id, (int) $business->owner_user_id)) {
                     throw new OrderException('FORBIDDEN', 'You cannot order from this business.', 403);
                 }
+                $this->confirmPaymentTerms($locked, $business);
             }
 
             $this->moveOrder($locked, OrderStatus::AWAITING_PAYMENT, OrderActor::CUSTOMER, $customer, CommerceReason::SUBMITTED);
@@ -228,7 +243,7 @@ class CommerceService
                     );
                 }
                 if (! $keep) {
-                    $locked->refund_requested_at = now();
+                    $this->requestRefund($locked);
                 }
             }
 
@@ -326,7 +341,7 @@ class CommerceService
 
             if (in_array($order->status, [OrderStatus::CANCELLED, OrderStatus::EXPIRED], true)) {
                 $order->paid_at = now();
-                $order->refund_requested_at = now();
+                $this->requestRefund($order);
                 $order->save();
                 $this->audit(
                     CommerceTransition::ORDER,
@@ -377,9 +392,14 @@ class CommerceService
      * and slots. Safe to run again or twice at once: each order is checked
      * under its lock.
      *
+     * `$mayExpire` (3-14) is asked first for each order, outside any
+     * transaction: it cancels the order's PaymentIntent, and answers false
+     * when a payment is in progress (the order then waits a little longer).
+     *
+     * @param  (Closure(int): bool)|null  $mayExpire
      * @return int orders expired by this call
      */
-    public function expireDueOrders(int $limit = 500): int
+    public function expireDueOrders(int $limit = 500, ?Closure $mayExpire = null): int
     {
         $ids = Order::query()
             ->whereIn('status', OrderStatus::unpaid())
@@ -391,6 +411,9 @@ class CommerceService
         $expired = 0;
         foreach ($ids as $id) {
             try {
+                if ($mayExpire !== null && ! $mayExpire((int) $id)) {
+                    continue;
+                }
                 $expired += $this->expireOrder((int) $id) ? 1 : 0;
             } catch (Throwable $e) {
                 // One bad order must not hold up the rest.
@@ -426,6 +449,56 @@ class CommerceService
             }
 
             return true;
+        });
+    }
+
+    /**
+     * Give an order still waiting for payment a little longer, because its
+     * payment is in progress at the deadline (3-14, design section 2.6).
+     * Never shortens the window. False when the order is no longer waiting.
+     */
+    public function extendPaymentWindow(int $orderId, int $minutes): bool
+    {
+        return DB::transaction(function () use ($orderId, $minutes) {
+            [$order] = $this->lockOrder($orderId);
+            if ($order->status !== OrderStatus::AWAITING_PAYMENT) {
+                return false;
+            }
+
+            $until = now()->addMinutes(max(1, $minutes));
+            if ($order->expires_at === null || $order->expires_at->lt($until)) {
+                $order->expires_at = $until;
+                $order->save();
+            }
+
+            return true;
+        });
+    }
+
+    /**
+     * Run `$work` in a transaction holding the order's lock (reservation
+     * first, then the order: steps 3 and 4 of the lock order). For the payment
+     * services (3-14), which keep refunds and payment details under the same
+     * lock as the status. `$work` must not change `status`: only the methods
+     * of this class do.
+     *
+     * @template T
+     *
+     * `$actor`, when a person asked (an owner's refund), is locked first:
+     * step 1, as for every owner call.
+     *
+     * @param  Closure(Order): T  $work
+     * @return T
+     */
+    public function withLockedOrder(int $orderId, Closure $work, ?User $actor = null): mixed
+    {
+        return DB::transaction(function () use ($orderId, $work, $actor) {
+            if ($actor !== null) {
+                $this->lockUser($actor);
+            }
+            [$order] = $this->lockOrder($orderId);
+
+            return $work($order);
         });
     }
 
@@ -524,7 +597,9 @@ class CommerceService
     /**
      * Confirm, decline, complete, mark a no-show, or cancel. A paid
      * reservation can be confirmed only once its payment arrived. A decline
-     * always refunds; `$refund` (default true) applies to a cancel.
+     * and a cancel always refund what was paid: `refund: false` on a cancel
+     * of a paid reservation is refused with 422 REFUND_REQUIRED (the business
+     * keeps a payment only through `no_show` or `completed`).
      */
     public function transitionReservationAsBusiness(
         Reservation $reservation,
@@ -559,7 +634,18 @@ class CommerceService
 
                 case ReservationStatus::CANCELLED:
                     $reason = CommerceReason::BUSINESS_CANCELLED;
-                    $this->closeReservationPayment($order, OrderActor::BUSINESS, $owner, CommerceReason::RESERVATION_CANCELLED, $refund ?? true);
+                    // The same rule as an order cancelled before handover: a
+                    // business that cancels a paid booking gives the money
+                    // back. Keeping it is for a no-show, which is its own move.
+                    if ($refund === false && $order && $order->status === OrderStatus::PAID) {
+                        throw new OrderException(
+                            'REFUND_REQUIRED',
+                            'A paid reservation can be cancelled only with a refund.',
+                            422,
+                            ['status' => $locked->status],
+                        );
+                    }
+                    $this->closeReservationPayment($order, OrderActor::BUSINESS, $owner, CommerceReason::RESERVATION_CANCELLED, true);
                     break;
 
                 case ReservationStatus::COMPLETED:
@@ -745,7 +831,7 @@ class CommerceService
             }
 
             if ($order->paid_at !== null) {
-                $order->refund_requested_at = now();
+                $this->requestRefund($order);
             }
             $this->moveOrder($order, OrderStatus::CANCELLED, OrderActor::SYSTEM, null, $reason);
         }
@@ -839,6 +925,10 @@ class CommerceService
             ];
         }
 
+        // 3-14: refused here when the business cannot be charged or the total
+        // is below the card minimum; otherwise the terms are copied below.
+        $terms = $this->terms->forNewOrder($business, (string) $currency, $total);
+
         foreach ($wanted as $itemId => $quantity) {
             /** @var CatalogItem $item */
             $item = $items->get($itemId);
@@ -862,7 +952,9 @@ class CommerceService
             'customer_note' => $input['note'],
             'currency' => $currency,
             'total_minor' => $total,
-            // fee_bps / fee_minor stay NULL: 3-14 snapshots the fee here.
+            // Fee, Q9 rule and Stripe account, fixed for the order's life.
+            // All NULL when there is nothing to pay or payments are off.
+            ...($terms ?? []),
             'idempotency_key' => $key,
             'request_hash' => $hash,
             'expires_at' => $this->paymentDeadline(),
@@ -935,6 +1027,7 @@ class CommerceService
         $mode = $this->reservationPaymentMode($business, $item);
         $order = null;
         if ($mode !== ReservationPaymentMode::NONE) {
+            $terms = $this->terms->forNewOrder($business, (string) $item->currency, (int) $item->price_minor);
             $order = Order::query()->create([
                 'kind' => OrderKind::RESERVATION,
                 'business_listing_id' => $business->id,
@@ -944,7 +1037,7 @@ class CommerceService
                 'status' => OrderStatus::AWAITING_PAYMENT,
                 'currency' => $item->currency,
                 'total_minor' => (int) $item->price_minor,
-                // fee_bps / fee_minor stay NULL: 3-14 snapshots the fee here.
+                ...($terms ?? []),
                 'expires_at' => $this->paymentDeadline(),
             ]);
             $order->lines()->create([
@@ -1064,6 +1157,18 @@ class CommerceService
         $order->save();
         $this->audit(CommerceTransition::ORDER, (int) $order->id, $actor, $user, $from, $to, $reason, $note);
 
+        // An unpaid order that closes must not be payable any more (3-14):
+        // cancel its PaymentIntent. If the customer paid in that moment, the
+        // webhook records a late payment and it is refunded.
+        if (
+            in_array($to, [OrderStatus::CANCELLED, OrderStatus::EXPIRED], true)
+            && $order->paid_at === null
+            && $order->payment_intent_id !== null
+            && $order->stripe_account_id !== null
+        ) {
+            $this->afterCommit(fn () => CancelOrderPaymentIntent::dispatch((int) $order->id));
+        }
+
         // 3-11: the chat card follows (realtime and push go out after commit).
         $this->cards->orderMoved($order, $to, $actor, $user);
     }
@@ -1161,10 +1266,67 @@ class CommerceService
             return;
         }
         if ($order->paid_at !== null && $refund) {
-            $order->refund_requested_at = now();
+            $this->requestRefund($order);
         }
 
         $this->moveOrder($order, OrderStatus::CANCELLED, $actor, $user, $reason);
+    }
+
+    /**
+     * The one place a refund is asked for. `$order` must be the locked row;
+     * the caller saves it (moveOrder, or itself). 3-14 makes the refund at
+     * Stripe from a queued job once this transaction has committed, and the
+     * refund webhook then calls markOrderRefunded. An order that was never
+     * charged through Stripe (free, or paid by the development command) has
+     * nothing to send.
+     */
+    private function requestRefund(Order $order): void
+    {
+        $order->refund_requested_at = now();
+
+        if ($order->payment_intent_id !== null && $order->stripe_account_id !== null) {
+            $this->afterCommit(fn () => RefundOrder::dispatch((int) $order->id));
+        }
+    }
+
+    /**
+     * Queue work for after the outermost transaction commits. A failure to
+     * queue must not undo or fail the order change: the every-minute sweep
+     * (RefundService::sweep) and the daily reconciliation pick it up.
+     */
+    private function afterCommit(Closure $dispatch): void
+    {
+        DB::afterCommit(function () use ($dispatch) {
+            try {
+                $dispatch();
+            } catch (Throwable $e) {
+                report($e);
+            }
+        });
+    }
+
+    /**
+     * A draft becomes a real order when it is submitted: its payment terms
+     * must still hold. One created while payments were off gets them now.
+     */
+    private function confirmPaymentTerms(Order $order, BusinessListing $business): void
+    {
+        if ((int) $order->total_minor === 0) {
+            return;
+        }
+
+        if ($order->stripe_account_id === null) {
+            foreach ($this->terms->forNewOrder($business, (string) $order->currency, (int) $order->total_minor) ?? [] as $column => $value) {
+                $order->{$column} = $value;
+            }
+
+            return;
+        }
+
+        $account = $this->terms->chargeableAccount((int) $business->id, (string) $order->currency);
+        if ($account->stripe_account_id !== $order->stripe_account_id) {
+            throw PaymentException::unavailable();
+        }
     }
 
     // ---------------------------------------------------------------------

@@ -12,7 +12,7 @@
             <dt>Fulfilment</dt><dd>{{ $order->fulfilment_type ?? '—' }}@if ($order->delivery_address) · {{ $order->delivery_address }}@endif @if ($order->pickup_note) · {{ $order->pickup_note }}@endif</dd>
             <dt>Customer note</dt><dd>{{ $order->customer_note ?? '—' }}</dd>
             <dt>Total</dt><dd class="mono">{{ \App\Admin\Pages\Money::format($order->total_minor, $order->currency) }}</dd>
-            <dt>Gocha fee</dt><dd class="mono">@if ($order->fee_bps === null) none (made before payments were on) @else {{ \App\Admin\Pages\FeeSettings::percent($order->fee_bps) }} = {{ \App\Admin\Pages\Money::format($order->fee_minor, $order->currency) }} @endif</dd>
+            <dt>Gocha fee</dt><dd class="mono">@if ($order->fee_bps === null) none (made before payments were on) @else {{ \App\Support\PlatformFee::percent($order->fee_bps) }} = {{ \App\Admin\Pages\Money::format($order->fee_minor, $order->currency) }} @endif</dd>
             <dt>Created</dt><dd class="mono">{{ $order->created_at?->format('Y-m-d H:i') }} UTC</dd>
             @if ($order->paid_at)<dt>Paid</dt><dd class="mono">{{ $order->paid_at->format('Y-m-d H:i') }} UTC</dd>@endif
             @if ($order->refund_requested_at)<dt>Refund requested</dt><dd class="mono">{{ $order->refund_requested_at->format('Y-m-d H:i') }} UTC</dd>@endif
@@ -40,28 +40,26 @@
     <h2>Status history</h2>
     @include('admin.orders._history', ['transitions' => $order->transitions])
 
-    @if ($refunds !== null)
-        <h2>Refunds</h2>
-        <table>
-            <thead><tr><th>#</th><th class="num">Amount</th><th>Status</th><th>Source</th><th>Failure</th><th>Created (UTC)</th></tr></thead>
-            <tbody>
-            @forelse ($refunds as $refund)
-                <tr>
-                    <td class="mono">{{ $refund->seq }}</td>
-                    <td class="num mono">{{ \App\Admin\Pages\Money::format((int) $refund->amount_minor, $refund->currency) }}</td>
-                    <td>@include('admin.partials.status', ['status' => $refund->status])</td>
-                    <td>{{ $refund->source }}</td>
-                    <td class="mono small">{{ $refund->failure_reason ?? '—' }}</td>
-                    <td class="mono small">{{ $refund->created_at }}</td>
-                </tr>
-            @empty
-                <tr><td colspan="6" class="muted">None.</td></tr>
-            @endforelse
-            </tbody>
-        </table>
-    @endif
+    <h2>Refunds</h2>
+    <table>
+        <thead><tr><th>#</th><th class="num">Amount</th><th>Status</th><th>Source</th><th>Failure</th><th>Created (UTC)</th></tr></thead>
+        <tbody>
+        @forelse ($refunds as $refund)
+            <tr>
+                <td class="mono">{{ $refund->seq }}</td>
+                <td class="num mono">{{ \App\Admin\Pages\Money::format((int) $refund->amount_minor, $refund->currency) }}</td>
+                <td>@include('admin.partials.status', ['status' => $refund->status])</td>
+                <td>{{ $refund->source }}</td>
+                <td class="mono small">{{ $refund->failure_reason ?? '—' }}</td>
+                <td class="mono small">{{ $refund->created_at?->format('Y-m-d H:i') }}</td>
+            </tr>
+        @empty
+            <tr><td colspan="6" class="muted">None.</td></tr>
+        @endforelse
+        </tbody>
+    </table>
 
-    @if ($disputes !== null && $disputes->isNotEmpty())
+    @if ($disputes->isNotEmpty())
         <h2>Disputes</h2>
         <table>
             <thead><tr><th class="num">Amount</th><th>Reason</th><th>Status</th><th>Evidence due</th><th>Closed</th></tr></thead>
@@ -71,8 +69,8 @@
                     <td class="num mono">{{ \App\Admin\Pages\Money::format((int) $dispute->amount_minor, $dispute->currency) }}</td>
                     <td>{{ $dispute->reason ?? '—' }}</td>
                     <td>@include('admin.partials.status', ['status' => $dispute->status])</td>
-                    <td class="mono small">{{ $dispute->evidence_due_by ?? '—' }}</td>
-                    <td class="mono small">{{ $dispute->closed_at ?? '—' }}</td>
+                    <td class="mono small">{{ $dispute->evidence_due_by?->format('Y-m-d H:i') ?? '—' }}</td>
+                    <td class="mono small">{{ $dispute->closed_at?->format('Y-m-d H:i') ?? '—' }}</td>
                 </tr>
             @endforeach
             </tbody>

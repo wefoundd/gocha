@@ -69,7 +69,9 @@ class OrderCardPresenter implements CardPresenter
         $receipt = $paid && ! in_array($status, [OrderStatus::AWAITING_PAYMENT, OrderStatus::DRAFT], true);
         $currency = (string) $order->currency;
         $total = CommerceText::money((int) $order->total_minor, $currency);
-        $paymentsOn = (bool) config('orders.payments_enabled');
+        // 3-14: Pay works only for an order that carries its payment terms (an
+        // order made while payments were off has none and cannot be paid).
+        $paymentsOn = (bool) config('orders.payments_enabled') && $order->stripe_account_id !== null;
 
         $primary = null;
         $secondary = null;

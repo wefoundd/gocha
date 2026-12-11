@@ -462,8 +462,11 @@ from `approved`; unsuspend returns to `approved`. Rules:
   keeps answering in existing chats and moves, cancels or refunds open orders and confirms,
   declines or completes open bookings, exactly as before (`manageOrders` is owner-only and
   does not look at the status). Customers can still cancel their own unpaid orders and
-  bookings. Unpaid orders are not cancelled by the suspension: they expire on their normal
-  payment timer (15 minutes). Nothing is refunded automatically.
+  bookings. Unpaid orders are not cancelled by the suspension, but they take no payment:
+  `OrderPaymentService::start` answers 409 `BUSINESS_UNAVAILABLE` for a business that is not
+  approved, and the order expires on its normal payment timer (15 minutes). A payment the
+  customer had already submitted before the suspension still completes through the webhook
+  and becomes an open order for the owner. Nothing is refunded automatically.
 - **Frozen for the owner.** The owner cannot edit, save as draft, submit, unpublish or apply
   an AI draft while suspended (`BusinessListingStatus::lockedForOwner()`), so they cannot
   leave the state on their own. Delete still works (account and business deletion are never
@@ -526,31 +529,28 @@ There was no way to disable a user, so 3-17 adds one (`users.disabled_at`,
 
 Read only: lists of orders and reservations with status, business and customer filters;
 detail with lines, money, the fee copied on the order, and the status history from
-`commerce_transitions` (the 3-10 audit trail). Once the 3-14 tables exist the order page
-also lists refunds and disputes. No admin route changes an order (a test checks that every
+`commerce_transitions` (the 3-10 audit trail), plus the 3-14 refunds and disputes (no
+refund note, no Stripe ids). No admin route changes an order (a test checks that every
 `admin/orders*` and `admin/reservations*` route is GET only).
 
-### 10.6 Fees and 10.7 Payouts: built before 3-14 is merged
+### 10.6 Fees and 10.7 Payouts
 
-The fee table, ledger and payout tables come from 3-14 (PR #104), which was open and not
-merged when 3-17 was built. Both pages are built against its design and its migration as
-written on `feature/3-14-stripe`, behind `App\Admin\Pages\PaymentTables::exist()`:
+Both pages read the 3-14 tables and models (PR #104, merged into `phase/3` while 3-17 was
+open; the branch first had a "not installed" fallback, removed after the merge).
 
-- Without the tables, both pages say "not installed" and the fee form refuses changes
-  (`phase/3` works as before).
-- `App\Admin\Pages\FeeSettings` uses 3-14's `App\Services\Payments\PlatformFeeSettings`
-  when that class exists, so after the merge the page and `PUT /api/admin/payments/fee`
-  share one rule. Before that it applies the same rule on the table directly: the newest
-  row is current, before any row the config default (100 bps), 0 to `max_fee_bps` (1000).
 - **Fee**: current value, refund rule, history with who changed it, and a change (percent
-  with up to two decimals, stored as basis points, plus "return the fee on refunds"). A
-  change is a new history row. It applies to orders created after it: 3-14 copies
-  `fee_bps` / `fee_minor` onto each order at creation, and nothing here touches orders.
+  with up to two decimals, stored as basis points, plus "return the fee on refunds").
+  Reads and changes go through 3-14's `App\Services\Payments\PlatformFeeSettings`, the
+  same rule as `PUT /api/admin/payments/fee`: the newest row is current, before any row
+  the config default (100 bps), 0 to `payments.max_fee_bps` (1000). A change is a new
+  history row and an audit row `fees.changed` (before / after). It applies to orders
+  created after it: 3-14 copies `fee_bps` / `fee_minor` / `fee_refundable` onto each order
+  at creation, and nothing here touches orders.
 - **Payouts**: ledger totals per currency for 7 / 30 / 90 / 365 days (gross, Gocha fee,
   Stripe fee as Stripe reported it, net, not yet reconciled), totals per business, the
   connected accounts summary, the latest `stripe_payouts`, and open reconciliation
-  issues. No Stripe call is made from the admin.
-- Tests create the 3-14 fee table with its migration's columns when it is missing.
+  issues. No Stripe call is made from the admin: it shows what the webhooks and the
+  reconcile job recorded.
 
 ### 10.8 Admins
 
@@ -569,7 +569,8 @@ unsuspend follow the status; suspension on Discover, page, catalog, new chat, cu
 message, new order and booking, the owner's open order, the owner's edits, the API approve,
 and unsuspend; the document only with an admin session, the permission and a valid
 signature, and refused after 5 minutes; verification decisions once; reports closed with a
-note, not reopened; a fee change is a new row and leaves an existing order's fee alone;
+note, not reopened; a fee change is a new row, new orders take it and an earlier order
+keeps its own; a suspended business takes no payment on an unpaid order until unsuspended;
 disable revokes tokens and push tokens, refuses the old token, a web session, OTP sign-in
 and the review login, and enable restores sign-in; admin sign-ins created, toggled and
 reset, never on yourself; orders pages are read only. The 3-16 sweeps (sign-in and 2FA on
@@ -578,11 +579,8 @@ route) cover the new routes automatically.
 
 ### 10.10 Leftovers
 
-- After #104 merges: its `PUT /api/admin/payments/fee` changes the fee behind `is_admin`
-  only (no 2FA, no admin audit row). Remove it, or move fee changes to the web admin only.
-- After #104 merges: `OrderPaymentService::start` does not check the business status, so a
-  customer could still pay an `awaiting_payment` order of a suspended business inside its
-  15-minute window. One check (`business is approved`) closes it.
+- 3-14's `PUT /api/admin/payments/fee` still changes the fee behind `is_admin` only (no
+  2FA, no admin audit row). Remove it, or move fee changes to the web admin only.
 - Disabling a user does not drop a realtime socket that is already open; it fails at the
   next reconnect or channel auth.
 - No live Stripe balance on the payouts page (the ledger only).

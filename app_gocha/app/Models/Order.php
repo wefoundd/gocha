@@ -25,6 +25,7 @@ class Order extends Model
         'total_minor' => 'integer',
         'fee_bps' => 'integer',
         'fee_minor' => 'integer',
+        'fee_refundable' => 'boolean',
         'expires_at' => 'datetime',
         'paid_at' => 'datetime',
         'refund_requested_at' => 'datetime',
@@ -33,7 +34,10 @@ class Order extends Model
         'stock_released_at' => 'datetime',
     ];
 
-    protected $hidden = ['idempotency_key', 'request_hash', 'payment_intent_id'];
+    protected $hidden = [
+        'idempotency_key', 'request_hash', 'payment_intent_id',
+        'stripe_account_id', 'charge_id', 'application_fee_id',
+    ];
 
     public function business(): BelongsTo
     {
@@ -60,6 +64,11 @@ class Order extends Model
         return $this->hasMany(CommerceTransition::class, 'subject_id')
             ->where('subject_type', CommerceTransition::ORDER)
             ->orderBy('id');
+    }
+
+    public function refunds(): HasMany
+    {
+        return $this->hasMany(OrderRefund::class)->orderBy('seq');
     }
 
     public function isReservationPayment(): bool
@@ -110,6 +119,12 @@ class Order extends Model
                 : null,
             'paidAt' => $this->paid_at?->toIso8601String(),
             'cancelledAt' => $this->cancelled_at?->toIso8601String(),
+            // 3-14: true when the customer may open the payment sheet
+            // (POST /orders/{id}/payment); the last decline code, if any.
+            'payable' => $this->status === OrderStatus::AWAITING_PAYMENT
+                && (int) $this->total_minor > 0
+                && $this->stripe_account_id !== null,
+            'lastPaymentError' => $this->paid_at === null ? $this->last_payment_error : null,
             'refundRequested' => $this->refund_requested_at !== null,
             'refundedAt' => $this->refunded_at?->toIso8601String(),
             'createdAt' => $this->created_at?->toIso8601String(),
@@ -125,6 +140,7 @@ class Order extends Model
             $payload['customerName'] = $this->customer?->name;
             $payload['feeBps'] = $this->fee_bps;
             $payload['feeMinor'] = $this->fee_minor;
+            $payload['feeRefundable'] = $this->fee_refundable;
         }
 
         if ($withHistory) {

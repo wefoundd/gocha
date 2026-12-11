@@ -3,12 +3,11 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Models\Order;
+use App\Models\OrderDispute;
 use App\Models\Reservation;
 use App\Support\OrderStatus;
 use App\Support\ReservationStatus;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
@@ -54,13 +53,9 @@ class OrderController extends AdminController
 
         return view('admin.orders.show', [
             'order' => $order,
-            // 3-14 tables, shown once they exist (PR #104).
-            'refunds' => Schema::hasTable('order_refunds')
-                ? DB::table('order_refunds')->where('order_id', $order->id)->orderBy('seq')->get(['seq', 'amount_minor', 'currency', 'status', 'source', 'failure_reason', 'created_at', 'succeeded_at'])
-                : null,
-            'disputes' => Schema::hasTable('order_disputes')
-                ? DB::table('order_disputes')->where('order_id', $order->id)->orderBy('id')->get(['amount_minor', 'currency', 'reason', 'status', 'evidence_due_by', 'closed_at'])
-                : null,
+            // 3-14 refunds and disputes. The refund note and Stripe ids are not shown.
+            'refunds' => $order->refunds()->orderBy('seq')->get(['seq', 'amount_minor', 'currency', 'status', 'source', 'failure_reason', 'created_at', 'succeeded_at']),
+            'disputes' => OrderDispute::query()->where('order_id', $order->id)->orderBy('id')->get(['amount_minor', 'currency', 'reason', 'status', 'evidence_due_by', 'closed_at']),
         ]);
     }
 

@@ -2,12 +2,6 @@
 @section('title', 'Payouts')
 @section('content')
     <h1>Payouts overview</h1>
-    @if (! $available)
-        <div class="warnbox">
-            Payments are not installed on this server yet. The ledger and payout tables come with the Stripe build (3-14, PR #104).
-            This page fills in once that is merged and migrated.
-        </div>
-    @else
         <nav class="tabs">
             @foreach ([7, 30, 90, 365] as $option)
                 <a href="{{ route('admin.payouts', ['days' => $option]) }}" class="{{ $days === $option ? 'current' : '' }}">last {{ $option }} days</a>
@@ -98,5 +92,4 @@
             @endforelse
             </tbody>
         </table>
-    @endif
 @endsection

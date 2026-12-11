@@ -188,8 +188,8 @@ Design: `docs/design/admin.md` section 10.
 - Optional: `ADMIN_DOCUMENT_URL_MINUTES` (default 5), how long the signed link to a
   verification document works. It also needs an admin session, so a copied link is useless
   outside the admin.
-- **Fees** and **Payouts** say "not installed" until 3-14 (PR #104) is merged and its
-  migration has run. After that they read its tables; nothing to configure.
+- **Fees** and **Payouts** read the 3-14 payment tables; nothing to configure. With
+  payments switched off they show the default fee and empty payout tables.
 - After the deploy, in a browser: open Businesses, Verifications (open one document),
   Reports, Users (look yourself up), Orders and Admins, then find the rows in the audit log
   (`verifications.document_viewed` for the document).

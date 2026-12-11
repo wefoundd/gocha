@@ -2,7 +2,10 @@
 
 namespace App\Http\Controllers\Admin;
 
-use App\Admin\Pages\PaymentTables;
+use App\Models\BusinessStripeAccount;
+use App\Models\PaymentLedgerEntry;
+use App\Models\PaymentReconciliationIssue;
+use App\Models\StripePayout;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\View\View;
@@ -12,7 +15,7 @@ use Illuminate\View\View;
  * (docs/design/payments-stripe.md sections 6 and 10): the ledger (what Stripe
  * reported per balance transaction), the payouts Stripe sent to businesses,
  * the connected accounts and the open reconciliation issues. It makes no
- * Stripe call. Until the 3-14 tables exist the page says so.
+ * Stripe call, so it shows what the webhooks and the reconcile job recorded.
  */
 class PayoutController extends AdminController
 {
@@ -21,13 +24,9 @@ class PayoutController extends AdminController
         $data = $request->validate(['days' => ['nullable', 'integer', 'in:7,30,90,365']]);
         $days = (int) ($data['days'] ?? 30);
 
-        if (! PaymentTables::exist(PaymentTables::PAYOUTS)) {
-            return view('admin.payouts.index', ['available' => false, 'days' => $days]);
-        }
-
         $since = now()->subDays($days);
 
-        $totals = DB::table('payment_ledger')
+        $totals = PaymentLedgerEntry::query()->toBase()
             ->where('occurred_at', '>=', $since)
             ->groupBy('currency')
             ->orderBy('currency')
@@ -41,7 +40,7 @@ class PayoutController extends AdminController
                 DB::raw('sum(case when reconciled_at is null then 1 else 0 end) as unreconciled'),
             ]);
 
-        $byBusiness = DB::table('payment_ledger')
+        $byBusiness = PaymentLedgerEntry::query()->toBase()
             ->leftJoin('business_listings', 'business_listings.id', '=', 'payment_ledger.business_listing_id')
             ->where('payment_ledger.occurred_at', '>=', $since)
             ->groupBy('payment_ledger.business_listing_id', 'business_listings.name', 'payment_ledger.currency')
@@ -56,7 +55,7 @@ class PayoutController extends AdminController
                 DB::raw('sum(payment_ledger.net_minor) as net'),
             ]);
 
-        $payouts = DB::table('stripe_payouts')
+        $payouts = StripePayout::query()->toBase()
             ->leftJoin('business_listings', 'business_listings.id', '=', 'stripe_payouts.business_listing_id')
             ->orderByDesc('stripe_payouts.id')
             ->limit(50)
@@ -70,21 +69,20 @@ class PayoutController extends AdminController
                 'stripe_payouts.failure_code',
             ]);
 
-        $accounts = DB::table('business_stripe_accounts')->first([
+        $accounts = BusinessStripeAccount::query()->toBase()->first([
             DB::raw('count(*) as total'),
             DB::raw('sum(case when charges_enabled = 1 and disconnected_at is null then 1 else 0 end) as charging'),
             DB::raw('sum(case when payouts_enabled = 1 and disconnected_at is null then 1 else 0 end) as paying_out'),
             DB::raw('sum(case when disconnected_at is not null then 1 else 0 end) as disconnected'),
         ]);
 
-        $issues = DB::table('payment_reconciliation_issues')
+        $issues = PaymentReconciliationIssue::query()->toBase()
             ->whereNull('resolved_at')
             ->orderByDesc('last_seen_at')
             ->limit(20)
             ->get(['id', 'type', 'order_id', 'stripe_object_id', 'first_seen_at', 'last_seen_at']);
 
         return view('admin.payouts.index', [
-            'available' => true,
             'days' => $days,
             'totals' => $totals,
             'byBusiness' => $byBusiness,
