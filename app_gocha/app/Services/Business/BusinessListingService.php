@@ -3,8 +3,8 @@
 namespace App\Services\Business;
 
 use App\Models\BusinessListing;
-use App\Services\Business\Extraction\BusinessDraftService;
 use App\Models\User;
+use App\Services\Business\Extraction\BusinessDraftService;
 use App\Support\BusinessListingStatus;
 use App\Support\OpeningHours;
 use Illuminate\Support\Facades\Storage;
@@ -130,6 +130,7 @@ class BusinessListingService
         app(CatalogService::class)->deletePhotosFor($listing);
         // AI draft uploads are on the private disk (3-05); their rows cascade too.
         app(BusinessDraftService::class)->deleteUploadFilesFor([$listing->id]);
+        app(BusinessPhotoService::class)->deleteFilesFor($listing);
 
         foreach (['cover_photo_path', 'logo_photo_path'] as $column) {
             if ($listing->{$column}) {
@@ -156,6 +157,8 @@ class BusinessListingService
         Storage::disk('public')->put($path, $contents);
 
         $listing->forceFill(['cover_photo_path' => $path])->save();
+        // The owner's latest choice shows: a new single cover replaces a gallery cover (3-07).
+        app(BusinessPhotoService::class)->clearCover($listing);
 
         return $listing->fresh();
     }

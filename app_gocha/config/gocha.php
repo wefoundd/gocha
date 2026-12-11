@@ -330,6 +330,32 @@ return [
         'keep_drafts' => 5,
     ],
 
+    // Business photos (3-07, docs/design/business-photos.md).
+    'business_photos' => [
+        // Photos per listing, the cover included. Pending website imports count.
+        'max_photos' => (int) env('GOCHA_BUSINESS_PHOTOS_MAX', 12),
+        // Owner upload, checked by content after the size check.
+        'max_upload_kb' => 10 * 1024,
+        // One website image, cut off while streaming by SafeFetcher (image mode).
+        'max_download_bytes' => 8 * 1024 * 1024,
+        // Refused from the header before decoding (decompression bombs).
+        'max_pixels' => 32_000_000,
+        // Stored JPEG: longest side, quality. Shorter side below min_edge is refused (icons, spacers).
+        'max_edge' => 2048,
+        'min_edge' => 160,
+        'jpeg_quality' => 85,
+        // One website image download: requests (first + redirects) come from website_reader.max_redirects.
+        'download_deadline' => 30,
+        // Website images per hour, counted per image (like website reads, atomic).
+        'import_per_business_per_hour' => (int) env('GOCHA_BUSINESS_PHOTOS_IMPORT_PER_BUSINESS_PER_HOUR', 30),
+        'import_per_user_per_hour' => (int) env('GOCHA_BUSINESS_PHOTOS_IMPORT_PER_USER_PER_HOUR', 40),
+        'import_global_per_hour' => (int) env('GOCHA_BUSINESS_PHOTOS_IMPORT_GLOBAL_PER_HOUR', 300),
+        // An import still pending after this long is reported as failed (no worker).
+        'stale_after_seconds' => 600,
+        // Stored on every photo with who ticked it and when. Change it when the wording changes.
+        'rights_statement' => 'owner-rights-2026-12',
+    ],
+
     'gocha_ai' => [
         'max_history' => 20,
         'max_tokens' => 600,

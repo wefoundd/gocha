@@ -33,6 +33,8 @@ export { Badge } from './Badge';
 export type { BadgeProps, BadgeTone } from './Badge';
 export { Banner } from './Banner';
 export type { BannerProps, BannerTone } from './Banner';
+export { Checkbox } from './Checkbox';
+export type { CheckboxProps } from './Checkbox';
 export { Chip } from './Chip';
 export type { ChipProps } from './Chip';
 export { EmptyState } from './EmptyState';

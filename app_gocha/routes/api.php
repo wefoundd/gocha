@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\AuthTokenController;
 use App\Services\Auth\ReviewLoginService;
 use App\Http\Controllers\Api\BusinessListingController;
 use App\Http\Controllers\Api\BusinessDraftController;
+use App\Http\Controllers\Api\BusinessPhotoController;
 use App\Http\Controllers\Api\BusinessWebsiteReadController;
 use App\Http\Controllers\Api\CatalogController;
 use App\Http\Controllers\Api\CallController;
@@ -277,6 +278,20 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/{catalogItem}/photo', [CatalogController::class, 'uploadPhoto'])->whereNumber('catalogItem');
         Route::delete('/{catalogItem}/photo', [CatalogController::class, 'removePhoto'])->whereNumber('catalogItem');
         Route::delete('/{catalogItem}', [CatalogController::class, 'destroy'])->whereNumber('catalogItem');
+    });
+
+    // Business photos (3-07, docs/design/business-photos.md): owner only (BusinessListingPolicy::managePhotos).
+    // Changes share the `business-photos` limiter; website imports also have hourly limits in the service.
+    Route::prefix('/businesses/mine/{businessListing}/photos')->whereNumber('businessListing')->group(function () {
+        Route::get('/', [BusinessPhotoController::class, 'index']);
+        Route::get('/website-candidates', [BusinessPhotoController::class, 'candidates']);
+        Route::middleware('throttle:business-photos')->group(function () {
+            Route::post('/', [BusinessPhotoController::class, 'store']);
+            Route::post('/import', [BusinessPhotoController::class, 'import']);
+            Route::post('/reorder', [BusinessPhotoController::class, 'reorder']);
+            Route::post('/{businessPhoto}/cover', [BusinessPhotoController::class, 'cover'])->whereNumber('businessPhoto');
+            Route::delete('/{businessPhoto}', [BusinessPhotoController::class, 'destroy'])->whereNumber('businessPhoto');
+        });
     });
 
     Route::get('/groups/mine', [CommunityGroupController::class, 'mine']);

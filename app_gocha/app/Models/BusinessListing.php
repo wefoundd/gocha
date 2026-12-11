@@ -3,10 +3,12 @@
 namespace App\Models;
 
 use App\Support\BusinessListingStatus;
+use App\Support\BusinessPhotoStatus;
 use App\Support\VerificationStatus;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Support\Facades\Storage;
 
 class BusinessListing extends Model
@@ -67,6 +69,39 @@ class BusinessListing extends Model
         return $this->hasMany(VerificationSubmission::class);
     }
 
+    /** Gallery photos (3-07), every status. */
+    public function photos(): HasMany
+    {
+        return $this->hasMany(BusinessPhoto::class);
+    }
+
+    /** The gallery photo the owner made the cover, if it is ready (3-07). Eager-load it for lists. */
+    public function coverPhoto(): HasOne
+    {
+        return $this->hasOne(BusinessPhoto::class)
+            ->where('is_cover', true)
+            ->where('status', BusinessPhotoStatus::READY)
+            ->whereNotNull('path');
+    }
+
+    /**
+     * Ready gallery photos in the owner's order, for the public business page.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function publicPhotosPayload(): array
+    {
+        return $this->photos()
+            ->where('status', BusinessPhotoStatus::READY)
+            ->whereNotNull('path')
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get()
+            ->map(fn (BusinessPhoto $photo) => $photo->toPublicPayload())
+            ->values()
+            ->all();
+    }
+
     public function isApproved(): bool
     {
         return $this->status === BusinessListingStatus::APPROVED;
@@ -82,9 +117,14 @@ class BusinessListing extends Model
         return $this->owner_user_id;
     }
 
+    /**
+     * A gallery photo marked as cover (3-07) wins over the older single cover
+     * upload. Uploading a new single cover clears the gallery mark, so the
+     * owner's latest choice is what shows.
+     */
     public function coverPhotoUrl(): ?string
     {
-        return $this->publicPhotoUrl($this->cover_photo_path);
+        return $this->coverPhoto?->url() ?? $this->publicPhotoUrl($this->cover_photo_path);
     }
 
     public function logoPhotoUrl(): ?string

@@ -50,6 +50,8 @@ export type SettingsStackParamList = {
   BusinessVerification: { listingId: number };
   /** Owner's catalog editor (3-09). */
   BusinessCatalog: { listingId: number };
+  /** Owner's photo manager (3-07). */
+  BusinessPhotos: { listingId: number };
   AdminReview: undefined;
   UsernameSettings: undefined;
   LanguageSettings: undefined;
