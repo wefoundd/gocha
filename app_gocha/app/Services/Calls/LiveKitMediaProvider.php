@@ -56,7 +56,8 @@ class LiveKitMediaProvider implements CallMediaProvider
             'iss' => $this->apiKey,
             'sub' => $identity,
             'jti' => $identity,
-            'name' => $displayName,
+            // No name or other personal data goes to the call provider; the app
+            // shows names from our own call payload (docs/design/calls.md §7).
             'nbf' => $now->getTimestamp() - self::CLOCK_SKEW_SECONDS,
             'exp' => $expiresAt->getTimestamp(),
             'video' => [

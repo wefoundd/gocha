@@ -223,7 +223,7 @@ class CallTest extends TestCase
         $callerClaims = $this->decodeJoinToken($started->json('join.token'));
         $this->assertSame(self::LIVEKIT_KEY, $callerClaims->iss);
         $this->assertSame((string) $alice->id, $callerClaims->sub);
-        $this->assertSame('Alice Caller', $callerClaims->name);
+        $this->assertObjectNotHasProperty('name', $callerClaims);
         $this->assertSame($call->room_name, $callerClaims->video->room);
         $this->assertTrue($callerClaims->video->roomJoin);
         $this->assertTrue($callerClaims->video->canPublish);
