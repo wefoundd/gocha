@@ -1,13 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import {
-  Image,
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-  StyleSheet,
-} from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Image, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { MEDIA_PICKING_SUPPORTED, pickImage as pickImageMedia, toUploadFile } from '../../chat/pickMedia';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation, useRoute } from '@react-navigation/native';
@@ -15,7 +7,6 @@ import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 import {
-  ApiError,
   fetchBusinessIndustries,
   fetchMyBusinessListings,
   importGoogleBusiness,
@@ -29,12 +20,14 @@ import {
   type OwnerBusinessListing,
 } from '../../api/client';
 import { IndustryPicker } from '../../components/business/IndustryPicker';
-import { SettingsToggleRow } from '../../components/app';
-import { CtaButton } from '../../components/brand/CtaButton';
+import { ScreenContainer } from '../../components/app/ScreenContainer';
+import { Banner, Button, ListRow, ScreenHeader, Switch, TextField } from '../../components/ui';
 import { AddressAutocompleteField } from '../../components/places/AddressAutocompleteField';
 import { isSelectedPlace } from '../../places/addressPlaces';
 import { formatApiError } from '../../api/formatApiError';
 import { useAuth } from '../../context/AuthContext';
+import { useLanguage } from '../../i18n/LanguageContext';
+import type { StringKey } from '../../i18n/strings';
 import type { DiscoverStackParamList, SettingsStackParamList } from '../../navigation/types';
 import { useGochaTheme } from '../../theme';
 
@@ -80,6 +73,10 @@ export function BusinessListingFormScreen() {
   const route = useRoute<FormRoute>();
   const listingId = route.params?.listingId;
   const { theme } = useGochaTheme();
+  const { t } = useLanguage();
+  // Load callbacks read the current language without re-running on a switch.
+  const tRef = useRef(t);
+  tRef.current = t;
   const { user } = useAuth();
 
   const [savedListingId, setSavedListingId] = useState<number | undefined>(listingId);
@@ -110,7 +107,7 @@ export function BusinessListingFormScreen() {
     const listings = await fetchMyBusinessListings();
     const match = listings.find((item) => item.id === listingId);
     if (!match) {
-      setError('Listing not found.');
+      setError(tRef.current('businessForm.notFound'));
       return;
     }
     setExisting(match);
@@ -131,7 +128,7 @@ export function BusinessListingFormScreen() {
       .then(setIndustries)
       .catch(() => setIndustries([]));
     if (listingId) {
-      loadListing().catch(() => setError('Could not load listing.'));
+      loadListing().catch(() => setError(tRef.current('businessForm.loadFailed')));
     }
   }, [listingId, loadListing]);
 
@@ -153,7 +150,7 @@ export function BusinessListingFormScreen() {
 
   async function autoFillFromGoogle() {
     if (!googleUrl.trim()) {
-      setError('Paste a Google Business listing link first.');
+      setError(t('businessForm.pasteLinkFirst'));
       return;
     }
     setImporting(true);
@@ -168,27 +165,28 @@ export function BusinessListingFormScreen() {
       if (imported.website) setWebsite(imported.website);
       setGoogleUrl(imported.googleBusinessUrl);
       setGooglePlaceId(imported.googlePlaceId);
-      const filled: string[] = [];
-      if (imported.name) filled.push('name');
-      if (imported.category) filled.push('industry');
-      if (imported.description) filled.push('description');
-      if (imported.address) filled.push('address');
-      if (imported.website) filled.push('website');
+      const filledKeys: StringKey[] = [];
+      if (imported.name) filledKeys.push('businessForm.fieldName');
+      if (imported.category) filledKeys.push('businessForm.fieldIndustry');
+      if (imported.description) filledKeys.push('businessForm.fieldDescription');
+      if (imported.address) filledKeys.push('businessForm.fieldAddress');
+      if (imported.website) filledKeys.push('businessForm.fieldWebsite');
+      const filled = filledKeys.map((key) => t(key)).join(', ');
       if (imported.source === 'places_api') {
         setMessage(
-          filled.length > 0
-            ? `Auto-filled ${filled.join(', ')} from Google.`
-            : 'Google found the place but had no extra fields to fill.',
+          filledKeys.length > 0
+            ? t('businessForm.autoFilled').replace('{fields}', filled)
+            : t('businessForm.autoFillNothing'),
         );
       } else {
         setMessage(
-          filled.length > 0
-            ? `Filled ${filled.join(', ')} from the link. Connect Google Places on the server for full auto-fill.`
-            : 'Could not read details from that link. Try a full maps.google.com place URL.',
+          filledKeys.length > 0
+            ? t('businessForm.filledFromLink').replace('{fields}', filled)
+            : t('businessForm.linkUnreadable'),
         );
       }
     } catch (err) {
-      setError(formatApiError(err, 'Could not read that Google link.'));
+      setError(formatApiError(err, t('businessForm.linkFailed')));
     } finally {
       setImporting(false);
     }
@@ -201,7 +199,7 @@ export function BusinessListingFormScreen() {
         await uploadBusinessCover(id, pendingCover, pendingCoverName);
         setPendingCover(null);
       } catch (err) {
-        errors.push(formatApiError(err, 'Cover photo upload failed.'));
+        errors.push(formatApiError(err, t('businessForm.coverFailed')));
       }
     }
     if (pendingLogo) {
@@ -209,7 +207,7 @@ export function BusinessListingFormScreen() {
         await uploadBusinessLogo(id, pendingLogo, pendingLogoName);
         setPendingLogo(null);
       } catch (err) {
-        errors.push(formatApiError(err, 'Logo upload failed.'));
+        errors.push(formatApiError(err, t('businessForm.logoFailed')));
       }
     }
     return errors.length > 0 ? errors.join(' ') : null;
@@ -221,15 +219,15 @@ export function BusinessListingFormScreen() {
 
   async function saveDraft() {
     if (!user) {
-      setError('Sign in to save a business listing.');
+      setError(t('businessForm.signInToSave'));
       return;
     }
     if (!name.trim()) {
-      setError('Business name is required.');
+      setError(t('businessForm.nameRequired'));
       return;
     }
     if (!noPhysicalAddress && address.trim() && !isSelectedPlace(address, googlePlaceId)) {
-      setError('Select a suggested Google address.');
+      setError(t('businessForm.selectAddress'));
       return;
     }
     setLoading(true);
@@ -256,13 +254,17 @@ export function BusinessListingFormScreen() {
       }
       const photoError = await persistPhotos(listing.id);
       setExisting(listing);
-      setMessage(photoError ? `Draft saved. ${photoError}` : 'Draft saved.');
-      const routeNames = navigation.getState()?.routeNames ?? [];
+      setMessage(photoError ? `${t('businessForm.draftSaved')} ${photoError}` : t('businessForm.draftSaved'));
+      const routeNames: string[] = navigation.getState()?.routeNames ?? [];
       if (routeNames.includes('MyBusinessListings')) {
-        navigation.navigate('MyBusinessListings' as never, { tab: 'drafts' } as never);
+        // Only the Settings stack has this route; this screen is typed for the Discover stack.
+        (navigation as unknown as NativeStackNavigationProp<SettingsStackParamList>).navigate(
+          'MyBusinessListings',
+          { tab: 'drafts' },
+        );
       }
     } catch (err) {
-      setError(formatApiError(err, 'Could not save draft.'));
+      setError(formatApiError(err, t('businessForm.draftFailed')));
     } finally {
       setLoading(false);
     }
@@ -270,15 +272,15 @@ export function BusinessListingFormScreen() {
 
   async function submitForReview() {
     if (!user) {
-      setError('Sign in to submit a business listing.');
+      setError(t('businessForm.signInToSubmit'));
       return;
     }
     if (!name.trim()) {
-      setError('Business name is required.');
+      setError(t('businessForm.nameRequired'));
       return;
     }
     if (!noPhysicalAddress && address.trim() && !isSelectedPlace(address, googlePlaceId)) {
-      setError('Select a suggested Google address.');
+      setError(t('businessForm.selectAddress'));
       return;
     }
     setLoading(true);
@@ -308,11 +310,11 @@ export function BusinessListingFormScreen() {
       setExisting(listing);
       setMessage(
         photoError
-          ? `Submitted for review. ${photoError}`
-          : 'Submitted for review. We will notify you when it is approved.',
+          ? `${t('businessForm.submitted')} ${photoError}`
+          : t('businessForm.submittedNotify'),
       );
     } catch (err) {
-      setError(formatApiError(err, 'Could not submit listing.'));
+      setError(formatApiError(err, t('businessForm.submitFailed')));
     } finally {
       setLoading(false);
     }
@@ -320,254 +322,238 @@ export function BusinessListingFormScreen() {
 
   const readOnly =
     existing?.status === 'pending_review' || existing?.status === 'approved';
+  const { colors, spacing, radii, sizes } = theme;
+  const font = { fontFamily: theme.typography.sans };
+  const sectionTitle = [theme.text.title, font, { color: colors.text }];
+  const fieldLabel = [theme.text.caption, font, { color: colors.textSecondary }];
+  const card = {
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    borderRadius: radii.card,
+    backgroundColor: colors.surface,
+  };
+  const imageBox = [
+    styles.imageBox,
+    { borderColor: colors.border, borderRadius: radii.card, backgroundColor: colors.surfaceAlt },
+  ];
+  const canPick = !readOnly && MEDIA_PICKING_SUPPORTED;
+
+  function imagePlaceholder(icon: 'storefront-outline' | 'image-outline', label: string) {
+    return (
+      <View style={[styles.placeholder, { gap: spacing.sm, padding: spacing.lg }]}>
+        <Ionicons name={icon} size={sizes.iconLg} color={colors.textSecondary} />
+        <Text style={fieldLabel}>{label}</Text>
+      </View>
+    );
+  }
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>Back</Text>
-      </Pressable>
-
-      <Text style={[styles.title, { color: theme.colors.cardForeground, fontFamily: theme.typography.serif }]}>
-        {listingId ? 'Edit business listing' : 'List your business'}
-      </Text>
-      <Text style={{ color: theme.colors.mutedForeground, marginBottom: 16, fontFamily: theme.typography.sans }}>
-        Paste a Google Maps or Google Business link below to auto-fill details, then review and submit. Listings go live
-        after review.
-      </Text>
-
-      {readOnly ? (
-        <Text style={{ color: theme.colors.primary, marginBottom: 12, fontFamily: theme.typography.sans }}>
-          {existing?.status === 'approved'
-            ? 'This listing is live. Unpublish it from My listings to edit.'
-            : 'This listing is pending review and cannot be edited.'}
-        </Text>
-      ) : null}
-
-      {!user ? (
-        <Text style={{ color: theme.colors.destructive, marginBottom: 12, fontFamily: theme.typography.sans }}>
-          Sign in to create or save a business listing.
-        </Text>
-      ) : null}
-
-      <View
-        style={[
-          styles.googleCard,
-          { backgroundColor: theme.colors.muted, borderColor: theme.colors.border },
-        ]}>
-        <View style={styles.googleTitle}>
-          <Ionicons name="sparkles" size={18} color={theme.colors.primary} />
-          <Text style={{ color: theme.colors.cardForeground, fontWeight: '600' }}>Auto-fill from Google</Text>
-        </View>
-        <Text style={{ color: theme.colors.mutedForeground, fontSize: 13, marginBottom: 8 }}>
-          Paste your Google Maps or Google Business profile link. We fill name, industry, address, website,
-          and description when Google has them. Add your own logo and cover photo below.
-        </Text>
-        <TextInput
-          value={googleUrl}
-          onChangeText={setGoogleUrl}
-          editable={!readOnly}
-          placeholder="https://maps.google.com/..."
-          autoCapitalize="none"
-          placeholderTextColor={theme.colors.mutedForeground}
-          style={[styles.input, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
-        />
-        {!readOnly ? (
-          <Pressable
-            onPress={autoFillFromGoogle}
-            disabled={importing}
-            style={[styles.autoFillBtn, { borderColor: theme.colors.primary }]}>
-            <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>
-              {importing ? 'Reading link…' : 'Auto-fill from Google'}
-            </Text>
-          </Pressable>
-        ) : null}
-      </View>
-
-      <Text style={[styles.sectionHeading, { color: theme.colors.cardForeground }]}>Business details</Text>
-
-      <Text style={[styles.label, { color: theme.colors.mutedForeground }]}>Business name *</Text>
-      <TextInput
-        value={name}
-        onChangeText={setName}
-        editable={!readOnly}
-        placeholder="Business name"
-        placeholderTextColor={theme.colors.mutedForeground}
-        style={[styles.input, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
+    <ScreenContainer>
+      <ScreenHeader
+        title={listingId ? t('businessForm.editTitle') : t('businesses.listYourBusiness')}
+        onBack={() => navigation.goBack()}
+        backLabel={t('common.back')}
       />
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ padding: spacing.lg }}>
+        <View style={[styles.column, { gap: spacing.md }]}>
+          <Text style={[theme.text.body, font, { color: colors.textSecondary }]}>
+            {t('businessForm.intro')}
+          </Text>
 
-      <Text style={[styles.label, { color: theme.colors.mutedForeground }]}>Description (optional)</Text>
-      <TextInput
-        value={description}
-        onChangeText={setDescription}
-        editable={!readOnly}
-        placeholder="What does this business do?"
-        multiline
-        placeholderTextColor={theme.colors.mutedForeground}
-        style={[styles.input, styles.bio, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
-      />
+          {readOnly ? (
+            <Banner
+              message={
+                existing?.status === 'approved'
+                  ? t('businessForm.liveReadOnly')
+                  : t('businessForm.pendingReadOnly')
+              }
+            />
+          ) : null}
 
-      <Text style={[styles.label, { color: theme.colors.mutedForeground }]}>Industry</Text>
-      {readOnly ? (
-        <Text style={{ color: theme.colors.cardForeground, marginBottom: 12 }}>{category || '—'}</Text>
-      ) : (
-        <IndustryPicker value={category} onChange={setCategory} options={industries} />
-      )}
+          {!user ? <Banner tone="warning" message={t('businessForm.signInRequired')} /> : null}
 
-      <SettingsToggleRow
-        icon="home-outline"
-        label="No physical address"
-        value={noPhysicalAddress}
-        onValueChange={(value) => {
-          if (!readOnly) {
-            setNoPhysicalAddress(value);
-            if (value) {
-              setAddress('');
-              setGooglePlaceId(null);
-            }
-          }
-        }}
-      />
+          <View style={[card, { padding: spacing.lg, gap: spacing.sm }]}>
+            <View style={[styles.row, { gap: spacing.sm }]}>
+              <Ionicons name="logo-google" size={sizes.icon} color={colors.primaryText} />
+              <Text accessibilityRole="header" style={sectionTitle}>
+                {t('businessForm.autoFillTitle')}
+              </Text>
+            </View>
+            <Text style={fieldLabel}>{t('businessForm.autoFillBody')}</Text>
+            <TextField
+              value={googleUrl}
+              onChangeText={setGoogleUrl}
+              disabled={readOnly}
+              placeholder="https://maps.google.com/..."
+              accessibilityLabel={t('businessForm.googleLink')}
+              autoCapitalize="none"
+              autoCorrect={false}
+              keyboardType="url"
+            />
+            {!readOnly ? (
+              <Button
+                fullWidth
+                variant="secondary"
+                label={importing ? t('businessForm.readingLink') : t('businessForm.autoFillTitle')}
+                loading={importing}
+                onPress={() => void autoFillFromGoogle()}
+              />
+            ) : null}
+          </View>
 
-      {!noPhysicalAddress ? (
-        <>
-          <Text style={[styles.label, { color: theme.colors.mutedForeground }]}>Address</Text>
-          <AddressAutocompleteField
-            value={address}
-            placeId={googlePlaceId}
-            placeholder="Street address"
-            editable={!readOnly}
-            onChangeText={(next) => {
-              setAddress(next);
-              setGooglePlaceId(null);
-            }}
-            onSelect={(place) => {
-              setAddress(place.formattedAddress);
-              setGooglePlaceId(place.placeId);
-            }}
+          <Text accessibilityRole="header" style={sectionTitle}>
+            {t('businessForm.detailsTitle')}
+          </Text>
+
+          <TextField
+            label={t('businessForm.nameLabel')}
+            value={name}
+            onChangeText={setName}
+            disabled={readOnly}
           />
-        </>
-      ) : null}
 
-      <Text style={[styles.label, { color: theme.colors.mutedForeground }]}>Website (optional)</Text>
-      <TextInput
-        value={website}
-        onChangeText={setWebsite}
-        editable={!readOnly}
-        placeholder="https://"
-        autoCapitalize="none"
-        placeholderTextColor={theme.colors.mutedForeground}
-        style={[styles.input, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
-      />
+          <TextField
+            label={t('businessForm.descriptionLabel')}
+            value={description}
+            onChangeText={setDescription}
+            disabled={readOnly}
+            placeholder={t('businessForm.descriptionPlaceholder')}
+            multiline
+          />
 
-      {/* Logo and cover come only from the owner's own upload, never from Google. */}
-      {MEDIA_PICKING_SUPPORTED || logoPreview ? (
-      <>
-      <Text style={[styles.label, { color: theme.colors.mutedForeground }]}>Business logo (optional)</Text>
-      <Pressable
-        onPress={readOnly || !MEDIA_PICKING_SUPPORTED ? undefined : () => void pickImage('logo')}
-        style={[
-          styles.logoBox,
-          { borderColor: theme.colors.border, backgroundColor: theme.colors.muted },
-        ]}>
-        {logoPreview ? (
-          <Image source={{ uri: logoPreview }} style={styles.logoImage} />
-        ) : (
-          <View style={styles.coverPlaceholder}>
-            <Ionicons name="storefront-outline" size={28} color={theme.colors.mutedForeground} />
-            <Text style={{ color: theme.colors.mutedForeground }}>Add logo</Text>
+          <View style={{ gap: spacing.xs }}>
+            <Text style={fieldLabel}>{t('businessForm.industry')}</Text>
+            {readOnly ? (
+              <Text style={[theme.text.body, font, { color: colors.text }]}>{category || '—'}</Text>
+            ) : (
+              <IndustryPicker value={category} onChange={setCategory} options={industries} />
+            )}
           </View>
-        )}
-      </Pressable>
-      </>
-      ) : null}
 
-      {MEDIA_PICKING_SUPPORTED || coverPreview ? (
-      <>
-      <Text style={[styles.label, { color: theme.colors.mutedForeground }]}>Cover photo (optional)</Text>
-      <Pressable
-        onPress={readOnly || !MEDIA_PICKING_SUPPORTED ? undefined : () => void pickImage('cover')}
-        style={[
-          styles.coverBox,
-          { borderColor: theme.colors.border, backgroundColor: theme.colors.muted },
-        ]}>
-        {coverPreview ? (
-          <Image source={{ uri: coverPreview }} style={styles.coverImage} />
-        ) : (
-          <View style={styles.coverPlaceholder}>
-            <Ionicons name="image-outline" size={28} color={theme.colors.mutedForeground} />
-            <Text style={{ color: theme.colors.mutedForeground }}>Add cover photo</Text>
+          <View style={[card, styles.clip]}>
+            <ListRow
+              icon="home-outline"
+              title={t('businessForm.noPhysicalAddress')}
+              divider={false}
+              right={
+                <Switch
+                  value={noPhysicalAddress}
+                  accessibilityLabel={t('businessForm.noPhysicalAddress')}
+                  onValueChange={(value) => {
+                    if (!readOnly) {
+                      setNoPhysicalAddress(value);
+                      if (value) {
+                        setAddress('');
+                        setGooglePlaceId(null);
+                      }
+                    }
+                  }}
+                />
+              }
+            />
           </View>
-        )}
-      </Pressable>
-      </>
-      ) : null}
 
-      {error ? <Text style={{ color: theme.colors.destructive, marginBottom: 8 }}>{error}</Text> : null}
-      {message ? <Text style={{ color: theme.colors.primary, marginBottom: 12 }}>{message}</Text> : null}
+          {!noPhysicalAddress ? (
+            <View style={{ gap: spacing.xs }}>
+              <Text style={fieldLabel}>{t('businessForm.fieldAddressLabel')}</Text>
+              <AddressAutocompleteField
+                value={address}
+                placeId={googlePlaceId}
+                editable={!readOnly}
+                onChangeText={(next) => {
+                  setAddress(next);
+                  setGooglePlaceId(null);
+                }}
+                onSelect={(place) => {
+                  setAddress(place.formattedAddress);
+                  setGooglePlaceId(place.placeId);
+                }}
+              />
+            </View>
+          ) : null}
 
-      {!readOnly ? (
-        <View style={styles.actions}>
-          <CtaButton label="Save draft" fullWidth={false} compact loading={loading} onPress={saveDraft} />
-          <CtaButton label="Submit for review" loading={loading} onPress={submitForReview} />
+          <TextField
+            label={t('businessForm.websiteLabel')}
+            value={website}
+            onChangeText={setWebsite}
+            disabled={readOnly}
+            placeholder="https://"
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+          />
+
+          {/* Logo and cover come only from the owner's own upload, never from Google. */}
+          {MEDIA_PICKING_SUPPORTED || logoPreview ? (
+            <View style={{ gap: spacing.xs }}>
+              <Text style={fieldLabel}>{t('businessForm.logoLabel')}</Text>
+              <Pressable
+                accessibilityRole={canPick ? 'button' : undefined}
+                accessibilityLabel={t('businessForm.addLogo')}
+                onPress={canPick ? () => void pickImage('logo') : undefined}
+                style={[imageBox, styles.logoBox]}>
+                {logoPreview ? (
+                  <Image source={{ uri: logoPreview }} style={styles.fill} />
+                ) : (
+                  imagePlaceholder('storefront-outline', t('businessForm.addLogo'))
+                )}
+              </Pressable>
+            </View>
+          ) : null}
+
+          {MEDIA_PICKING_SUPPORTED || coverPreview ? (
+            <View style={{ gap: spacing.xs }}>
+              <Text style={fieldLabel}>{t('businessForm.coverLabel')}</Text>
+              <Pressable
+                accessibilityRole={canPick ? 'button' : undefined}
+                accessibilityLabel={t('businessForm.addCover')}
+                onPress={canPick ? () => void pickImage('cover') : undefined}
+                style={[imageBox, styles.coverBox]}>
+                {coverPreview ? (
+                  <Image source={{ uri: coverPreview }} style={styles.fill} />
+                ) : (
+                  imagePlaceholder('image-outline', t('businessForm.addCover'))
+                )}
+              </Pressable>
+            </View>
+          ) : null}
+
+          {error ? <Banner tone="error" message={error} /> : null}
+          {message ? <Banner tone="success" message={message} /> : null}
+
+          {!readOnly ? (
+            <View style={{ gap: spacing.sm }}>
+              <Button
+                fullWidth
+                label={t('businessForm.submitForReview')}
+                loading={loading}
+                onPress={() => void submitForReview()}
+              />
+              <Button
+                fullWidth
+                variant="secondary"
+                label={t('businessForm.saveDraft')}
+                loading={loading}
+                onPress={() => void saveDraft()}
+              />
+            </View>
+          ) : null}
         </View>
-      ) : null}
-    </ScrollView>
+      </ScrollView>
+    </ScreenContainer>
   );
 }
 
+// Form column width on a wide web window; logo and cover keep their upload shapes.
 const styles = StyleSheet.create({
-  content: { padding: 16, paddingBottom: 40 },
-  back: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 12 },
-  title: { fontSize: 28, marginBottom: 8 },
-  sectionHeading: {
-    fontFamily: 'System',
-    fontSize: 16,
-    fontWeight: '600',
-    marginBottom: 12,
-  },
-  label: { fontFamily: 'System', fontSize: 13, marginBottom: 6 },
-  input: {
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    marginBottom: 12,
-    fontFamily: 'System',
-  },
-  bio: { minHeight: 88, textAlignVertical: 'top' },
-  logoBox: {
-    borderWidth: 1,
-    borderRadius: 12,
-    marginBottom: 12,
-    overflow: 'hidden',
-    width: 120,
-    height: 120,
-  },
-  logoImage: { width: 120, height: 120 },
-  coverBox: {
-    borderWidth: 1,
-    borderRadius: 12,
-    marginBottom: 12,
-    overflow: 'hidden',
-    minHeight: 140,
-  },
-  coverImage: { width: '100%', height: 160 },
-  coverPlaceholder: { alignItems: 'center', justifyContent: 'center', padding: 24, gap: 8 },
-  googleCard: {
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 14,
-    marginBottom: 20,
-  },
-  googleTitle: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 6 },
-  autoFillBtn: {
-    borderWidth: 1,
-    borderRadius: 999,
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  actions: { gap: 10 },
+  column: { width: '100%', maxWidth: 640, alignSelf: 'center' },
+  row: { flexDirection: 'row', alignItems: 'center' },
+  clip: { overflow: 'hidden' },
+  imageBox: { borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
+  logoBox: { width: 120, height: 120 },
+  coverBox: { width: '100%', aspectRatio: 2.5 },
+  fill: { width: '100%', height: '100%' },
+  placeholder: { flex: 1, alignItems: 'center', justifyContent: 'center' },
 });

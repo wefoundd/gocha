@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react';
-import { Modal, Pressable, ScrollView, Text, TextInput, View, StyleSheet } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { BUSINESS_INDUSTRY_IDS, BUSINESS_INDUSTRY_LABELS, industryLabel } from '../../data/businessIndustries';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
+import { ListRow, Sheet, TextField } from '../ui';
 
 type IndustryOption = { id: string; label: string };
 
@@ -13,8 +15,11 @@ type Props = {
   options?: IndustryOption[];
 };
 
+/** Field that opens a searchable sheet of industries. */
 export function IndustryPicker({ value, onChange, options }: Props) {
   const { theme } = useGochaTheme();
+  const { t } = useLanguage();
+  const { colors, spacing, sizes, radii } = theme;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
 
@@ -33,125 +38,88 @@ export function IndustryPicker({ value, onChange, options }: Props) {
     );
   }, [items, query]);
 
+  function close() {
+    setOpen(false);
+  }
+
   return (
     <>
       <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${t('businessForm.industry')}, ${value ? industryLabel(value) : ''}`}
         onPress={() => setOpen(true)}
-        style={[
+        style={({ pressed }) => [
           styles.trigger,
-          { borderColor: theme.colors.border, backgroundColor: theme.colors.card },
+          {
+            minHeight: sizes.touch,
+            paddingHorizontal: spacing.md,
+            gap: spacing.sm,
+            borderRadius: radii.control,
+            borderColor: colors.border,
+            backgroundColor: pressed ? colors.surfaceAlt : colors.surface,
+          },
         ]}>
-        <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-          {industryLabel(value)}
+        <Text
+          style={[
+            theme.text.body,
+            styles.flex,
+            {
+              color: value ? colors.text : colors.textSecondary,
+              fontFamily: theme.typography.sans,
+            },
+          ]}>
+          {value ? industryLabel(value) : t('businessForm.industry')}
         </Text>
-        <Ionicons name="chevron-down" size={18} color={theme.colors.mutedForeground} />
+        <Ionicons name="chevron-down" size={sizes.icon} color={colors.textSecondary} />
       </Pressable>
 
-      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable style={styles.backdrop} onPress={() => setOpen(false)}>
-          <Pressable
-            style={[
-              styles.sheet,
-              { backgroundColor: theme.colors.card, borderColor: theme.colors.border },
-            ]}
-            onPress={(event) => event.stopPropagation()}>
-            <Text
-              style={{
-                color: theme.colors.cardForeground,
-                fontFamily: theme.typography.sans,
-                fontSize: 17,
-                fontWeight: '600',
-                marginBottom: 10,
-              }}>
-              Industry
-            </Text>
-            <View
-              style={[
-                styles.search,
-                { backgroundColor: theme.colors.muted, borderRadius: theme.radii.pill },
-              ]}>
-              <Ionicons name="search" size={18} color={theme.colors.mutedForeground} />
-              <TextInput
-                value={query}
-                onChangeText={setQuery}
-                placeholder="Search industries"
-                placeholderTextColor={theme.colors.mutedForeground}
-                style={{
-                  flex: 1,
-                  color: theme.colors.cardForeground,
-                  fontFamily: theme.typography.sans,
-                }}
-              />
-            </View>
-            <ScrollView style={styles.list}>
-              {filtered.map((item) => {
-                const active = item.id === value;
-                return (
-                  <Pressable
-                    key={item.id}
-                    onPress={() => {
-                      onChange(item.id);
-                      setOpen(false);
-                      setQuery('');
-                    }}
-                    style={[
-                      styles.option,
-                      active && { backgroundColor: theme.colors.muted },
-                    ]}>
-                    <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-                      {item.label}
-                    </Text>
-                    {active ? (
-                      <Ionicons name="checkmark" size={18} color={theme.colors.primary} />
-                    ) : null}
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
-          </Pressable>
-        </Pressable>
-      </Modal>
+      <Sheet
+        visible={open}
+        onClose={close}
+        closeLabel={t('common.close')}
+        title={t('businessForm.industry')}
+        padded={false}>
+        <View style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.sm }}>
+          <TextField
+            icon="search-outline"
+            value={query}
+            onChangeText={setQuery}
+            placeholder={t('businessForm.searchIndustries')}
+            accessibilityLabel={t('businessForm.searchIndustries')}
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+        </View>
+        {filtered.map((item) => {
+          const active = item.id === value;
+          return (
+            <ListRow
+              key={item.id}
+              title={item.label}
+              onPress={() => {
+                onChange(item.id);
+                setOpen(false);
+                setQuery('');
+              }}
+              right={
+                active ? (
+                  <Ionicons name="checkmark" size={sizes.icon} color={colors.primaryText} />
+                ) : undefined
+              }
+              accessibilityHint={active ? t('common.selected') : undefined}
+            />
+          );
+        })}
+      </Sheet>
     </>
   );
 }
 
 const styles = StyleSheet.create({
   trigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
     borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
   },
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  sheet: {
-    borderWidth: 1,
-    borderRadius: 16,
-    padding: 16,
-    maxHeight: '80%',
-  },
-  search: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    minHeight: 40,
-    marginBottom: 8,
-  },
-  list: { maxHeight: 420 },
-  option: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: 12,
-    paddingHorizontal: 4,
-  },
+  flex: { flex: 1 },
 });

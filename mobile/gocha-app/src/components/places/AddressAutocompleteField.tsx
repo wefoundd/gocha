@@ -1,12 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Pressable,
-  Text,
-  TextInput,
-  View,
-  StyleSheet,
-} from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { fetchPlaceDetails, fetchPlacePredictions } from '../../api/client';
 import { formatApiError } from '../../api/formatApiError';
@@ -16,7 +10,9 @@ import {
   type PlacePrediction,
   type SelectedPlace,
 } from '../../places/addressPlaces';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
+import { ListRow, TextField } from '../ui';
 
 type Props = {
   value: string;
@@ -33,11 +29,15 @@ export function AddressAutocompleteField({
   placeId,
   onChangeText,
   onSelect,
-  placeholder = 'Street address',
+  placeholder,
   types = 'address',
   editable = true,
 }: Props) {
   const { theme } = useGochaTheme();
+  const { t } = useLanguage();
+  // The lookup effect reads the current language without re-running on a switch.
+  const tRef = useRef(t);
+  tRef.current = t;
   const sessionToken = useRef(newPlacesSessionToken());
   const [predictions, setPredictions] = useState<PlacePrediction[]>([]);
   const [loading, setLoading] = useState(false);
@@ -65,7 +65,7 @@ export function AddressAutocompleteField({
         .catch((err) => {
           if (!cancelled) {
             setPredictions([]);
-            setError(formatApiError(err, 'Could not load address suggestions.'));
+            setError(formatApiError(err, tRef.current('address.suggestionsFailed')));
           }
         })
         .finally(() => {
@@ -90,87 +90,81 @@ export function AddressAutocompleteField({
       setPredictions([]);
       onSelect(place);
     } catch (err) {
-      setError(formatApiError(err, 'Could not use that address.'));
+      setError(formatApiError(err, t('address.useFailed')));
     } finally {
       setLoading(false);
     }
   }
 
+  const { colors, spacing, sizes, radii } = theme;
+  const hint = [theme.text.caption, { color: colors.textSecondary, fontFamily: theme.typography.sans }];
+  const fieldPlaceholder = placeholder ?? t('address.placeholder');
+
   return (
-    <View style={styles.wrap}>
-      <TextInput
+    <View style={{ marginBottom: spacing.md, gap: spacing.sm }}>
+      <TextField
         value={value}
         onChangeText={(next) => {
           onChangeText(next);
         }}
-        editable={editable}
-        placeholder={placeholder}
-        placeholderTextColor={theme.colors.mutedForeground}
+        disabled={!editable}
+        placeholder={fieldPlaceholder}
+        accessibilityLabel={fieldPlaceholder}
         autoCorrect={false}
         autoCapitalize="none"
-        style={[
-          styles.input,
-          {
-            color: theme.colors.cardForeground,
-            borderColor: selected ? theme.colors.primary : theme.colors.border,
-            backgroundColor: theme.colors.input ?? 'transparent',
-          },
-        ]}
+        icon="location-outline"
+        right={
+          selected ? (
+            <Ionicons
+              name="checkmark-circle"
+              size={sizes.icon}
+              color={colors.success}
+              accessibilityLabel={t('address.selected')}
+            />
+          ) : null
+        }
       />
-      {value.trim() !== '' && !selected ? (
-        <Text style={{ color: theme.colors.mutedForeground, fontSize: 13, marginBottom: 8 }}>
-          Select a suggested address.
-        </Text>
-      ) : null}
+      {value.trim() !== '' && !selected ? <Text style={hint}>{t('address.selectSuggested')}</Text> : null}
       {loading && predictions.length === 0 ? (
-        <View style={styles.searching}>
-          <ActivityIndicator color={theme.colors.primary} />
-          <Text style={{ color: theme.colors.mutedForeground }}>Searching addresses…</Text>
+        <View style={[styles.row, { gap: spacing.sm }]}>
+          <ActivityIndicator color={colors.primaryText} />
+          <Text style={hint}>{t('address.searching')}</Text>
         </View>
       ) : null}
-      {predictions.map((prediction) => (
-        <Pressable
-          key={prediction.placeId}
-          onPress={() => void choose(prediction)}
-          accessibilityRole="button"
-          accessibilityLabel={`Select ${prediction.description}`}
-          style={[styles.result, { borderColor: theme.colors.border, backgroundColor: theme.colors.card }]}>
-          <Text style={{ color: theme.colors.cardForeground, fontWeight: '600' }}>{prediction.mainText}</Text>
-          {prediction.secondaryText ? (
-            <Text style={{ color: theme.colors.mutedForeground, marginTop: 2 }}>{prediction.secondaryText}</Text>
-          ) : null}
-        </Pressable>
-      ))}
-      {value.trim().length >= 2 && !selected && !loading && predictions.length === 0 && !error ? (
-        <Text style={{ color: theme.colors.mutedForeground, marginBottom: 8 }}>No matching addresses.</Text>
+      {predictions.length > 0 ? (
+        <View
+          style={[
+            styles.list,
+            { borderColor: colors.border, borderRadius: radii.control, backgroundColor: colors.surface },
+          ]}>
+          {predictions.map((prediction, index) => (
+            <ListRow
+              key={prediction.placeId}
+              icon="location-outline"
+              title={prediction.mainText}
+              subtitle={prediction.secondaryText || undefined}
+              divider={index < predictions.length - 1}
+              onPress={() => void choose(prediction)}
+              accessibilityLabel={t('address.selectA11y').replace('{address}', prediction.description)}
+            />
+          ))}
+        </View>
       ) : null}
-      {error ? <Text style={{ color: theme.colors.destructive, marginBottom: 8 }}>{error}</Text> : null}
+      {value.trim().length >= 2 && !selected && !loading && predictions.length === 0 && !error ? (
+        <Text style={hint}>{t('address.noMatches')}</Text>
+      ) : null}
+      {error ? (
+        <Text
+          accessibilityRole="alert"
+          style={[theme.text.caption, { color: colors.dangerText, fontFamily: theme.typography.sans }]}>
+          {error}
+        </Text>
+      ) : null}
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  wrap: {
-    marginBottom: 12,
-  },
-  input: {
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    marginBottom: 8,
-  },
-  searching: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 8,
-  },
-  result: {
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    marginBottom: 8,
-  },
+  row: { flexDirection: 'row', alignItems: 'center' },
+  list: { borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
 });

@@ -1,12 +1,11 @@
-import { View, StyleSheet } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 
+import { AuthLayout } from '../../components/auth/AuthLayout';
 import { BrandLogo } from '../../components/brand/BrandLogo';
-import { BrandText } from '../../components/brand/BrandText';
-import { CtaButton } from '../../components/brand/CtaButton';
-import { BrandButton } from '../../components/brand/BrandButton';
-import { ScreenContainer } from '../../components/app/ScreenContainer';
+import { Button } from '../../components/ui';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { PHONE_SIGN_IN_SUPPORTED } from '../../auth/phoneSupport';
+import { useGochaTheme } from '../../theme';
 
 type Props = {
   onSignIn: () => void;
@@ -15,58 +14,35 @@ type Props = {
 
 export function AuthWelcomeScreen({ onSignIn, onSignUp }: Props) {
   const { t } = useLanguage();
+  const { theme } = useGochaTheme();
+  const { colors, spacing, sizes } = theme;
+  const font = { fontFamily: theme.typography.sans };
 
   return (
-    <ScreenContainer edges={['top', 'left', 'right', 'bottom']}>
-      <View style={styles.content}>
-        <BrandLogo size={88} />
-        <BrandText variant="display" style={styles.title}>Gocha</BrandText>
-        <BrandText muted style={styles.subtitle}>
+    <AuthLayout centered>
+      <View style={[styles.hero, { gap: spacing.sm, marginBottom: spacing.xl }]}>
+        <BrandLogo size={sizes.avatarLg * 1.5} accessibilityLabel={t('auth.logo')} />
+        <Text
+          accessibilityRole="header"
+          style={[theme.text.largeTitle, font, { color: colors.text, marginTop: spacing.sm }]}>
+          Gocha
+        </Text>
+        <Text style={[theme.text.body, font, styles.center, { color: colors.textSecondary }]}>
           {t('auth.tagline')}
-        </BrandText>
+        </Text>
         {PHONE_SIGN_IN_SUPPORTED ? (
-          <BrandText muted style={styles.note}>
+          <Text style={[theme.text.caption, font, styles.center, { color: colors.textSecondary }]}>
             {t('auth.signInNote')}
-          </BrandText>
-        ) : (
-          <View style={styles.noteSpacer} />
-        )}
-
-        <View style={styles.actions}>
-          <CtaButton label={t('auth.signUp')} onPress={onSignUp} />
-          <BrandButton label={t('auth.signIn')} variant="outline" onPress={onSignIn} />
-        </View>
+          </Text>
+        ) : null}
       </View>
-    </ScreenContainer>
+      <Button label={t('auth.signUp')} onPress={onSignUp} fullWidth />
+      <Button label={t('auth.signIn')} variant="secondary" onPress={onSignIn} fullWidth />
+    </AuthLayout>
   );
 }
 
 const styles = StyleSheet.create({
-  content: {
-    flex: 1,
-    padding: 24,
-    justifyContent: 'center',
-    alignItems: 'center',
-    gap: 12,
-  },
-  title: {
-    marginTop: 16,
-    fontSize: 40,
-  },
-  subtitle: {
-    marginBottom: 8,
-    textAlign: 'center',
-  },
-  note: {
-    marginBottom: 24,
-    textAlign: 'center',
-    fontSize: 13,
-  },
-  noteSpacer: {
-    marginBottom: 24,
-  },
-  actions: {
-    width: '100%',
-    gap: 12,
-  },
+  hero: { alignItems: 'center' },
+  center: { textAlign: 'center' },
 });

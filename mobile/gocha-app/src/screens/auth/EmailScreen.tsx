@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, View, StyleSheet } from 'react-native';
+import { Text } from 'react-native';
 
 import { PHONE_SIGN_IN_SUPPORTED } from '../../auth/phoneSupport';
 import {
@@ -17,12 +17,11 @@ import {
 import { clearPhoneSms, sendPhoneSms } from '../../auth/phoneFirebase';
 import { RecaptchaLegalNote } from '../../components/auth/RecaptchaLegalNote';
 import { RecaptchaSlot } from '../../components/auth/RecaptchaSlot';
-import { CtaButton } from '../../components/brand/CtaButton';
-import { BrandInput } from '../../components/brand/BrandInput';
-import { BrandText } from '../../components/brand/BrandText';
-import { ScreenContainer } from '../../components/app/ScreenContainer';
+import { AuthLayout } from '../../components/auth/AuthLayout';
+import { Banner, Button, SegmentedControl, TextField } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { useAccounts } from '../../context/AccountsContext';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
 
 type Props = {
@@ -34,6 +33,7 @@ type Props = {
 
 export function EmailScreen({ mode, onCodeSent, onSwitchMode, onBack }: Props) {
   const { theme } = useGochaTheme();
+  const { t } = useLanguage();
   const { requestAuthCode, signInWithReviewPassword } = useAuth();
   const { isAddingAccount } = useAccounts();
   const [channel, setChannel] = useState<AccountChannel>('email');
@@ -94,11 +94,11 @@ export function EmailScreen({ mode, onCodeSent, onSwitchMode, onBack }: Props) {
   async function handleContinue() {
     const normalized = normalizedIdentifier;
     if (!normalized) {
-      setError(channel === 'email' ? 'Enter your email.' : 'Enter your phone number.');
+      setError(channel === 'email' ? t('auth.enterEmail') : t('auth.enterPhone'));
       return;
     }
     if (channel === 'email' && !normalized.includes('@')) {
-      setError('Enter a valid email.');
+      setError(t('auth.invalidEmail'));
       return;
     }
 
@@ -117,7 +117,7 @@ export function EmailScreen({ mode, onCodeSent, onSwitchMode, onBack }: Props) {
       if (channel === 'phone') {
         const meta = await fetchAppMeta();
         if (!meta.auth.firebase) {
-          throw new Error('Phone sign-in is not configured yet.');
+          throw new Error(t('auth.phoneNotConfigured'));
         }
         await sendPhoneSms(meta.auth.firebase, normalized);
       }
@@ -134,184 +134,130 @@ export function EmailScreen({ mode, onCodeSent, onSwitchMode, onBack }: Props) {
           setRetryAfterSeconds(err.body.retryAfterSeconds);
         }
       } else {
-        setError(err instanceof Error ? err.message : 'Could not send a code.');
+        setError(err instanceof Error ? err.message : t('auth.sendCodeFailed'));
       }
     } finally {
       setLoading(false);
     }
   }
 
+  function selectChannel(next: AccountChannel) {
+    if (next === 'phone') {
+      if (!phoneEnabled) {
+        setError(t('auth.phoneNotConfigured'));
+        return;
+      }
+      setChannel('phone');
+      setError(null);
+      return;
+    }
+    setChannel('email');
+    setError(null);
+    clearPhoneSms();
+  }
+
+  const title = isAddingAccount
+    ? t('auth.linkAccountTitle')
+    : isSignUp
+      ? t('auth.createAccountTitle')
+      : t('auth.signIn');
+  const subtitle = showPasswordField
+    ? t('auth.reviewSubtitle')
+    : isSignUp
+      ? PHONE_SIGN_IN_SUPPORTED
+        ? t('auth.signUpSubtitlePhone')
+        : t('auth.signUpSubtitle')
+      : isAddingAccount
+        ? t('auth.linkAccountSubtitle')
+        : PHONE_SIGN_IN_SUPPORTED
+          ? t('auth.signInSubtitlePhone')
+          : t('auth.signInSubtitle');
+  const identifierPlaceholder =
+    channel === 'email' ? t('auth.emailPlaceholder') : t('auth.phonePlaceholder');
+
   return (
-    <ScreenContainer edges={['top', 'left', 'right', 'bottom']}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.flex}>
-        <View style={styles.content}>
-          <BrandText variant="title">
-            {isAddingAccount ? 'Link another account' : isSignUp ? 'Create your account' : 'Sign in'}
-          </BrandText>
-          <BrandText muted style={styles.subtitle}>
-            {showPasswordField
-              ? 'Enter the review email and password. A sign-in code is not required.'
-              : isSignUp
-                ? PHONE_SIGN_IN_SUPPORTED
-                  ? 'Use email or phone. The other is optional later.'
-                  : 'Use your email to create your account.'
-                : isAddingAccount
-                  ? 'Sign in to the other Gocha account. It will stay linked so you can switch.'
-                  : PHONE_SIGN_IN_SUPPORTED
-                    ? 'Use the email or phone on your Gocha account.'
-                    : 'Use the email on your Gocha account.'}
-          </BrandText>
+    <AuthLayout title={title} subtitle={subtitle} onBack={onBack}>
+      {PHONE_SIGN_IN_SUPPORTED ? (
+        <SegmentedControl
+          accessibilityLabel={t('auth.channelLabel')}
+          value={channel}
+          onChange={selectChannel}
+          options={[
+            { value: 'email', label: t('auth.channelEmail') },
+            { value: 'phone', label: t('auth.channelPhone') },
+          ]}
+        />
+      ) : null}
 
-          {PHONE_SIGN_IN_SUPPORTED ? (
-          <View style={styles.channelRow}>
-            <Pressable
-              onPress={() => {
-                setChannel('email');
-                setError(null);
-                clearPhoneSms();
-              }}
-              style={[
-                styles.channelChip,
-                {
-                  borderColor: theme.colors.border,
-                  backgroundColor: channel === 'email' ? theme.colors.primary : theme.colors.card,
-                },
-              ]}>
-              <BrandText
-                style={{
-                  color: channel === 'email' ? '#fff' : theme.colors.cardForeground,
-                  textAlign: 'center',
-                }}>
-                Email
-              </BrandText>
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                if (!phoneEnabled) {
-                  setError('Phone sign-in is not configured yet.');
-                  return;
-                }
-                setChannel('phone');
-                setError(null);
-              }}
-              style={[
-                styles.channelChip,
-                {
-                  borderColor: theme.colors.border,
-                  backgroundColor: channel === 'phone' ? theme.colors.primary : theme.colors.card,
-                },
-              ]}>
-              <BrandText
-                style={{
-                  color: channel === 'phone' ? '#fff' : theme.colors.cardForeground,
-                  textAlign: 'center',
-                }}>
-                Phone
-              </BrandText>
-            </Pressable>
-          </View>
-          ) : null}
+      <TextField
+        key={channel === 'email' ? 'email-identifier' : 'phone-identifier'}
+        autoCapitalize="none"
+        autoComplete={channel === 'email' ? 'email' : 'tel'}
+        keyboardType={channel === 'email' ? 'email-address' : 'phone-pad'}
+        placeholder={identifierPlaceholder}
+        accessibilityLabel={identifierPlaceholder}
+        value={identifier}
+        onChangeText={channel === 'email' ? setEmailValue : setPhoneValue}
+        onSubmitEditing={() => {
+          void handleContinue();
+        }}
+        returnKeyType="go"
+      />
 
-          <BrandInput
-            key={channel === 'email' ? 'email-identifier' : 'phone-identifier'}
-            autoCapitalize="none"
-            autoComplete={channel === 'email' ? 'email' : 'tel'}
-            keyboardType={channel === 'email' ? 'email-address' : 'phone-pad'}
-            placeholder={channel === 'email' ? 'Email' : 'Phone with country code'}
-            value={identifier}
-            onChangeText={channel === 'email' ? setEmailValue : setPhoneValue}
-            onSubmitEditing={() => {
-              void handleContinue();
-            }}
-            returnKeyType="go"
-            style={styles.input}
-          />
+      {showPasswordField ? (
+        <TextField
+          autoCapitalize="none"
+          autoComplete="password"
+          secureTextEntry
+          placeholder={t('auth.passwordPlaceholder')}
+          accessibilityLabel={t('auth.passwordPlaceholder')}
+          value={password}
+          onChangeText={setPassword}
+          onSubmitEditing={() => {
+            void handleContinue();
+          }}
+          returnKeyType="go"
+        />
+      ) : null}
 
-          {showPasswordField ? (
-            <BrandInput
-              autoCapitalize="none"
-              autoComplete="password"
-              secureTextEntry
-              placeholder="Password"
-              value={password}
-              onChangeText={setPassword}
-              onSubmitEditing={() => {
-                void handleContinue();
-              }}
-              returnKeyType="go"
-              style={styles.input}
-            />
-          ) : null}
+      {channel === 'phone' ? <RecaptchaSlot /> : null}
 
-          {channel === 'phone' ? <RecaptchaSlot /> : null}
+      {error ? <Banner tone="error" message={error} /> : null}
 
-          {error ? (
-            <BrandText style={{ color: theme.colors.destructive, marginBottom: 8 }}>
-              {error}
-            </BrandText>
-          ) : null}
+      {blocked ? (
+        <Text
+          style={[
+            theme.text.caption,
+            { color: theme.colors.textSecondary, fontFamily: theme.typography.sans, textAlign: 'center' },
+          ]}>
+          {t('auth.retryIn').replace('{seconds}', String(retryAfterSeconds))}
+        </Text>
+      ) : null}
 
-          {blocked ? (
-            <BrandText muted style={{ marginBottom: 8, textAlign: 'center' }}>
-              You can request another code in {retryAfterSeconds}s.
-            </BrandText>
-          ) : null}
+      <Button
+        fullWidth
+        label={
+          usesPasswordSignIn
+            ? t('auth.signInWithPassword')
+            : isSignUp
+              ? t('auth.sendVerificationCode')
+              : t('auth.sendSignInCode')
+        }
+        loading={loading}
+        disabled={blocked}
+        onPress={() => {
+          void handleContinue();
+        }}
+      />
 
-          <CtaButton
-            label={
-              usesPasswordSignIn
-                ? 'Sign in with password'
-                : isSignUp
-                  ? 'Send verification code'
-                  : 'Send sign-in code'
-            }
-            loading={loading}
-            disabled={blocked}
-            onPress={handleContinue}
-          />
+      {channel === 'phone' ? <RecaptchaLegalNote /> : null}
 
-          {channel === 'phone' ? <RecaptchaLegalNote /> : null}
-
-          <Pressable onPress={onSwitchMode}>
-            <BrandText muted style={{ textAlign: 'center' }}>
-              {isSignUp
-                ? 'Already have an account? Sign in'
-                : 'New to Gocha? Sign up'}
-            </BrandText>
-          </Pressable>
-
-          {onBack ? (
-            <Pressable onPress={onBack}>
-              <BrandText muted style={{ textAlign: 'center' }}>Back</BrandText>
-            </Pressable>
-          ) : null}
-        </View>
-      </KeyboardAvoidingView>
-    </ScreenContainer>
+      <Button
+        fullWidth
+        variant="ghost"
+        label={isSignUp ? t('auth.haveAccount') : t('auth.newToGocha')}
+        onPress={onSwitchMode}
+      />
+    </AuthLayout>
   );
 }
-
-const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  content: {
-    flex: 1,
-    padding: 24,
-    justifyContent: 'center',
-    gap: 12,
-  },
-  subtitle: { marginBottom: 8 },
-  input: { marginBottom: 8 },
-  channelRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  channelChip: {
-    flex: 1,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-  },
-});
