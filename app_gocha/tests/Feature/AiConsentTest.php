@@ -32,6 +32,13 @@ class AiConsentTest extends TestCase
 {
     use InteractsWithAiPipeline, RefreshDatabase;
 
+    protected function setUp(): void
+    {
+        parent::setUp();
+        // The shipped default, whatever a local .env says.
+        config(['gocha.ai.consent.required_version' => 1]);
+    }
+
     // ------------------------------------------------------------ versions
 
     public function test_each_feature_needs_the_consent_version_it_was_agreed_under(): void
