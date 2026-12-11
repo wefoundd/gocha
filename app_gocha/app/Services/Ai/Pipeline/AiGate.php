@@ -54,6 +54,40 @@ class AiGate
      */
     public function run(string $feature, User $user, Closure $call, ?int $conversationId = null, string $correlationId = '', int $promptBytes = 0): OpenAiCallResult
     {
+        return $this->guarded($feature, $user, $call, $conversationId, $correlationId, $promptBytes, null);
+    }
+
+    /**
+     * The same gate for one embeddings call (4-03, docs/design/ai-retrieval.md):
+     * kill switch, consent, breaker and budgets, in that order, and a ledger
+     * row. The only difference is the model: the embedding model from
+     * `gocha.ai_retrieval.embedding_model` under the tier name `embedding`,
+     * priced from the same table (a missing price is charged at default_price).
+     * $call must use the client's embeddingsFor(), which refuses any other reservation.
+     *
+     * @param  Closure(AiReservation): OpenAiCallResult  $call  makes exactly one embeddings call
+     * @param  int  $inputBytes  self::inputBytes() of the texts $call sends
+     *
+     * @throws AiRefusedException when the work may not run (nothing was sent or spent)
+     */
+    public function runEmbedding(string $feature, User $user, Closure $call, ?int $conversationId = null, string $correlationId = '', int $inputBytes = 0): OpenAiCallResult
+    {
+        return $this->guarded($feature, $user, $call, $conversationId, $correlationId, $inputBytes, AiModelTiers::embeddingModel());
+    }
+
+    /**
+     * The size an embeddings estimate is taken for: the UTF-8 bytes of the
+     * texts as sent, an upper bound on their tokens.
+     *
+     * @param  list<string>  $inputs
+     */
+    public static function inputBytes(array $inputs): int
+    {
+        return strlen((string) json_encode(array_values($inputs), JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+    }
+
+    private function guarded(string $feature, User $user, Closure $call, ?int $conversationId, string $correlationId, int $promptBytes, ?string $embeddingModel): OpenAiCallResult
+    {
         if (! $this->enabled() || ! AiFeature::exists($feature)) {
             throw $this->refuse(AiRefusedException::DISABLED, $feature, $user, $correlationId);
         }
@@ -64,9 +98,15 @@ class AiGate
             throw $this->refuse(AiRefusedException::BREAKER_OPEN, $feature, $user, $correlationId);
         }
 
-        // Close to the daily limit everything drops to the cheap tier.
-        $tier = $this->budget->saverMode() ? AiModelTiers::CHEAP : AiModelTiers::normalize(AiFeature::tier($feature));
-        $model = AiModelTiers::model($tier);
+        if ($embeddingModel !== null) {
+            // One embedding model whatever the load: there is no cheaper tier to drop to.
+            $tier = AiModelTiers::EMBEDDING;
+            $model = $embeddingModel;
+        } else {
+            // Close to the daily limit everything drops to the cheap tier.
+            $tier = $this->budget->saverMode() ? AiModelTiers::CHEAP : AiModelTiers::normalize(AiFeature::tier($feature));
+            $model = AiModelTiers::model($tier);
+        }
 
         // Logged and counted inside AiBudget when a budget says no.
         $reservation = $this->budget->reserve($feature, (int) $user->id, $conversationId, $tier, $model, $correlationId, $promptBytes);

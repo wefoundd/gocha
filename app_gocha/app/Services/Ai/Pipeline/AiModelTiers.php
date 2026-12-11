@@ -15,6 +15,16 @@ final class AiModelTiers
 
     public const PREMIUM = 'premium';
 
+    /** Not a chat tier: the ledger name of embeddings calls (4-03). Never chosen by normalize(). */
+    public const EMBEDDING = 'embedding';
+
+    public static function embeddingModel(): string
+    {
+        $model = config('gocha.ai_retrieval.embedding_model');
+
+        return is_string($model) && trim($model) !== '' ? trim($model) : 'text-embedding-3-small';
+    }
+
     /** An unknown or empty tier falls back to the cheap one. */
     public static function model(string $tier): string
     {

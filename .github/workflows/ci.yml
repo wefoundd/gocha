@@ -109,6 +109,12 @@ jobs:
       - name: Run AI consent tests on MariaDB
         run: php artisan test --filter='AiConsentTest|AiConsentArchitectureTest'
 
+      # Retrieval (docs/design/ai-retrieval.md): the migration and the portable blob
+      # store on the engine and version CI has (10.11 has no VECTOR type; the
+      # MariaDB 11.7+ store test skips itself here).
+      - name: Run AI retrieval tests on MariaDB
+        run: php artisan test --filter=AiRetrievalTest
+
       # The admin audit log is append-only through database triggers
       # (docs/design/admin.md). SQLite has its own trigger syntax, so the
       # MariaDB ones are proven here, with the rest of the admin tests.

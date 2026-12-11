@@ -7,6 +7,7 @@ use App\Models\Message;
 use App\Models\MessageHide;
 use App\Models\MessageTranscript;
 use App\Models\User;
+use App\Services\Ai\Retrieval\RetrievalIndexer;
 use App\Support\MessagePreview;
 use App\Support\MessageType;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -38,6 +39,11 @@ class MessageDeletionService
                 $message->forceFill(['deleted_at' => now()])->save();
                 // The transcript goes with the note (2-08).
                 MessageTranscript::query()->where('message_id', $message->id)->delete();
+                // So do its embeddings (4-03). Only while retrieval is on: with it off the
+                // tables may not exist yet, and a search never returns a deleted message anyway.
+                if (config('gocha.ai_retrieval.enabled')) {
+                    app(RetrievalIndexer::class)->forget((int) $message->id);
+                }
                 $this->refreshConversationLastMessage($conversation);
             });
 

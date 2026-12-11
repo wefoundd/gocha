@@ -13,6 +13,7 @@ use App\Models\Message;
 use App\Models\User;
 use App\Models\UserBlock;
 use App\Services\Ai\Pipeline\AiPipeline;
+use App\Services\Ai\Retrieval\RetrievalIndexer;
 use App\Services\Push\MessagePushService;
 use App\Support\MessageType;
 use Closure;
@@ -97,6 +98,13 @@ class ChatRealtime
     public function messageUpdated(Message $message, string $reason = 'post'): void
     {
         $this->afterCommit(function () use ($message, $reason) {
+            // Retrieval (4-03, off by default): a voice note whose transcript arrived or was
+            // removed is looked at again by the next AI job. Votes and card updates do not
+            // change what is indexed. A future "edit message" must do the same. Guards itself.
+            if ($reason === 'transcript') {
+                $this->retrievalChanged($message);
+            }
+
             // A message deleted for everyone is gone for good: never send it again.
             if (Message::query()->whereKey($message->id)->whereNotNull('deleted_at')->exists()) {
                 return;
@@ -236,6 +244,34 @@ class ChatRealtime
                 ]));
             }
         });
+    }
+
+    /**
+     * With retrieval off: one config read. With it on: one small write and one
+     * debounced pipeline job for the conversation; never a model call here.
+     */
+    private function retrievalChanged(Message $message): void
+    {
+        if (! RetrievalIndexer::enabled()) {
+            return;
+        }
+
+        try {
+            if (! app(RetrievalIndexer::class)->markDirty($message)) {
+                return;
+            }
+            // The same rule as for new messages: on a sync queue the job would run, and
+            // call the model, inside this request. The next message's job picks it up.
+            $pipeline = app(AiPipeline::class);
+            if (! $pipeline->queueRunsInRequest()) {
+                $pipeline->arm((int) $message->conversation_id);
+            }
+        } catch (Throwable $e) {
+            if ($this->rethrowFailures) {
+                throw $e;
+            }
+            report($e);
+        }
     }
 
     /**

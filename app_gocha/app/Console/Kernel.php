@@ -31,6 +31,12 @@ class Kernel extends ConsoleKernel
             ->everyFiveMinutes()
             ->withoutOverlapping(10);
 
+        // Retrieval (4-03, docs/design/ai-retrieval.md): chunks of messages deleted for
+        // everyone while the feature was switched off. A no-op while the index is empty.
+        $schedule->command('gocha:ai-retrieval prune')
+            ->daily()
+            ->withoutOverlapping(30);
+
         $schedule->command('gocha:status-prune')
             ->hourly()
             ->withoutOverlapping(10);

@@ -9,11 +9,14 @@ use App\Models\AiBudgetCounter;
 use App\Models\AiUsageLedger;
 use App\Services\Ai\AiCircuitBreaker;
 use App\Services\Ai\Pipeline\AiBudget;
+use App\Services\Ai\Pipeline\AiModelTiers;
 use App\Services\Ai\Pipeline\AiPipeline;
+use App\Services\Ai\Retrieval\VectorStore;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\View\View;
 
 /**
@@ -77,7 +80,40 @@ class AiCostController extends AdminController
             'days' => self::DAYS,
             'tiers' => (array) config('gocha.ai_pipeline.tiers'),
             'canManage' => $admin->allows(AdminPermission::AI_MANAGE),
+            'retrieval' => $this->retrieval($today),
         ]);
+    }
+
+    /**
+     * The retrieval index (4-03, docs/design/ai-retrieval.md): size and what
+     * embeddings cost today. Counts and money only. Null until its tables exist.
+     *
+     * @return array<string, mixed>|null
+     */
+    private function retrieval(string $today): ?array
+    {
+        if (! Schema::hasTable('ai_retrieval_chunks')) {
+            return null;
+        }
+
+        $embeddings = AiUsageLedger::query()
+            ->where('day', $today)
+            ->where('tier', AiModelTiers::EMBEDDING)
+            ->where('status', '!=', AiUsageLedger::RELEASED)
+            ->first([DB::raw('COUNT(*) as calls'), DB::raw('COALESCE(SUM(input_tokens), 0) as tokens'), DB::raw('COALESCE(SUM(cost_micros), 0) as cost_micros')]);
+
+        return [
+            'enabled' => (bool) config('gocha.ai_retrieval.enabled'),
+            'store' => app(VectorStore::class)->name(),
+            'model' => AiModelTiers::embeddingModel(),
+            'dimensions' => (int) config('gocha.ai_retrieval.dimensions'),
+            'chunks' => DB::table('ai_retrieval_chunks')->count(),
+            'conversations' => DB::table('ai_retrieval_cursors')->count(),
+            'waiting' => DB::table('ai_retrieval_dirty')->count(),
+            'callsToday' => (int) ($embeddings->calls ?? 0),
+            'tokensToday' => (int) ($embeddings->tokens ?? 0),
+            'costTodayMicros' => (int) ($embeddings->cost_micros ?? 0),
+        ];
     }
 
     /**

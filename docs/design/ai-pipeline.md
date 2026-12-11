@@ -117,6 +117,13 @@ before sending. In order:
    reservation; the breaker refusing inside the client) or OpenAI refused the request before
    doing any work (any other 4xx, including 401/403/404).
 
+**Embeddings (4-03)** pass the same gate: `AiGate::runEmbedding(...)` does steps 1 to 4 and 6
+unchanged, and in step 5 takes the embedding model (`gocha.ai_retrieval.embedding_model`,
+ledger tier `embedding`) instead of a chat tier; saver mode changes nothing for it.
+`MeteredOpenAiClient::embeddingsFor()` accepts only such a reservation and `chatJsonFor()`
+refuses one, so neither can be paid for with the other's estimate. The estimate is the inputs'
+UTF-8 bytes (`AiGate::inputBytes`) at the model's price; the client refuses a bigger input.
+
 A refusal is `AiRefusedException` with a reason code: `disabled`, `consent`, `breaker_open`,
 `global_month`, `global_day`, `feature_day`, `user_day`. `consent` and `user_day` concern one
 person, so loops over people continue; the others stop the loop.
@@ -162,8 +169,9 @@ monthly budgets it may spend into. As the day's spend rises, work drops out lowe
 | from 95% | `catch_up` (high, ceiling 95) stops. The sweep stops with it. |
 | 100% | `assistant_chat` (interactive, ceiling 100) stops. Nothing is spent until the period ends. |
 
-Only `catch_up` has a consumer today; the other names are reserved with their settings so the
-order is fixed before 4-03 to 4-08 add them. What the user sees at a limit is the feature's
+`catch_up` has a consumer, and `retrieval_index` has one while `GOCHA_AI_RETRIEVAL_ENABLED` is on
+(4-03); the other names are reserved with their settings so the order is fixed before 4-05 to
+4-08 add them. What the user sees at a limit is the feature's
 existing "nothing new" state (Catch Up keeps showing the last briefs).
 
 **How a spend works** (`AiBudget`). Table `ai_budget_counters` has one row per budget and
@@ -306,7 +314,7 @@ through `AiGate::run`; ask `$run->canCall()` before each call; safe to run twice
 | Task | How it plugs in |
 |---|---|
 | 4-02 consent | Done: `docs/design/ai-consent.md`. Versions per feature, re-ask, withdrawal purgers. |
-| 4-03 retrieval | Consumer `retrieval_index`: embeds the window's new consented messages (`filterMessages($messages, AiFeature::RETRIEVAL_INDEX)`, consent version 2) and adds an embeddings purger to `gocha.ai.consent.purgers`. Needs an `embeddingsFor(reservation, ...)` method on the client, same shape as `chatJsonFor`. Queries ("find it") are `assistant_chat`: interactive, called from the request through the gate, not queued. |
+| 4-03 retrieval | Done, off (`GOCHA_AI_RETRIEVAL_ENABLED`): `docs/design/ai-retrieval.md`. Consumer `retrieval_index` (listed only while its flag is on; `dm` and `group`) embeds consented messages (`filterMessages(…, RETRIEVAL_INDEX)`, consent version 2) through `AiGate::runEmbedding` and `MeteredOpenAiClient::embeddingsFor`; purger `RetrievalEmbeddingPurger`. A search question is embedded as `assistant_chat`, from the request, through the same gate. |
 | 4-05 Catch Up upgrade | Extends `CatchUpConsumer` / the generator (transcripts, per-chat and overall). Already behind the gate. |
 | 4-06 attention | Consumer `attention`, priority normal: runs in the same job after Catch Up, on the same batch. |
 | 4-07 suggested replies | Consumer `suggested_replies`, priority low: only for conversations 4-06 flagged; first to be dropped under load or near the budget. |
@@ -367,7 +375,7 @@ bounds the extra queries of a broadcast send at 3 whatever its size.
 
 ## 14. Not in 4-01
 
-- Only Catch Up is a consumer. No new AI output.
+- Only Catch Up is a consumer (4-03 later added the retrieval indexer, off by default). No new AI output.
 - Gocha AI chat, translation, transcription and business drafts keep their hourly call budgets
   and are not in the ledger yet (the breaker does cover them while the flag is on).
 - No pruning of `ai_usage_ledger` / `ai_budget_counters` (small rows; add a yearly prune with 4-11).

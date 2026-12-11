@@ -40,6 +40,10 @@ class AiConsentArchitectureTest extends TestCase
         'Services/Chat/VoiceTranscriptionService.php' => ['canProcessContentOf', 'stillAllows', 'canShowOutputTo'],
         // The listing owner is sender and viewer.
         'Services/Business/Extraction/BusinessDraftService.php' => ['canTrigger'],
+        // 4-03 index: each message by its sender; the sender again (row locked) before the vectors are stored.
+        'Services/Ai/Retrieval/RetrievalIndexer.php' => ['filterMessages', 'stillAllowsContentOf'],
+        // 4-03 search: the asker may trigger; every result by its sender, at query time.
+        'Services/Ai/Retrieval/RetrievalSearch.php' => ['canTrigger', 'canProcessMessage'],
     ];
 
     /** The client itself and files that only name it in a comment. */

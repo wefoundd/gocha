@@ -108,6 +108,17 @@
         </tbody>
     </table>
 
+    @if ($retrieval)
+        <h2>Retrieval index</h2>
+        <p class="small">
+            {{ $retrieval['enabled'] ? 'On' : 'Off' }} (GOCHA_AI_RETRIEVAL_ENABLED), store <span class="mono">{{ $retrieval['store'] }}</span>,
+            model <span class="mono">{{ $retrieval['model'] }}</span> at {{ number_format($retrieval['dimensions']) }} dimensions.
+            {{ number_format($retrieval['chunks']) }} chunks in {{ number_format($retrieval['conversations']) }} conversations, {{ number_format($retrieval['waiting']) }} messages waiting.
+            Embeddings today: {{ number_format($retrieval['callsToday']) }} calls, {{ number_format($retrieval['tokensToday']) }} tokens, {{ $usd($retrieval['costTodayMicros']) }}
+            (indexing is under <span class="mono">retrieval_index</span> above, search questions under <span class="mono">assistant_chat</span>).
+        </p>
+    @endif
+
     <h2>Models and queues</h2>
     <table>
         <thead><tr><th>Tier</th><th>Model</th></tr></thead>
