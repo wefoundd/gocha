@@ -6,7 +6,13 @@ import type { CompositeNavigationProp } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
-import { ConfirmDialog, ProfileAvatar, SettingsGroup, SettingsPage } from '../../components/app';
+import {
+  AiConsentUpdateSheet,
+  ConfirmDialog,
+  ProfileAvatar,
+  SettingsGroup,
+  SettingsPage,
+} from '../../components/app';
 import { Banner, ListRow, Switch } from '../../components/ui';
 import { formatApiError } from '../../api/formatApiError';
 import { LEGAL_URLS } from '../../config/api';
@@ -14,6 +20,11 @@ import type { RootTabParamList, SettingsStackParamList } from '../../navigation/
 import { useAccounts } from '../../context/AccountsContext';
 import { useAccountSettings } from '../../context/AccountSettingsContext';
 import type { AccountSettingsPatch } from '../../api/client';
+import {
+  AI_CONSENT_ALWAYS_ON_VERSION,
+  aiConsentUpdateAvailable,
+  aiConsentWordingVersion,
+} from '../../auth/aiConsent';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { languageLabel } from '../../i18n/languages';
@@ -37,6 +48,10 @@ export function SettingsScreen() {
   const [lastSeen, setLastSeen] = useState(true);
   const [aiSaving, setAiSaving] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
+  const [aiUpdateOpen, setAiUpdateOpen] = useState(false);
+  // Draft wording that needs lawyer review; only when the server asks for version 2 (4-02).
+  const aiAlwaysOnWording = aiConsentWordingVersion(user) >= AI_CONSENT_ALWAYS_ON_VERSION;
+  const aiUpdateAvailable = aiConsentUpdateAvailable(user);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -309,18 +324,31 @@ export function SettingsScreen() {
         </View>
       ) : null}
 
-      <SettingsGroup title={t('settings.ai')} footer={t('settings.aiHint')}>
+      <SettingsGroup
+        title={t('settings.ai')}
+        footer={t(aiAlwaysOnWording && !aiUpdateAvailable ? 'aiConsent.settingsHintV2' : 'settings.aiHint')}>
         <ListRow
           icon="sparkles-outline"
           title={t('settings.aiFeatures')}
-          divider={false}
+          divider={aiUpdateAvailable}
           right={toggle(t('settings.aiFeatures'), Boolean(user?.aiFeaturesEnabled), (enabled) => {
             if (!aiSaving) {
               void handleAiToggle(enabled);
             }
           })}
         />
+        {aiUpdateAvailable ? (
+          <ListRow
+            icon="information-circle-outline"
+            title={t('aiConsent.settings.reviewTitle')}
+            subtitle={t('aiConsent.settings.reviewBody')}
+            chevron
+            divider={false}
+            onPress={() => setAiUpdateOpen(true)}
+          />
+        ) : null}
       </SettingsGroup>
+      <AiConsentUpdateSheet visible={aiUpdateOpen} onClose={() => setAiUpdateOpen(false)} />
       {aiError ? (
         <View style={{ marginBottom: theme.spacing.xl }}>
           <Banner tone="error" message={aiError} />

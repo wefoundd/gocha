@@ -33,6 +33,7 @@ jest.mock('../src/calls/CallProvider', () => ({
 }));
 jest.mock('../src/components/calls/CallOverlay', () => ({ CallOverlay: () => null }));
 jest.mock('../src/components/commerce/PaymentReturnRouter', () => ({ PaymentReturnRouter: () => null }));
+jest.mock('../src/components/app/AiConsentUpdateSheet', () => ({ AiConsentReask: () => null }));
 jest.mock('../src/navigation/AuthNavigator', () => ({ AuthNavigator: () => null }));
 jest.mock('../src/screens/auth/OnboardingScreen', () => ({ OnboardingScreen: () => null }));
 jest.mock('../src/screens/chats/PublicProfileCardScreen', () => ({ PublicProfileCardScreen: () => null }));

@@ -106,7 +106,7 @@ closure bound to the class), and it cannot be cloned or unserialized. `$promptBy
 before sending. In order:
 
 1. **Kill switch** and known feature.
-2. **Consent**: `AiConsent::allows($user)` for the person the work is for.
+2. **Consent**: `AiConsent::canTrigger($user, $feature)` for the person the work is for (switch on and the consent version the feature needs).
 3. **Breaker**: refuse while it is open (section 7).
 4. **Budgets**: take the estimate from the counters (section 5). Refusals name the budget.
 5. **Tier**: the feature's tier, or the cheap one in saver mode (section 6).
@@ -121,15 +121,18 @@ A refusal is `AiRefusedException` with a reason code: `disabled`, `consent`, `br
 `global_month`, `global_day`, `feature_day`, `user_day`. `consent` and `user_day` concern one
 person, so loops over people continue; the others stop the loop.
 
-**Consent lives in `AiConsent`** (`allows(user)`, `allowsMessage(message)`,
-`filterMessages(messages)`), which today asks `User::allowsAiProcessing()`. It is asked in two
-places only: the hook (does this sender's message start work?) and the gate (may work run for
-this person?). **4-02 changes `AiConsent` and nothing else in the pipeline**: the re-consent
-version check, the group rule from the lawyer, and "withdrawn" all become answers of those
-three methods. Deleting derived data on withdrawal is a 4-02 job per consumer; the ledger
-holds no content and is kept. `CatchUpBriefGenerator` asks `AiConsent` too, with the flag on
-and off: `allows($reader)` and `filterMessages()` for the senders, so consent really sits in
-one class.
+**Consent lives in `AiConsent`** (4-02, `docs/design/ai-consent.md`): `canTrigger(user,
+feature)`, `canProcessContentOf(sender, feature)`, `canShowOutputTo(viewer, feature)`,
+`filterMessages(messages, feature)`. The pipeline asks it in two places: the hook
+(`messageMayStartWork`: did this sender agree to any scope?) and the gate (`canTrigger` for the
+feature). `CatchUpBriefGenerator` asks it too, with the flag on and off: `canTrigger($reader)`,
+`filterMessages()` for the senders, and `stillAllows()` again before a brief is stored. Each
+feature needs a consent version (`gocha.ai.consent.feature_versions`): `catch_up` and
+`assistant_chat` need 1, `retrieval_index`, `attention` and `suggested_replies` need 2 (the
+always-on wording), so a consumer of those must pass its own feature name to
+`filterMessages`. On withdrawal `PurgeAiDerivedData` runs the purgers in
+`gocha.ai.consent.purgers`; a consumer that stores derived data adds one. The ledger holds no
+content and is kept.
 
 ## 5. Budgets
 
@@ -299,8 +302,8 @@ through `AiGate::run`; ask `$run->canCall()` before each call; safe to run twice
 
 | Task | How it plugs in |
 |---|---|
-| 4-02 consent | Changes `AiConsent` only (section 4). Adds the deletion of derived data per consumer. |
-| 4-03 retrieval | Consumer `retrieval_index`: embeds the window's new consented messages. Needs an `embeddingsFor(reservation, ...)` method on the client, same shape as `chatJsonFor`. Queries ("find it") are `assistant_chat`: interactive, called from the request through the gate, not queued. |
+| 4-02 consent | Done: `docs/design/ai-consent.md`. Versions per feature, re-ask, withdrawal purgers. |
+| 4-03 retrieval | Consumer `retrieval_index`: embeds the window's new consented messages (`filterMessages($messages, AiFeature::RETRIEVAL_INDEX)`, consent version 2) and adds an embeddings purger to `gocha.ai.consent.purgers`. Needs an `embeddingsFor(reservation, ...)` method on the client, same shape as `chatJsonFor`. Queries ("find it") are `assistant_chat`: interactive, called from the request through the gate, not queued. |
 | 4-05 Catch Up upgrade | Extends `CatchUpConsumer` / the generator (transcripts, per-chat and overall). Already behind the gate. |
 | 4-06 attention | Consumer `attention`, priority normal: runs in the same job after Catch Up, on the same batch. |
 | 4-07 suggested replies | Consumer `suggested_replies`, priority low: only for conversations 4-06 flagged; first to be dropped under load or near the budget. |

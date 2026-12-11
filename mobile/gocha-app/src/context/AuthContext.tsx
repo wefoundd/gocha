@@ -33,6 +33,7 @@ import {
   resetCsrfPrimed,
   setActiveDeviceToken,
   updateAiConsent as apiUpdateAiConsent,
+  deferAiConsent as apiDeferAiConsent,
   updateLanguage as apiUpdateLanguage,
   updateProfile as apiUpdateProfile,
   uploadAvatar,
@@ -41,6 +42,7 @@ import {
   type OtpAuthMode,
 } from '../api/client';
 import { isWebClient } from '../utils/isWebClient';
+import { aiConsentWordingVersion } from '../auth/aiConsent';
 import { useAccounts } from './AccountsContext';
 
 type AuthContextValue = {
@@ -71,6 +73,10 @@ type AuthContextValue = {
   /** Records the Terms agreement and/or the AI choice from the consent screen. */
   completeConsent: (input: { acceptTerms: boolean; aiEnabled: boolean | null }) => Promise<void>;
   setAiFeaturesEnabled: (enabled: boolean) => Promise<void>;
+  /** Agree on the sheet that asks again after the AI wording changed (4-02). */
+  agreeToAiConsentUpdate: () => Promise<void>;
+  /** Not now on that sheet: keeps what the user had and stops the sheet. */
+  deferAiConsentUpdate: () => Promise<void>;
   finishOnboarding: (input: {
     displayName: string;
     username?: string;
@@ -542,24 +548,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         nextUser = await apiAcceptTerms();
       }
       if (input.aiEnabled !== null) {
-        nextUser = await apiUpdateAiConsent(input.aiEnabled);
+        nextUser = await apiUpdateAiConsent(input.aiEnabled, aiConsentWordingVersion(user));
       }
       if (nextUser) {
         setUser(nextUser);
         syncUserToStoredAccount(nextUser);
       }
     },
-    [syncUserToStoredAccount],
+    [syncUserToStoredAccount, user],
   );
 
   const setAiFeaturesEnabled = useCallback(
     async (enabled: boolean) => {
-      const nextUser = await apiUpdateAiConsent(enabled);
+      // The version is the wording Settings showed next to the switch.
+      const nextUser = await apiUpdateAiConsent(enabled, aiConsentWordingVersion(user));
       setUser(nextUser);
       syncUserToStoredAccount(nextUser);
     },
-    [syncUserToStoredAccount],
+    [syncUserToStoredAccount, user],
   );
+
+  const agreeToAiConsentUpdate = useCallback(async () => {
+    const nextUser = await apiUpdateAiConsent(true, aiConsentWordingVersion(user));
+    setUser(nextUser);
+    syncUserToStoredAccount(nextUser);
+  }, [syncUserToStoredAccount, user]);
+
+  const deferAiConsentUpdate = useCallback(async () => {
+    const nextUser = await apiDeferAiConsent();
+    setUser(nextUser);
+    syncUserToStoredAccount(nextUser);
+  }, [syncUserToStoredAccount]);
 
   const value = useMemo(
     () => ({
@@ -579,6 +598,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       deleteAccount,
       completeConsent,
       setAiFeaturesEnabled,
+      agreeToAiConsentUpdate,
+      deferAiConsentUpdate,
     }),
     [
       user,
@@ -597,6 +618,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       deleteAccount,
       completeConsent,
       setAiFeaturesEnabled,
+      agreeToAiConsentUpdate,
+      deferAiConsentUpdate,
     ],
   );
 

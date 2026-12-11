@@ -9,6 +9,7 @@ import { orderString, type OrderStringKey } from './orderStrings';
 import { commerceString, type CommerceStringKey } from './commerceStrings';
 import { aiSetupString, type AiSetupStringKey } from './aiSetupStrings';
 import { paymentString, type PaymentStringKey } from './paymentStrings';
+import { aiConsentString, type AiConsentStringKey } from './aiConsentStrings';
 
 /**
  * Every key `t()` accepts: this file's keys, the settings keys in
@@ -18,7 +19,8 @@ import { paymentString, type PaymentStringKey } from './paymentStrings';
  * catalogStrings.ts (3-09) and the business photo keys in photoStrings.ts (3-07)
  * and the order screen keys in orderStrings.ts (3-12) and the ordering /
  * booking keys in commerceStrings.ts (3-11) and the "Set up with AI" keys in
- * aiSetupStrings.ts (3-06) and the payment keys in paymentStrings.ts (3-15).
+ * aiSetupStrings.ts (3-06) and the payment keys in paymentStrings.ts (3-15)
+ * and the AI consent update keys in aiConsentStrings.ts (4-02).
  */
 export type StringKey =
   | CoreStringKey
@@ -31,6 +33,7 @@ export type StringKey =
   | OrderStringKey
   | CommerceStringKey
   | AiSetupStringKey
+  | AiConsentStringKey
   | PaymentStringKey;
 
 type CoreStringKey =
@@ -1362,6 +1365,10 @@ export function translate(language: string, key: StringKey): string {
   const payment = paymentString(language, key);
   if (payment !== null) {
     return payment;
+  }
+  const aiConsent = aiConsentString(language, key);
+  if (aiConsent !== null) {
+    return aiConsent;
   }
   const coreKey = key as CoreStringKey;
   const dict = DICTIONARIES[language as AppLanguageCode] ?? en;

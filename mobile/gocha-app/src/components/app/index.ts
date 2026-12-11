@@ -15,3 +15,4 @@ export { AnimatedHamburgerMenu } from './AnimatedHamburgerMenu';
 export { AccountLogoButton } from './AccountLogoButton';
 export { AccountSwitcherMenu } from './AccountSwitcherMenu';
 export { ConfirmDialog } from './ConfirmDialog';
+export { AiConsentReask, AiConsentUpdateSheet } from './AiConsentUpdateSheet';
