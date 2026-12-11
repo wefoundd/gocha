@@ -28,6 +28,15 @@ class AiCircuitBreaker
 
     public const HALF_OPEN = 'half_open';
 
+    /** admit(): the call may go, the breaker is closed. */
+    public const PASS = 'pass';
+
+    /** admit(): the call may go as the one half-open probe; release the slot when it ends. */
+    public const PROBE = 'probe';
+
+    /** admit(): refused, nothing may be sent. */
+    public const REFUSED = 'refused';
+
     public const REASON_ERROR_RATE = 'error_rate';
 
     public const REASON_LATENCY = 'latency';
@@ -66,23 +75,62 @@ class AiCircuitBreaker
      */
     public function allow(): bool
     {
+        return $this->admit() !== self::REFUSED;
+    }
+
+    /**
+     * Ask before a call, and learn whether it is the half-open probe. The
+     * probe holds a slot that lasts at least as long as the slowest OpenAI
+     * call can take, so a second probe cannot start while the first one is
+     * still waiting; the caller releases it when the call ends (releaseProbe).
+     *
+     * @return self::PASS|self::PROBE|self::REFUSED
+     */
+    public function admit(): string
+    {
         if (! $this->active()) {
-            return true;
+            return self::PASS;
         }
         $state = $this->stored();
         if ($state === null) {
-            return true;
+            return self::PASS;
         }
         if (now()->getTimestamp() < (int) $state['retry_at']) {
-            return false;
+            return self::REFUSED;
         }
 
-        $probe = Cache::add(self::PROBE_KEY, 1, $this->setting('probe_seconds', 60));
-        if ($probe) {
-            Log::info('gocha.ai_pipeline.breaker_half_open', ['reason' => $state['reason']]);
+        if (! Cache::add(self::PROBE_KEY, 1, $this->probeHoldSeconds())) {
+            return self::REFUSED;
         }
+        Log::info('gocha.ai_pipeline.breaker_half_open', ['reason' => $state['reason']]);
 
-        return $probe;
+        return self::PROBE;
+    }
+
+    /**
+     * The probe call ended. If its outcome already opened or closed the
+     * breaker this changes nothing; if it decided nothing (a request we built
+     * wrongly, an error before sending) the next caller may probe.
+     */
+    public function releaseProbe(): void
+    {
+        Cache::forget(self::PROBE_KEY);
+    }
+
+    /**
+     * How long the probe slot is held if its holder never releases it (the
+     * worker died): the probe period, or the longest an OpenAI call of this
+     * app can take, whichever is longer. Chat calls try up to 3 times with 2 s
+     * between; transcription and business drafts try once.
+     */
+    public function probeHoldSeconds(): int
+    {
+        $connect = max(0, (int) config('gocha.openai.connect_timeout', 5));
+        $chat = 3 * (max(0, (int) config('gocha.openai.timeout', 20)) + $connect) + 2 * 2;
+        $transcribe = max(0, (int) config('gocha.transcription.timeout', 60)) + $connect;
+        $extract = max(0, (int) config('gocha.business_extraction.timeout', 70)) + $connect;
+
+        return max($this->setting('probe_seconds', 60), $chat, $transcribe, $extract) + 5;
     }
 
     public function recordSuccess(int $latencyMs, ?int $slowMs = null): void
@@ -119,7 +167,7 @@ class AiCircuitBreaker
     }
 
     /**
-     * @param  bool  $auth  the key was rejected: every call would fail, so open at once
+     * @param  bool  $auth  OpenAI said invalid_api_key: every call would fail, so open at once
      */
     public function recordFailure(bool $auth = false): void
     {

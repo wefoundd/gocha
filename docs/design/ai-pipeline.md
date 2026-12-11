@@ -11,8 +11,8 @@ Code: `app/Services/Ai/Pipeline/`, `app/Services/Ai/AiCircuitBreaker.php`,
 
 ```
 Message::created
-  -> ChatRealtime::sendCreated (after commit)
-  -> AiPipeline::messagesCreated     filter types and sender consent, debounce, backpressure
+  -> ChatRealtime::sendCreated (after commit, after the broadcast)
+  -> AiPipeline::messagesCreated     filter types, sender consent and conversation types, debounce, backpressure
   -> ProcessConversationAi (queue `ai`, delayed)
   -> AiPipeline::process             one run per conversation, consumers by priority
   -> consumer (today: CatchUpConsumer)
@@ -24,15 +24,18 @@ Message::created
 ## 1. Events and triggers
 
 One event: a message was created and committed. The hook is in `ChatRealtime::sendCreated`,
-next to push, so every code path that creates a message is covered (including batches from
-`collect()`).
+after push and after the realtime broadcast (in a `finally`, so it runs even when the broadcast
+failed), so every code path that creates a message is covered (including batches from
+`collect()`) and the hook can never delay the broadcast.
 
 | Starts work | Does not |
 |---|---|
 | `text`, `image`, `voice`, `file`, `offer`, `poll`, `rsvp`, `ride` | `emoji`, `call`, `order`, `reservation` |
 
 A message also starts nothing when it is deleted or its **sender has not agreed to AI**: such a
-message can never be put in a prompt, so it changes nothing a model may read. The list is
+message can never be put in a prompt, so it changes nothing a model may read. Nor does a message
+in a conversation type no consumer handles (`gocha.ai_pipeline.consumer_types`; Catch Up handles
+`dm` and `group`, not the broadcast list itself, whose copies land in direct chats). The list is
 `gocha.ai_pipeline.trigger_types`. Edits, reactions, read receipts and deletions are not events;
 a consumer that needs them later (4-05 voice transcripts arriving) calls `AiPipeline::arm()`.
 
@@ -54,8 +57,9 @@ a consumer that needs them later (4-05 voice transcripts arriving) calls `AiPipe
 ## 3. Debounce and batching
 
 One pending job per conversation per window. The first message takes a cache key
-(`Cache::add('ai:pipeline:pending:{id}')`) and queues the job with a delay; messages that
-arrive meanwhile find the key and do nothing. When the job starts it clears the key first, so
+(`Cache::add('ai:pipeline:pending:{id}')`, one cache write per conversation, TTL busy window +
+5 minutes) and queues the job with a delay; messages that arrive meanwhile find the key and do
+nothing. If queueing the job fails the key is dropped again, so the next message retries. When the job starts it clears the key first, so
 anything that arrives while it runs opens the next window. The window is fixed from the first
 message (not sliding), so the wait has an upper bound.
 
@@ -65,14 +69,27 @@ message (not sliding), so the wait has an upper bound.
 | Group, broadcast | 60 s |
 | Busy: 30 or more messages in 5 minutes | 180 s |
 
+"Busy" is counted from the `messages` table (index `conversation_id, created_at`), in one
+grouped query for every conversation that opens a window in the same send.
+
 Batching follows from this: one job handles everything that arrived in the window, and the
 consumer reads the conversation's recent messages once (Catch Up: the last 20).
 
-Per job: at most 12 paid calls and no new call after 50 s (the job timeout is 85 s, the
-queue's `retry_after` 90 s). What is left is handed to a follow-up job through the same
-debounce. Catch Up through the pipeline also leaves a brief alone that is younger than 120 s
-and comes back for it later, so a lively chat costs one brief per person per two minutes at
-most.
+Per job: at most 12 paid calls (failed attempts count) and no new call after 50 s (the job
+timeout is 85 s, the queue's `retry_after` 90 s). What is left is handed to a follow-up job
+through the same debounce, **but only when the run made progress** (wrote at least one brief)
+or put work off on purpose (below). A run where every attempt failed queues nothing: the same
+failures would repeat every minute and drain the budgets. The next message or the sweep picks
+the work up. Catch Up through the pipeline also leaves a brief alone that is younger than 120 s
+and comes back for it later (a deliberate deferral, which does queue a follow-up), so a lively
+chat costs one brief per person per two minutes at most.
+
+**Failure cooldown.** With the flag on, a brief that failed (the validator rejected the answer,
+a 4xx such as a wrong model name or a missing key, a timeout) is remembered in the cache as
+`ai:catch_up:failed:{user}:{conversation}` = the latest message id, for
+`catch_up.failure_cooldown_seconds` (900). Until a newer message arrives or the cooldown ends,
+the pipeline and the sweep skip that brief without a call. Refusals (budget, breaker, consent)
+are not failures and are not remembered.
 
 The key is a dedupe, not a lock. On the `file` cache store two requests in the same
 millisecond can both pass; the second job then finds nothing to do. Money never depends on it.
@@ -80,17 +97,25 @@ If a job is lost the key runs out (window + 5 minutes) and the next message queu
 
 ## 4. The gate: one choke point (and where 4-02 plugs in)
 
-`AiGate::run($feature, $user, $call)` is the only way a pipeline feature reaches a model. The
-tiered client method `MeteredOpenAiClient::chatJsonFor()` needs the `AiReservation` that only
-the gate hands out, so there is no way around it. In order:
+`AiGate::run($feature, $user, $call, $conversationId, $correlationId, $promptBytes)` is the only
+way a pipeline feature reaches a model. The tiered client method
+`MeteredOpenAiClient::chatJsonFor()` needs the `AiReservation` that only the gate hands out:
+its constructor and factory are private and only `AiBudget::reserve()` makes one (through a
+closure bound to the class), and it cannot be cloned or unserialized. `$promptBytes` is
+`AiGate::promptBytes($messages)` of the prompt the call sends; the client refuses a bigger one
+before sending. In order:
 
 1. **Kill switch** and known feature.
 2. **Consent**: `AiConsent::allows($user)` for the person the work is for.
 3. **Breaker**: refuse while it is open (section 7).
 4. **Budgets**: take the estimate from the counters (section 5). Refusals name the budget.
 5. **Tier**: the feature's tier, or the cheap one in saver mode (section 6).
-6. The call. Then the ledger row is corrected: real cost when it answered, the estimate kept
-   when it failed after being sent, everything given back when nothing was sent.
+6. The call. Then the ledger row is corrected: real cost when it answered (also when the
+   answer was unusable: it was billed); the estimate kept when it failed in a way that may
+   have been billed (timeout, 408, 429, 5xx); everything given back (`released`) when nothing
+   was sent (`OpenAiNotSentException`: no key, base URL not allowed, prompt over its
+   reservation; the breaker refusing inside the client) or OpenAI refused the request before
+   doing any work (any other 4xx, including 401/403/404).
 
 A refusal is `AiRefusedException` with a reason code: `disabled`, `consent`, `breaker_open`,
 `global_month`, `global_day`, `feature_day`, `user_day`. `consent` and `user_day` concern one
@@ -102,9 +127,9 @@ places only: the hook (does this sender's message start work?) and the gate (may
 this person?). **4-02 changes `AiConsent` and nothing else in the pipeline**: the re-consent
 version check, the group rule from the lawyer, and "withdrawn" all become answers of those
 three methods. Deleting derived data on withdrawal is a 4-02 job per consumer; the ledger
-holds no content and is kept. `CatchUpBriefGenerator` still has its own two
-`allowsAiProcessing()` checks from before (viewer, and sender per message); 4-02 should point
-them at `AiConsent` too.
+holds no content and is kept. `CatchUpBriefGenerator` asks `AiConsent` too, with the flag on
+and off: `allows($reader)` and `filterMessages()` for the senders, so consent really sits in
+one class.
 
 ## 5. Budgets
 
@@ -136,9 +161,17 @@ order is fixed before 4-03 to 4-08 add them. What the user sees at a limit is th
 existing "nothing new" state (Catch Up keeps showing the last briefs).
 
 **How a spend works** (`AiBudget`). Table `ai_budget_counters` has one row per budget and
-period (`global`, `feature:<name>`, `user:<id>`). A call takes its estimate
-(`features.<name>.estimate_micros`) from up to four rows in one transaction, always in the
-order global month, global day, feature day, user day, each with one conditional statement:
+period (`global`, `feature:<name>`, `user:<id>`). A call takes its estimate from up to four
+rows in one transaction, always in the order global month, global day, feature day, user day,
+each with one conditional statement. The day and the month come from one reading of the clock,
+so they always agree at a month boundary.
+
+**The estimate is the call's worst case**: the larger of `features.<name>.estimate_micros` and
+the price, at the chosen model's price, of the whole prompt (its UTF-8 bytes as sent, an upper
+bound on its tokens, plus 64 tokens of framing) and of every output token it may produce
+(`max_output_tokens`, which the client never exceeds). A Catch Up prompt of 20 messages of 4000
+characters reserves about 12 400 micro-dollars on `gpt-4o-mini` instead of 800. The real cost
+is usually much lower and the difference goes back when the call is settled.
 
 ```sql
 UPDATE ai_budget_counters SET spent_micros = spent_micros + :cost, calls = calls + 1
@@ -147,17 +180,31 @@ WHERE scope = :scope AND period = :period AND spent_micros + :cost <= :limit
 
 The first spender holds the row lock; the next one waits, then sees the new total. If any row
 refuses, the transaction rolls back and nothing is spent anywhere. Afterwards the estimate is
-corrected to the real cost in the same row order, so reserve and settle cannot deadlock. A
-call can end slightly above its estimate (bounded by `max_output_tokens`); the overshoot is
-charged in full and the next reserve sees it. A job that dies between reserve and settle
-leaves the estimate spent (safe side). `AiBudgetConcurrencyTest` proves the limits with
-parallel processes on MariaDB.
+corrected to the real cost in the same row order, so reserve and settle cannot deadlock.
+Because the client refuses a prompt larger than the one reserved for and caps the output, a
+settled call cannot cost more than its estimate, so **the limits are hard** as long as the
+price table matches the provider's prices. (If one ever did cost more, the overshoot is still
+charged in full and the next reserve sees it.) `AiBudgetConcurrencyTest` proves the limits
+with parallel processes on MariaDB.
+
+**Reservations nobody settled.** A job that dies between reserve and settle (killed, out of
+memory, a deploy) leaves its row `reserved` and its estimate on the counters.
+`gocha:ai-reservations-expire` (every 5 minutes, also with the flag off, a no-op when nothing is
+reserved) closes rows still `reserved` after `stale_reservation_minutes` (15; a call takes well
+under a minute): status `failed`, cost 0, and the estimate is taken off the counters of the day
+and month it was charged to (calls stay counted, one may have been sent). Each row is claimed
+with the same conditional update as settle, so a late settle and the cleanup never both apply
+and a second run changes nothing (log `gocha.ai_pipeline.reservations_expired`). The cost of a
+call that was in fact sent before the worker died is lost to the counters; it is bounded by
+one estimate per dead worker and the provider's invoice stays the final word.
 
 **Ledger.** `ai_usage_ledger`: one row per paid call with feature, user id, conversation id,
 tier, model, tokens, cost, latency, status (`reserved`, `settled`, `failed`, `released`) and
 the correlation id. No text. Cost = tokens x the price table `gocha.ai_pipeline.prices`
-(micro-dollars per 1000 tokens, rounded up); a model without a price is charged at a
-deliberately high `default_price`. **The price table must be checked against the provider's
+(micro-dollars per 1000 tokens, rounded up); a model without a price, or with a price that is
+not two whole numbers of zero or more (a negative or misspelt entry), is charged at the
+deliberately high `default_price` (and a bad `default_price` at 5000 / 15000), so a typo can
+make a call look dearer, never cheaper or negative. **The price table must be checked against the provider's
 price page before the flag is turned on**; the provider's invoice stays the final word.
 
 The older hourly call budgets (`gocha.openai.hourly_budget` and the transcription and
@@ -180,12 +227,20 @@ OpenAI call of the app (chat, transcription, business drafts) **while the flag i
 the flag off it is inert.
 
 - **Closed.** Calls pass. Finished calls are counted per minute.
-- **Opens** when, in the last 5 minutes, at least 10 calls finished and 50% failed (HTTP 408,
-  429, 5xx, timeouts) or 60% were slow (a chat call over 12 s); or at once when the key is
-  rejected (401/403). A 400 is our own mistake and does not count.
+- **Opens** when, in the last 5 minutes, at least 10 calls finished and 50% failed (HTTP 401,
+  403, 408, 429, 5xx, timeouts) or 60% were slow (a chat call over 12 s); or **at once only
+  when OpenAI answers 401 with the error code `invalid_api_key`** (the code is read from the
+  error body; the message, which echoes part of the key, is never logged or kept). Other
+  401/403 answers (a project without access to a model, a region refusal) concern one request
+  and count as ordinary failures. A 400/404/422 is our own mistake and does not count.
 - **Open.** Every call is refused before any budget is taken or request sent, for 120 s.
-- **Half-open.** After the pause one probe call per 60 s is let through. Good: closed, and
-  the old failures no longer count. Bad or slow: open again for twice as long, up to 15 min.
+- **Half-open.** After the pause one probe call is let through. Good: closed, and the old
+  failures no longer count. Bad or slow: open again for twice as long, up to 15 min. The probe
+  slot is held at least as long as the slowest OpenAI call of the app can take (chat: 3 tries
+  of timeout + connect timeout, transcription, business drafts; read from config, at least
+  `probe_seconds`), so a second probe cannot start while the first is still waiting, and it
+  is released in a `finally` when the call ends, so a probe whose answer decided nothing (a
+  400) lets the next caller probe at once.
 - An admin can close it by hand on `/admin/ai` (password re-check, audited).
 
 State is in the cache. It is a safety heuristic: a lost or raced update costs a few calls,
@@ -194,8 +249,10 @@ exists, is honoured by the tiered call, and is shown on the admin page.
 
 ## 8. Backpressure
 
-Depth = jobs waiting, delayed or running on `ai` (`Queue::size`), read only when a job is
-about to be queued or starts, never per message.
+Depth = jobs **ready to run** on `ai`: on Redis the length of the ready list (`LLEN
+queues:ai`), not the delayed jobs (each pending conversation's job waits out its debounce
+window there) and not the running ones; other drivers report their total size. Read once per
+send that opens a window and once when a job starts, never per message.
 
 | Depth | Effect |
 |---|---|
@@ -203,8 +260,9 @@ about to be queued or starts, never per message.
 | from 200 | Jobs run only consumers with priority `high` or above. Lower ones are dropped, not postponed. |
 | from 1000 (`GOCHA_AI_QUEUE_HARD_DEPTH`) | Nothing is queued; the conversation is not asked again for a minute. The sweep catches up. |
 
-Delayed jobs count, so the numbers mean "conversations with work waiting". Tune them after
-the staging week.
+With one worker a job takes up to 50 s, so 200 ready jobs is already more than an hour behind.
+Tune the numbers after the staging week. While the hard depth is reached a cache flag
+(`ai:pipeline:shed`, 60 s) makes every send skip the hook with one cache read.
 
 ## 9. Alerts and the admin page
 
@@ -219,6 +277,7 @@ Log codes (ids, counts and reason codes only; never text, prompts or keys):
 | `gocha.ai_pipeline.breaker_opened` / `_half_open` / `_closed` | Breaker transitions, with the reason. |
 | `gocha.ai_pipeline.shed` | Backpressure dropped work: `queue_soft` or `queue_hard`, depth. |
 | `gocha.ai_pipeline.skipped_sync_queue` | Flag on but the queue is `sync` (once an hour). |
+| `gocha.ai_pipeline.reservations_expired` | The cleanup closed reservations nobody settled: count. |
 
 Emails through `SuperAdminAlerter` (deduplicated, no content): breaker opened, global daily
 budget at 80%, global or feature budget reached. A person reaching their own daily budget is
@@ -259,9 +318,13 @@ What the flag still does on `sync`: the 5-minute sweep (a cron process, not a re
 its calls through the gate, so the money budgets, the ledger, the breaker and the admin page
 work before 1A-02 is done.
 
-On a real queue the hook costs two cache writes and one Redis push per conversation per
-window, after the response's transaction has committed, inside a try/catch that never reaches
-the sender.
+On a real queue the hook runs after the response's transaction has committed and after the
+broadcast, inside a try/catch that never reaches the sender (tests rethrow). For one send,
+however many conversations it covers (a broadcast list: up to 255): one cache read (the shed
+flag), one query for the conversation types, one cache write per conversation with a
+consumer, and only for the conversations that open a new window one grouped query for the
+busy rate, one read of the queue depth and one queue push each. `AiPipelineHardeningTest`
+bounds the extra queries of a broadcast send at 3 whatever its size.
 
 ## 12. Catch Up and the sweep
 
@@ -269,15 +332,30 @@ the sender.
 - Flag on: the pipeline refreshes briefs seconds after a message (same generator, prompt,
   `CatchUpBriefValidator`, table). The sweep keeps running every 5 minutes as the fallback: it
   finds fresh briefs and skips them, and picks up whatever a lost job, a full queue or the
-  120 s rule left. Both paths pay through the gate, so one set of budgets covers them.
+  120 s rule left. Both paths pay through the gate, so one set of budgets covers them. With the
+  flag on, failed attempts count toward the sweep's `max_calls_per_run` (40), and briefs in
+  their failure cooldown are skipped (section 3). With the flag off failures do not count
+  there, as shipped: the hourly call budget bounds them.
+- **What a brief may contain, flag on and off**: the reader's latest 20 visible messages, and of
+  those only the ones whose sender agreed to AI (`AiConsent`). Visible means: not deleted for
+  everyone (`deleted_at`; the body stays on the row), not deleted by the reader for themselves
+  (`message_hides`), and not from someone blocked in either direction
+  (`UserBlock::hiddenUserIdsFor`, the same rule as search and push). `CatchUpPrivacyTest`.
 
 ## 13. Turning it on (owner)
 
 1. 1A-02 done: `QUEUE_CONNECTION=redis`, `gocha-ai` RUNNING (`provision-runtime.sh --apply`).
 2. Check `gocha.ai_pipeline.prices` against the provider's price page; set the budgets the
    client approved (`GOCHA_AI_BUDGET_*`).
-3. Staging first: `GOCHA_AI_PIPELINE_ENABLED=true`, `php artisan config:cache`,
-   `queue:restart`. Watch `/admin/ai` for a week (cost per active user, queue depth).
+3. Staging first. Staging starts with `QUEUE_CONNECTION=sync` and no scheduler cron, so on its
+   own the flag would only change the sweep, and the sweep does not run there. In the staging
+   `.env` set `QUEUE_CONNECTION=redis` and `GOCHA_AI_PIPELINE_ENABLED=true`, run
+   `provision-staging.sh --apply` (it now writes `gocha-staging-ai`, the `ai` worker, next to
+   `gocha-staging-queue`; not run on any server yet), then `php artisan config:cache` and
+   `queue:restart`. Run `gocha:catch-up-generate` and `gocha:ai-reservations-expire` by hand
+   when the rehearsal needs them. Staging may hold a copy of production data: only enable it
+   there with an OpenAI key the owner agreed to use for that. Watch `/admin/ai` for a week
+   (cost per active user, queue depth).
 4. Production the same way. Off again: set the flag to false and `config:cache`; queued jobs
    then do nothing.
 
@@ -287,5 +365,5 @@ the sender.
 - Gocha AI chat, translation, transcription and business drafts keep their hourly call budgets
   and are not in the ledger yet (the breaker does cover them while the flag is on).
 - No pruning of `ai_usage_ledger` / `ai_budget_counters` (small rows; add a yearly prune with 4-11).
-- The provisioning script change is not run on any server.
+- The provisioning script changes (`gocha-ai`, `gocha-staging-ai`) are not run on any server.
 - Thresholds (windows, depths, breaker numbers, budgets) are untested against real traffic.

@@ -27,7 +27,19 @@ class AiBudget
 
     public function __construct(private SuperAdminAlerter $alerts) {}
 
+    /** Tokens added to a prompt's byte count for the message framing and JSON mode. */
+    public const PROMPT_OVERHEAD_TOKENS = 64;
+
     /**
+     * Take the worst case of one call from the budgets. The estimate is the
+     * larger of the feature's configured estimate and the price of the whole
+     * prompt (its UTF-8 bytes, an upper bound on its tokens, plus
+     * PROMPT_OVERHEAD_TOKENS) and of every output token it may produce, at the
+     * chosen model's price. The client refuses a prompt larger than
+     * $promptBytes, so a settled call can never cost more than was reserved.
+     *
+     * @param  int  $promptBytes  AiGate::promptBytes() of the prompt that will be sent
+     *
      * @throws AiRefusedException with the budget that said no
      */
     public function reserve(
@@ -37,10 +49,18 @@ class AiBudget
         string $tier,
         string $model,
         string $correlationId,
+        int $promptBytes = 0,
     ): AiReservation {
-        $estimate = AiFeature::estimateMicros($feature);
-        $day = now()->utc()->format('Y-m-d');
-        $month = now()->utc()->format('Y-m');
+        $promptBytes = max(0, $promptBytes);
+        $maxOutputTokens = AiFeature::maxOutputTokens($feature) ?: max(0, (int) config('gocha.openai.max_tokens', 400));
+        $estimate = max(
+            AiFeature::estimateMicros($feature),
+            AiModelTiers::costMicros($model, $promptBytes + self::PROMPT_OVERHEAD_TOKENS, $maxOutputTokens),
+        );
+        // One reading of the clock, so the day and the month always belong together.
+        $now = now()->utc();
+        $day = $now->format('Y-m-d');
+        $month = $now->format('Y-m');
         $ceiling = AiFeature::ceilingPercent($feature);
 
         // [scope, period, limit, refusal reason], in the fixed lock order.
@@ -93,18 +113,68 @@ class AiBudget
             throw $e;
         }
 
-        return new AiReservation(
+        return $this->issue(
             (int) $ledger->id,
             $feature,
             $userId,
             $tier,
             $model,
             $estimate,
-            AiFeature::maxOutputTokens($feature),
+            $maxOutputTokens,
+            $promptBytes,
             $day,
             $month,
             $correlationId,
         );
+    }
+
+    /**
+     * Close reservations that were never settled because their worker died
+     * between reserve and settle (killed, out of memory, deploy). A call
+     * finishes in well under a minute, so a row still `reserved` after
+     * $olderThanMinutes has no one left to settle it. It is marked `failed`
+     * with cost 0 and its estimate is taken off the counters of the day and
+     * month it was charged to (calls stay counted: one may have been sent).
+     * Each row is claimed with the same conditional update as settle(), so a
+     * late settle and this never both apply, and a second run changes nothing.
+     *
+     * @return int rows closed
+     */
+    public function expireStale(int $olderThanMinutes = 15): int
+    {
+        $cutoff = now()->subMinutes(max(1, $olderThanMinutes));
+        $closed = 0;
+
+        AiUsageLedger::query()
+            ->where('status', AiUsageLedger::RESERVED)
+            ->where('created_at', '<', $cutoff)
+            ->orderBy('id')
+            ->chunkById(200, function ($rows) use (&$closed) {
+                foreach ($rows as $row) {
+                    $reservation = $this->issue(
+                        (int) $row->id,
+                        (string) $row->feature,
+                        $row->user_id !== null ? (int) $row->user_id : null,
+                        (string) $row->tier,
+                        (string) $row->model,
+                        (int) $row->estimate_micros,
+                        0,
+                        0,
+                        (string) $row->day,
+                        (string) $row->month,
+                        (string) $row->correlation_id,
+                    );
+                    if ($this->finish($reservation, AiUsageLedger::FAILED, 0)) {
+                        $closed++;
+                    }
+                }
+            });
+
+        if ($closed > 0) {
+            Log::warning('gocha.ai_pipeline.reservations_expired', ['count' => $closed]);
+        }
+
+        return $closed;
     }
 
     /** The call finished: replace the estimate with the real cost. */
@@ -216,9 +286,9 @@ class AiBudget
     /**
      * @param  array<string, mixed>  $extra
      */
-    private function finish(AiReservation $reservation, string $status, int $cost, array $extra = [], bool $uncount = false): void
+    private function finish(AiReservation $reservation, string $status, int $cost, array $extra = [], bool $uncount = false): bool
     {
-        DB::transaction(function () use ($reservation, $status, $cost, $extra, $uncount) {
+        return DB::transaction(function () use ($reservation, $status, $cost, $extra, $uncount) {
             // Only a row still reserved is finished, so a repeat does nothing.
             $claimed = DB::table('ai_usage_ledger')
                 ->where('id', $reservation->ledgerId)
@@ -230,12 +300,12 @@ class AiBudget
                     'updated_at' => now(),
                 ]));
             if ($claimed !== 1) {
-                return;
+                return false;
             }
 
             $delta = $cost - $reservation->estimateMicros;
             if ($delta === 0 && ! $uncount) {
-                return;
+                return true;
             }
 
             // Same order as reserve(), so the two can never deadlock each other.
@@ -262,7 +332,32 @@ class AiBudget
 
                 DB::table('ai_budget_counters')->where('scope', $scope)->where('period', $period)->update($change);
             }
+
+            return true;
         }, 3);
+    }
+
+    /** The one place a reservation is made (its constructor and factory are private). */
+    private function issue(
+        int $ledgerId,
+        string $feature,
+        ?int $userId,
+        string $tier,
+        string $model,
+        int $estimateMicros,
+        int $maxOutputTokens,
+        int $maxPromptBytes,
+        string $day,
+        string $month,
+        string $correlationId,
+    ): AiReservation {
+        $factory = \Closure::bind(
+            static fn (mixed ...$args) => AiReservation::issue(...$args),
+            null,
+            AiReservation::class,
+        );
+
+        return $factory($ledgerId, $feature, $userId, $tier, $model, $estimateMicros, $maxOutputTokens, $maxPromptBytes, $day, $month, $correlationId);
     }
 
     /**

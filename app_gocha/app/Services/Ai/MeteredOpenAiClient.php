@@ -2,6 +2,7 @@
 
 namespace App\Services\Ai;
 
+use App\Services\Ai\Pipeline\AiGate;
 use App\Services\Ai\Pipeline\AiModelTiers;
 use App\Services\Ai\Pipeline\AiReservation;
 use App\Services\Alerts\SuperAdminAlerter;
@@ -36,17 +37,27 @@ class MeteredOpenAiClient
             throw new OpenAiCircuitOpenException('OpenAI circuit breaker is open.');
         }
 
+        // Everything below up to the request is "not sent": the gate gives the estimate back.
         $apiKey = config('gocha.openai.api_key');
         if (! is_string($apiKey) || $apiKey === '') {
-            throw new RuntimeException('OPENAI_API_KEY is not configured.');
+            throw new OpenAiNotSentException('OPENAI_API_KEY is not configured.');
         }
 
         $url = rtrim((string) config('gocha.openai.base_url', 'https://api.openai.com/v1'), '/').'/chat/completions';
         if (! str_starts_with($url, 'https://api.openai.com/')) {
-            throw new RuntimeException('OpenAI base URL is not allowlisted.');
+            throw new OpenAiNotSentException('OpenAI base URL is not allowlisted.');
         }
 
-        $limit = $maxTokens ?? $reservation->maxOutputTokens;
+        // The estimate was taken for a prompt of this size; a bigger one could cost more than was reserved.
+        if (AiGate::promptBytes($messages) > $reservation->maxPromptBytes) {
+            throw new OpenAiNotSentException('The prompt is larger than its budget reservation.');
+        }
+
+        // Never more output than the reservation paid for.
+        $limit = $reservation->maxOutputTokens;
+        if ($maxTokens !== null && $maxTokens > 0) {
+            $limit = $limit > 0 ? min($limit, $maxTokens) : $maxTokens;
+        }
         $body = [
             'model' => $reservation->model,
             'messages' => $messages,
@@ -439,7 +450,8 @@ class MeteredOpenAiClient
             return $this->sendWithRetry($send, $correlationId, $step, $attempts);
         }
 
-        if (! $this->breaker->allow()) {
+        $admission = $this->breaker->admit();
+        if ($admission === AiCircuitBreaker::REFUSED) {
             throw new OpenAiCircuitOpenException('OpenAI circuit breaker is open.');
         }
 
@@ -447,9 +459,13 @@ class MeteredOpenAiClient
         try {
             $response = $this->sendWithRetry($send, $correlationId, $step, $attempts);
         } catch (OpenAiHttpException $e) {
-            // A request we built wrongly (400, 404, 422) says nothing about their health.
-            if ($e->isAuth() || $e->isProviderFault()) {
-                $this->breaker->recordFailure($e->isAuth());
+            // Only OpenAI's invalid_api_key opens the breaker at once. Other 401/403 answers
+            // count as ordinary failures. A request we built wrongly (400, 404, 422) says
+            // nothing about their health.
+            if ($e->isKeyRejected()) {
+                $this->breaker->recordFailure(true);
+            } elseif ($e->isAuth() || $e->isProviderFault()) {
+                $this->breaker->recordFailure();
             }
 
             throw $e;
@@ -457,6 +473,12 @@ class MeteredOpenAiClient
             $this->breaker->recordFailure();
 
             throw $e;
+        } finally {
+            // A probe whose outcome decided nothing (a 400, an error before sending) must
+            // not hold the slot until it expires: the next caller may probe.
+            if ($admission === AiCircuitBreaker::PROBE) {
+                $this->breaker->releaseProbe();
+            }
         }
 
         $this->breaker->recordSuccess((int) round((microtime(true) - $started) * 1000), $slowMs);
@@ -492,11 +514,17 @@ class MeteredOpenAiClient
                 ]);
 
                 if (in_array($status, [401, 403], true)) {
-                    throw new OpenAiHttpException('OpenAI rejected the API key.', $status);
+                    // The code only (e.g. invalid_api_key); the message can echo part of the key.
+                    $code = OpenAiHttpException::codeFrom($response->json());
+                    throw new OpenAiHttpException(
+                        $code === 'invalid_api_key' ? 'OpenAI rejected the API key.' : 'OpenAI refused the request (HTTP '.$status.').',
+                        $status,
+                        $code,
+                    );
                 }
 
                 if (! in_array($status, [408, 429, 502, 503, 504], true) || $attempt === $attempts) {
-                    throw new OpenAiHttpException('OpenAI HTTP '.$status, $status);
+                    throw new OpenAiHttpException('OpenAI HTTP '.$status, $status, OpenAiHttpException::codeFrom($response->json()));
                 }
             } catch (ConnectionException $e) {
                 $lastError = $e;

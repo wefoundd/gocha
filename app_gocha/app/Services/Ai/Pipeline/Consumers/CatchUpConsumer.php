@@ -39,7 +39,9 @@ class CatchUpConsumer implements AiPipelineConsumer
 
                 continue;
             } catch (Exception $e) {
-                // A paid call was made (or tried): it counts against the job.
+                // A paid call was made (or tried): it counts against the job, but it is no
+                // progress, so a run of failures queues no follow-up. The generator also
+                // remembers the failure and skips this brief until a newer message arrives.
                 $run->countCall();
                 Log::warning('gocha.catch_up.brief_failed', [
                     'correlation_id' => $run->correlationId,
@@ -53,6 +55,7 @@ class CatchUpConsumer implements AiPipelineConsumer
 
             if ($outcome === CatchUpBriefGenerator::WRITTEN) {
                 $run->countCall();
+                $run->madeProgress();
             } elseif ($outcome === CatchUpBriefGenerator::TOO_SOON) {
                 $run->deferFor($minRefresh);
             }

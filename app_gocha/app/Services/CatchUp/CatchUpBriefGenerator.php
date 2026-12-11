@@ -8,9 +8,11 @@ use App\Models\ConversationParticipant;
 use App\Models\Message;
 use App\Models\PipelineHeartbeat;
 use App\Models\User;
+use App\Models\UserBlock;
 use App\Services\Ai\MeteredOpenAiClient;
 use App\Services\Ai\OpenAiBudgetExceededException;
 use App\Services\Ai\OpenAiCircuitOpenException;
+use App\Services\Ai\Pipeline\AiConsent;
 use App\Services\Ai\Pipeline\AiFeature;
 use App\Services\Ai\Pipeline\AiGate;
 use App\Services\Ai\Pipeline\AiRefusedException;
@@ -38,6 +40,7 @@ class CatchUpBriefGenerator
         private CatchUpBriefValidator $validator,
         private SuperAdminAlerter $alerts,
         private AiGate $gate,
+        private AiConsent $consent,
     ) {
     }
 
@@ -123,6 +126,11 @@ class CatchUpBriefGenerator
                     break;
                 } catch (Throwable $e) {
                     $failures++;
+                    // Pipeline on: a failed attempt may have been paid for and the hourly
+                    // call budget does not apply, so it counts toward the run's cap.
+                    if ($this->gate->enabled()) {
+                        $calls++;
+                    }
                     Log::warning('gocha.catch_up.brief_failed', [
                         'correlation_id' => $correlationId,
                         'user_id' => $participant->user_id,
@@ -168,21 +176,20 @@ class CatchUpBriefGenerator
 
         // Summaries send chat text to OpenAI, so they need the reader's opt-in
         // and only include messages from senders who opted in (guideline 5.1.2).
-        if (! $user->allowsAiProcessing()) {
+        // Both rules live in AiConsent (4-02 changes them there).
+        if (! $this->consent->allows($user)) {
             return self::SKIPPED;
         }
 
         $limit = (int) config('gocha.catch_up.max_messages_per_conversation', 20);
-        $messages = Message::query()
-            ->where('conversation_id', $conversation->id)
-            ->with('sender')
-            ->orderByDesc('id')
-            ->limit($limit)
-            ->get()
-            ->reverse()
-            ->filter(fn (Message $message) => (int) $message->sender_user_id === (int) $user->id
-                || ($message->sender?->allowsAiProcessing() ?? false))
-            ->values();
+        $messages = $this->consent->filterMessages(
+            $this->visibleMessagesQuery((int) $conversation->id, $user)
+                ->with('sender')
+                ->orderByDesc('id')
+                ->limit($limit)
+                ->get()
+                ->reverse()
+        );
 
         if ($messages->isEmpty()) {
             return self::SKIPPED;
@@ -204,19 +211,41 @@ class CatchUpBriefGenerator
             return self::TOO_SOON;
         }
 
-        $transcript = $this->assembleTranscript($messages, $user);
-        $decoded = $this->summarize($user, (int) $conversation->id, [
-            [
-                'role' => 'system',
-                'content' => $this->systemPrompt(),
-            ],
-            [
-                'role' => 'user',
-                'content' => $transcript,
-            ],
-        ], $correlationId);
+        // Pipeline on: this brief failed for these very messages a moment ago. Trying
+        // again before something new arrives would most likely fail and pay again.
+        $failureKey = $this->failureKey((int) $user->id, (int) $conversation->id);
+        if ($this->gate->enabled() && (int) Cache::get($failureKey, 0) === (int) $latest->id) {
+            return self::SKIPPED;
+        }
 
-        $validated = $this->validator->validate($decoded);
+        $transcript = $this->assembleTranscript($messages, $user);
+        try {
+            $decoded = $this->summarize($user, (int) $conversation->id, [
+                [
+                    'role' => 'system',
+                    'content' => $this->systemPrompt(),
+                ],
+                [
+                    'role' => 'user',
+                    'content' => $transcript,
+                ],
+            ], $correlationId);
+
+            $validated = $this->validator->validate($decoded);
+        } catch (AiRefusedException|OpenAiCircuitOpenException|OpenAiBudgetExceededException $e) {
+            // Refused before anything was tried: not this brief's fault.
+            throw $e;
+        } catch (Throwable $e) {
+            if ($this->gate->enabled()) {
+                Cache::put(
+                    $failureKey,
+                    (int) $latest->id,
+                    max(60, (int) config('gocha.ai_pipeline.catch_up.failure_cooldown_seconds', 900)),
+                );
+            }
+
+            throw $e;
+        }
 
         CatchUpBrief::query()->updateOrCreate(
             [
@@ -267,7 +296,32 @@ class CatchUpBriefGenerator
             fn (AiReservation $reservation) => $this->openAi->chatJsonFor($reservation, $prompt, 'catch-up-summarize'),
             $conversationId,
             $correlationId,
+            AiGate::promptBytes($prompt),
         )->json;
+    }
+
+    /**
+     * Messages the reader can see and may have summarized, whatever the
+     * pipeline flag: never one deleted for everyone (the body is kept on the
+     * row), never one the reader deleted for themselves, and never one from a
+     * person blocked in either direction (the same rule as search and push).
+     *
+     * @return \Illuminate\Database\Eloquent\Builder<Message>
+     */
+    private function visibleMessagesQuery(int $conversationId, User $reader)
+    {
+        $hidden = UserBlock::hiddenUserIdsFor((int) $reader->id);
+
+        return Message::query()
+            ->where('conversation_id', $conversationId)
+            ->whereNull('deleted_at')
+            ->whereDoesntHave('hides', fn ($query) => $query->where('user_id', $reader->id))
+            ->when($hidden !== [], fn ($query) => $query->whereNotIn('sender_user_id', $hidden));
+    }
+
+    private function failureKey(int $userId, int $conversationId): string
+    {
+        return 'ai:catch_up:failed:'.$userId.':'.$conversationId;
     }
 
     /**

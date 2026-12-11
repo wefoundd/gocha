@@ -34,15 +34,56 @@ final class AiModelTiers
         return in_array($tier, [self::CHEAP, self::STANDARD, self::PREMIUM], true) ? $tier : self::CHEAP;
     }
 
+    /** Used when neither the model's price nor default_price is valid. */
+    private const FALLBACK_PRICE = [5_000, 15_000];
+
     public static function costMicros(string $model, int $inputTokens, int $outputTokens): int
     {
-        $price = config('gocha.ai_pipeline.prices', [])[$model] ?? null;
-        if (! is_array($price) || count($price) < 2) {
-            $price = (array) config('gocha.ai_pipeline.default_price', [5_000, 15_000]);
-        }
-        [$in, $out] = array_map('intval', array_values($price));
+        [$in, $out] = self::price($model);
 
         return intdiv(max(0, $inputTokens) * $in + 999, 1000)
             + intdiv(max(0, $outputTokens) * $out + 999, 1000);
+    }
+
+    /**
+     * [input, output] micro-dollars per 1000 tokens. A price that is missing
+     * or not two whole numbers of zero or more is not trusted: the model is
+     * then charged at default_price (high on purpose), and a bad default_price
+     * falls back to FALLBACK_PRICE. So a typo in the table can make a call
+     * look dearer, never cheaper or negative.
+     *
+     * @return array{0: int, 1: int}
+     */
+    public static function price(string $model): array
+    {
+        $prices = config('gocha.ai_pipeline.prices', []);
+
+        return self::validPrice(is_array($prices) ? ($prices[$model] ?? null) : null)
+            ?? self::validPrice(config('gocha.ai_pipeline.default_price'))
+            ?? self::FALLBACK_PRICE;
+    }
+
+    /** @return array{0: int, 1: int}|null */
+    private static function validPrice(mixed $price): ?array
+    {
+        if (! is_array($price) || count($price) !== 2) {
+            return null;
+        }
+
+        $parts = [];
+        foreach (array_values($price) as $part) {
+            if (is_int($part) || (is_string($part) && ctype_digit($part))) {
+                $parts[] = (int) $part;
+            } elseif (is_float($part) && is_finite($part) && $part >= 0 && floor($part) === $part) {
+                $parts[] = (int) $part;
+            } else {
+                return null;
+            }
+        }
+        if ($parts[0] < 0 || $parts[1] < 0) {
+            return null;
+        }
+
+        return [$parts[0], $parts[1]];
     }
 }

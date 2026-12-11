@@ -34,7 +34,7 @@
         </div>
         <div class="card stat">
             <b>{{ $queues[$aiQueue] === null ? '—' : number_format($queues[$aiQueue]) }}</b>
-            <span class="muted">Jobs on the <span class="mono">{{ $aiQueue }}</span> queue (waiting, delayed, running)</span>
+            <span class="muted">Jobs ready to run on the <span class="mono">{{ $aiQueue }}</span> queue (not counting delayed or running ones)</span>
             <div class="small">Low-priority work is dropped from {{ number_format($softDepth) }}, nothing is queued from {{ number_format($hardDepth) }}.</div>
             <div class="small muted">Last job: {{ $lastRun ? $time($lastRun['at']).', '.$lastRun['calls'].' call(s)' : 'none in the last day' }}</div>
         </div>

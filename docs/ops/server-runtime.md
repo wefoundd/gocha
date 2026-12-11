@@ -66,8 +66,8 @@ Creates `/var/www/html/gocha-staging`, database and user `gocha_staging` (rights
 the password is printed once and lives only in the staging `.env`), the `.env`, the nginx site and its
 certificate. Staging starts with `QUEUE_CONNECTION=sync` and `BROADCAST_DRIVER=null`.
 
-Rollback: remove `/etc/nginx/sites-enabled/staging.app.gocha.ai`, reload nginx; delete the two
-`gocha-staging-*` supervisor files and `supervisorctl update gocha-staging-queue gocha-staging-reverb`;
+Rollback: remove `/etc/nginx/sites-enabled/staging.app.gocha.ai`, reload nginx; delete the three
+`gocha-staging-*` supervisor files and `supervisorctl update gocha-staging-queue gocha-staging-ai gocha-staging-reverb`;
 `DROP DATABASE gocha_staging; DROP USER 'gocha_staging'@'localhost';` `certbot delete --cert-name staging.app.gocha.ai`.
 
 ## 4. Deploy `phase/1a` to staging (from a laptop)
@@ -78,7 +78,8 @@ GOCHA_DEPLOY_TARGET=staging GOCHA_SSH_KEY=/path/to/key ./scripts/deploy-to-conta
 
 Deploys `origin/phase/1a` (or `GOCHA_DEPLOY_BRANCH`) and its web build to staging only. It refuses to run
 if the remote `.env` is not `APP_ENV=staging`. Then run `provision-staging.sh --apply` **again** on the
-server: the supervisor programs `gocha-staging-queue` / `gocha-staging-reverb` need the deployed code.
+server: the supervisor programs `gocha-staging-queue` / `gocha-staging-ai` / `gocha-staging-reverb` need the deployed code
+(`gocha-staging-ai` serves the 4-01 `ai` queue and idles until the pipeline is turned on there).
 
 Verify: `https://staging.app.gocha.ai/api/health` is 200 and `/api/version` shows the branch commit.
 Sign in with the review login; email codes and phone SMS are off on staging by design.

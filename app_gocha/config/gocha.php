@@ -484,6 +484,12 @@ return [
         'consumers' => [
             'catch_up' => \App\Services\Ai\Pipeline\Consumers\CatchUpConsumer::class,
         ],
+        // Conversation types each consumer handles (all when missing). A message in a
+        // conversation no consumer handles queues nothing. Catch Up leaves out the
+        // broadcast list itself: only its owner sees it, and the copies land in direct chats.
+        'consumer_types' => [
+            'catch_up' => ['dm', 'group'],
+        ],
         // Model per tier. The cheap tier is the default for every feature.
         'tiers' => [
             'cheap' => env('GOCHA_AI_MODEL_CHEAP', env('OPENAI_CATCH_UP_MODEL', 'gpt-4o-mini')),
@@ -515,7 +521,13 @@ return [
         // Catch Up fed by the pipeline: a brief younger than this is left for later.
         'catch_up' => [
             'min_refresh_seconds' => 120,
+            // A brief that failed (bad answer, 4xx, outage) is not tried again for the same
+            // latest message until this many seconds passed; a newer message retries at once.
+            'failure_cooldown_seconds' => 900,
         ],
+        // gocha:ai-reservations-expire closes ledger rows still `reserved` after this
+        // many minutes (their worker died between reserve and settle).
+        'stale_reservation_minutes' => 15,
     ],
 
     'alerts' => [

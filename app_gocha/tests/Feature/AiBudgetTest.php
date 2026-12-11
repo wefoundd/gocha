@@ -142,6 +142,8 @@ class AiBudgetTest extends TestCase
         config([
             'gocha.ai_pipeline.features.catch_up.tier' => 'premium',
             'gocha.ai_pipeline.tiers.premium' => 'gpt-test-premium',
+            // Priced like the cheap model, so the estimate stays the configured one.
+            'gocha.ai_pipeline.prices.gpt-test-premium' => [150, 600],
             'gocha.ai_pipeline.budgets.global_daily_micros' => 10 * self::ESTIMATE,
         ]);
         $user = User::factory()->aiEnabled()->create();

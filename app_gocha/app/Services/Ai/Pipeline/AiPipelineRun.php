@@ -9,6 +9,8 @@ final class AiPipelineRun
 {
     private int $calls = 0;
 
+    private int $progress = 0;
+
     private bool $unfinished = false;
 
     private int $deferSeconds = 0;
@@ -34,6 +36,28 @@ final class AiPipelineRun
     public function calls(): int
     {
         return $this->calls;
+    }
+
+    /** Something useful was produced (Catch Up: a brief was written). */
+    public function madeProgress(): void
+    {
+        $this->progress++;
+    }
+
+    public function progress(): int
+    {
+        return $this->progress;
+    }
+
+    /**
+     * A follow-up job is worth queueing: work was deliberately put off
+     * (deferFor), or work was left because the job ran out of calls or time
+     * while it was getting things done. A run that only failed queues nothing:
+     * the failures would repeat (docs/design/ai-pipeline.md section 3).
+     */
+    public function wantsFollowUp(): bool
+    {
+        return $this->deferSeconds > 0 || ($this->unfinished && $this->progress > 0);
     }
 
     /** Work is left for a follow-up job. */

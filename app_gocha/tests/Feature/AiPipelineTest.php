@@ -266,10 +266,12 @@ class AiPipelineTest extends TestCase
         $this->fakeOpenAiBrief(10, 10);
         $user = User::factory()->aiEnabled()->create();
 
+        $prompt = [['role' => 'user', 'content' => 'x']];
         $result = app(AiGate::class)->run(
             AiFeature::CATCH_UP,
             $user,
-            fn ($reservation) => app(MeteredOpenAiClient::class)->chatJsonFor($reservation, [['role' => 'user', 'content' => 'x']], 'test'),
+            fn ($reservation) => app(MeteredOpenAiClient::class)->chatJsonFor($reservation, $prompt, 'test'),
+            promptBytes: AiGate::promptBytes($prompt),
         );
 
         $this->assertSame('gpt-test-standard', $result->model);

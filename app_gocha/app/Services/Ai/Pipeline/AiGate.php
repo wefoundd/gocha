@@ -6,6 +6,8 @@ use App\Models\User;
 use App\Services\Ai\AiCircuitBreaker;
 use App\Services\Ai\OpenAiCallResult;
 use App\Services\Ai\OpenAiCircuitOpenException;
+use App\Services\Ai\OpenAiHttpException;
+use App\Services\Ai\OpenAiNotSentException;
 use App\Services\Ai\OpenAiUnusableAnswerException;
 use Closure;
 use Illuminate\Support\Facades\Log;
@@ -32,12 +34,25 @@ class AiGate
     }
 
     /**
+     * The size the budget estimate is taken for: the prompt's UTF-8 bytes as
+     * the client will send them (an upper bound on its tokens, framing included).
+     *
+     * @param  array<int, array{role: string, content: string}>  $messages
+     */
+    public static function promptBytes(array $messages): int
+    {
+        return strlen((string) json_encode($messages, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE));
+    }
+
+    /**
      * @param  User  $user  the person the work is for; their consent and daily budget apply
      * @param  Closure(AiReservation): OpenAiCallResult  $call  makes exactly one tiered call
+     * @param  int  $promptBytes  self::promptBytes() of the prompt $call sends; the estimate
+     *                            covers it and the client refuses anything bigger
      *
      * @throws AiRefusedException when the work may not run (nothing was sent or spent)
      */
-    public function run(string $feature, User $user, Closure $call, ?int $conversationId = null, string $correlationId = ''): OpenAiCallResult
+    public function run(string $feature, User $user, Closure $call, ?int $conversationId = null, string $correlationId = '', int $promptBytes = 0): OpenAiCallResult
     {
         if (! $this->enabled() || ! AiFeature::exists($feature)) {
             throw $this->refuse(AiRefusedException::DISABLED, $feature, $user, $correlationId);
@@ -54,7 +69,7 @@ class AiGate
         $model = AiModelTiers::model($tier);
 
         // Logged and counted inside AiBudget when a budget says no.
-        $reservation = $this->budget->reserve($feature, (int) $user->id, $conversationId, $tier, $model, $correlationId);
+        $reservation = $this->budget->reserve($feature, (int) $user->id, $conversationId, $tier, $model, $correlationId, $promptBytes);
 
         $started = microtime(true);
         try {
@@ -64,6 +79,21 @@ class AiGate
             $this->budget->release($reservation);
 
             throw $this->refuse(AiRefusedException::BREAKER_OPEN, $feature, $user, $correlationId);
+        } catch (OpenAiNotSentException $e) {
+            // Stopped before sending (no key, prompt over its reservation): nothing was billed.
+            $this->budget->release($reservation);
+
+            throw $e;
+        } catch (OpenAiHttpException $e) {
+            if ($e->isRejectedRequest()) {
+                // A 4xx other than 408/429 is refused before any work: OpenAI bills nothing.
+                $this->budget->release($reservation);
+            } else {
+                // Timeout, overload or outage: it may have been billed, so the estimate stays spent.
+                $this->budget->fail($reservation, (int) round((microtime(true) - $started) * 1000));
+            }
+
+            throw $e;
         } catch (OpenAiUnusableAnswerException $e) {
             // Answered and billed, but not usable: record what it really cost.
             $this->budget->settle($reservation, $e->result->inputTokens, $e->result->outputTokens, $e->result->latencyMs);

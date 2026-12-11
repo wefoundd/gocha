@@ -176,11 +176,12 @@ class AiCircuitBreakerTest extends TestCase
         $user = User::factory()->aiEnabled()->create();
         $gate = app(AiGate::class);
         $client = app(MeteredOpenAiClient::class);
-        $call = fn ($reservation) => $client->chatJsonFor($reservation, [['role' => 'user', 'content' => 'x']], 'test');
+        $prompt = [['role' => 'user', 'content' => 'x']];
+        $call = fn ($reservation) => $client->chatJsonFor($reservation, $prompt, 'test');
 
         for ($i = 0; $i < 3; $i++) {
             try {
-                $gate->run(AiFeature::CATCH_UP, $user, $call);
+                $gate->run(AiFeature::CATCH_UP, $user, $call, promptBytes: AiGate::promptBytes($prompt));
                 $this->fail('A 500 must fail the call.');
             } catch (RuntimeException $e) {
                 $this->assertNotInstanceOf(AiRefusedException::class, $e);
@@ -191,7 +192,7 @@ class AiCircuitBreakerTest extends TestCase
 
         // Open: the gate refuses before any budget is taken or request sent.
         try {
-            $gate->run(AiFeature::CATCH_UP, $user, $call);
+            $gate->run(AiFeature::CATCH_UP, $user, $call, promptBytes: AiGate::promptBytes($prompt));
             $this->fail('The open breaker must refuse.');
         } catch (AiRefusedException $e) {
             $this->assertSame(AiRefusedException::BREAKER_OPEN, $e->reason);
@@ -234,7 +235,8 @@ class AiCircuitBreakerTest extends TestCase
         $client = app(MeteredOpenAiClient::class);
 
         try {
-            app(AiGate::class)->run(AiFeature::CATCH_UP, $user, fn ($r) => $client->chatJsonFor($r, [['role' => 'user', 'content' => 'x']], 'test'));
+            $prompt = [['role' => 'user', 'content' => 'x']];
+            app(AiGate::class)->run(AiFeature::CATCH_UP, $user, fn ($r) => $client->chatJsonFor($r, $prompt, 'test'), promptBytes: AiGate::promptBytes($prompt));
             $this->fail('Only one probe may pass.');
         } catch (AiRefusedException $e) {
             $this->assertSame(AiRefusedException::BREAKER_OPEN, $e->reason);
