@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\BusinessListing;
 use App\Models\CatalogItem;
+use App\Rules\SniffedUpload;
 use App\Services\Business\CatalogService;
 use App\Support\BusinessListingStatus;
 use App\Support\CatalogCurrency;
@@ -110,13 +111,7 @@ class CatalogController extends Controller
         $this->assertBelongs($businessListing, $catalogItem);
 
         $data = $request->validate([
-            'photo' => [
-                'required',
-                'file',
-                'image',
-                'mimes:jpg,jpeg,png,webp',
-                'max:'.(int) config('catalog.limits.photo_max_kb'),
-            ],
+            'photo' => SniffedUpload::image((int) config('catalog.limits.photo_max_kb'), SniffedUpload::PHOTO),
         ]);
         $file = $data['photo'];
         $extension = strtolower($file->extension() ?: 'jpg');

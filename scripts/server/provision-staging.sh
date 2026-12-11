@@ -285,6 +285,28 @@ vhost_body() {
     add_header X-Robots-Tag "noindex, nofollow" always;
     charset utf-8;
 
+    # User uploads (docs/ops/security-hotfix-svg.md): files only, never the SPA or PHP,
+    # and nothing runs if one is opened directly. Server-level add_header is not inherited.
+    location ^~ /storage/ {
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header X-Robots-Tag "noindex, nofollow" always;
+        add_header Content-Security-Policy "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'" always;
+
+        location ~ /\\. {
+            deny all;
+        }
+
+        location ~* \\.(svgz?|html?|xhtml|xht|xml|xsl|xslt)\$ {
+            add_header X-Content-Type-Options "nosniff" always;
+            add_header X-Robots-Tag "noindex, nofollow" always;
+            add_header Content-Security-Policy "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'" always;
+            add_header Content-Disposition "attachment" always;
+            try_files \$uri =404;
+        }
+
+        try_files \$uri =404;
+    }
+
     location ^~ /api {
         try_files \$uri \$uri/ /index.php?\$query_string;
     }

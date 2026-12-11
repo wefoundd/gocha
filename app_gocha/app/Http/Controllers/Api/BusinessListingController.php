@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\BusinessListing;
+use App\Rules\SniffedUpload;
 use App\Services\Business\BusinessListingService;
 use App\Services\Business\GoogleBusinessImportService;
 use App\Support\BusinessListingStatus;
@@ -256,7 +257,7 @@ class BusinessListingController extends Controller
         $this->authorizeOwner($request, $businessListing);
 
         $validated = $request->validate([
-            'cover' => ['required', 'file', 'image', 'max:4096'],
+            'cover' => SniffedUpload::image(4096),
         ]);
 
         $file = $validated['cover'];
@@ -275,7 +276,7 @@ class BusinessListingController extends Controller
         $this->authorizeOwner($request, $businessListing);
 
         $validated = $request->validate([
-            'logo' => ['required', 'file', 'image', 'max:4096'],
+            'logo' => SniffedUpload::image(4096),
         ]);
 
         $file = $validated['logo'];
