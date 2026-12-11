@@ -471,6 +471,7 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
 - **Store metadata and privacy drafts:** `store/` (see `store/README.md`). Keep `ios/GochaApp/PrivacyInfo.xcprivacy` and the store answer sheets (`store/privacy/app-privacy-details.md`, `store/privacy/data-safety-questionnaire.md`) in line with what the app actually collects. Each sheet has a table of answers that change when push, native phone sign-in, calls or AI transcription ship.
 
 ## 6. Protected behaviour (do not regress)
+- **Calls in the stores (1B-09):** `store/calls-declarations.md` lists what 1B-03/1B-04 add (iOS `voip` and `audio` background modes; Android `phoneCall` foreground service with `FOREGROUND_SERVICE_PHONE_CALL`, `MANAGE_OWN_CALLS`, `USE_FULL_SCREEN_INTENT`, `POST_NOTIFICATIONS`, then `microphone`/`camera` types after answering), the Play foreground service and full-screen intent declaration text, App Review notes for calls (needs a second review account) and the owner's console steps. None of these are in the native config yet: they ship with the code that uses them. Export compliance: since 1B-05 the iOS build links WebRTC (own DTLS-SRTP crypto, not Apple's), so `ITSAppUsesNonExemptEncryption=false` must be re-decided by the owner before the next upload from `phase/1b`. Both privacy sheets have a "Calls" section: live media not stored, call records kept, the install id stored (Device ID), LiveKit Cloud as processor (pending), no E2EE claim until 1B-07. iOS permission strings are English only (no `InfoPlist.strings`).
 - **Google Play and App Store review login:**
   - Typing `google-review@gocha.ai` (or `meta.auth.reviewLoginEmail`) on Sign in or Create account must show a password field and skip OTP, on web and native.
   - Frontend: `src/auth/reviewLogin.ts`. API: `POST /api/auth/review/login`.
@@ -495,7 +496,7 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
   - The Phase 1A migrations have not run on production MariaDB; rehearse on staging with a production copy. The production database engine and version, Rydit's Reverb port and the PHP upload limits are not verified.
   - Realtime and push depend on a queue worker; with a `sync` queue they stay off by design.
 - **Policy:**
-  - The privacy manifest and store answer sheets match the Phase 1A build (1A-22). They must be updated when push, native phone sign-in or calls ship; the tables in `mobile/gocha-app/store/privacy/` list the changes.
+  - The privacy manifest and store answer sheets match the Phase 1A build (1A-22). They must be updated when push, native phone sign-in or calls ship; the tables in `mobile/gocha-app/store/privacy/` list the changes (calls: the "Calls" sections, 1B-09).
 - **Scale:**
   - Cursor paging exists (1A-05), but shipped builds still call `GET messages` and `GET /conversations` with no params: the newest 200 messages and the whole list.
   - Chat list, message list and send run a fixed number of queries whatever the number of chats, members or messages (checked in 1A-24; `ConversationListPreviewTest` guards the list). The first time an incoming text message is read, its detected language is saved once (`MessageTranslationService::rememberSource`), so the first load of old history writes one row per message.
