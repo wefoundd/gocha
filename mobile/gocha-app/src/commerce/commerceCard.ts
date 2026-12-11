@@ -1,5 +1,5 @@
 /**
- * Order and reservation cards (3-11, docs/design/orders.md section 10). The
+ * Order and reservation cards (3-11, docs/design/orders.md section 11). The
  * server draws the card per viewer; `card.subject` says which order or
  * reservation it is and which side the viewer is on. This file turns a card
  * button into the 3-10 request it stands for. No rules of its own: a button
@@ -7,6 +7,8 @@
  * again under its lock.
  */
 import { ApiError } from '../api/client';
+import { businessCancelChoices, businessMayKeepPayment, type CancelChoice } from '../business/orderActions';
+import type { OrderStatus } from '../business/orderApi';
 import type { CardAction } from '../components/ui/structuredCardModel';
 
 export type CommerceKind = 'order' | 'reservation';
@@ -107,12 +109,76 @@ export function commerceStepFor(subject: CommerceSubject, action: Pick<CardActio
     if (action.id === 'cancel') {
       const body: Record<string, unknown> = { to: 'cancelled' };
       // The refund rule (orders.md section 3): keeping the money only where the server allows it.
-      if (subject.paid) body.refund = subject.keepPaymentAllowed ? choice.refund !== false : true;
+      if (subject.paid) body.refund = keepsPayment(subject) ? choice.refund !== false : true;
       return { type: 'request', path, body };
     }
   }
 
   return { type: 'none' };
+}
+
+/**
+ * May this cancel keep the payment? Both sides must agree: the server's flag
+ * on the card and the 3-12 rule (`businessMayKeepPayment`: only a pickup
+ * nobody collected or a delivery that failed).
+ */
+export function keepsPayment(subject: CommerceSubject): boolean {
+  return (
+    subject.kind === 'order' &&
+    subject.role === 'owner' &&
+    subject.paid &&
+    subject.keepPaymentAllowed &&
+    businessMayKeepPayment(subject.status as OrderStatus)
+  );
+}
+
+export type ConfirmPlan = {
+  titleKey: string;
+  /** Lines under the title; `{choice}` in a line is the keep-payment choice's label key. */
+  lines: { key: string; choiceKey?: string }[];
+  choices: { key: string; labelKey: string; variant: 'destructive' | 'secondary'; choice: CommerceChoice }[];
+};
+
+/**
+ * The confirm sheet in front of a card's cancel or decline, in the 3-12
+ * words (orders.* keys) so the card and the order screens ask the same way.
+ * The owner's order cancel takes its choices from `businessCancelChoices`.
+ */
+export function confirmPlan(subject: CommerceSubject, kind: 'cancel' | 'decline'): ConfirmPlan {
+  if (subject.role !== 'owner') {
+    const order = subject.kind === 'order';
+    return {
+      titleKey: order ? 'orders.customerCancelTitle' : 'orders.customerCancelReservationTitle',
+      lines: [{ key: 'orders.customerCancelBody' }],
+      choices: [
+        { key: 'cancel', labelKey: order ? 'orders.cancelOrder' : 'orders.cancelReservation', variant: 'destructive', choice: {} },
+      ],
+    };
+  }
+  if (subject.kind === 'reservation') {
+    const lines = [{ key: subject.paid ? 'orders.refundNote' : 'orders.customerSees' }];
+    return kind === 'decline'
+      ? { titleKey: 'orders.declineTitle', lines, choices: [{ key: 'decline', labelKey: 'orders.rstep.declined', variant: 'destructive', choice: {} }] }
+      : { titleKey: 'orders.cancelReservationTitle', lines, choices: [{ key: 'cancel', labelKey: 'orders.cancelReservation', variant: 'destructive', choice: {} }] };
+  }
+  const choices: CancelChoice[] = businessCancelChoices({
+    status: subject.status as OrderStatus,
+    nextStatuses: ['cancelled'],
+    paidAt: subject.paid ? 'paid' : null,
+  }).filter((choice) => choice.refund !== false || keepsPayment(subject));
+  const keep = choices.find((choice) => choice.refund === false);
+  return {
+    titleKey: 'orders.cancelTitle',
+    lines: subject.paid
+      ? [{ key: 'orders.refundNote' }, ...(keep ? [{ key: 'orders.keepPaymentNote', choiceKey: `orders.choice.${keep.kind}` }] : [])]
+      : [{ key: 'orders.unpaidNote' }, { key: 'orders.customerSees' }],
+    choices: choices.map((choice) => ({
+      key: choice.kind,
+      labelKey: `orders.choice.${choice.kind}`,
+      variant: choice.refund === false ? 'secondary' : 'destructive',
+      choice: choice.refund === undefined ? {} : { refund: choice.refund },
+    })),
+  };
 }
 
 /** Buttons that ask first: every cancel and every decline. */

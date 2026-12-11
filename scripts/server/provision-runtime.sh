@@ -312,10 +312,11 @@ section "5. Supervisor programs: gocha-queue, gocha-website-reader, gocha-reverb
 write_supervisor_program gocha-queue "$PROD_PATH" "$QUEUE_PROCS" 75 \
   "$PHP_BIN" artisan queue:work redis --queue=default --sleep=1 --tries=3 --backoff=5 --timeout=60 --max-time=3600 --max-jobs=1000
 QUEUE_CHANGED="$LAST_CHANGED"
-# Website reader (3-04): its own queue and one process, so slow third-party sites never hold
-# back the default queue. --timeout (85) matches the job and stays below retry_after (90).
+# Website reader (3-04) and AI business drafts (3-05): their own queues and one process, so slow
+# third-party sites and model calls never hold back the default queue. --timeout (85) matches both
+# jobs and stays below retry_after (90).
 write_supervisor_program gocha-website-reader "$PROD_PATH" 1 95 \
-  "$PHP_BIN" artisan queue:work redis --queue=website-reader --sleep=3 --tries=1 --timeout=85 --max-time=3600 --max-jobs=200
+  "$PHP_BIN" artisan queue:work redis --queue=website-reader,business-extraction --sleep=3 --tries=1 --timeout=85 --max-time=3600 --max-jobs=200
 READER_CHANGED="$LAST_CHANGED"
 write_supervisor_program gocha-reverb "$PROD_PATH" 1 15 \
   "$PHP_BIN" artisan reverb:start --host=127.0.0.1 --port="$REVERB_PORT"

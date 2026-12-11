@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\AuthReviewLoginController;
 use App\Http\Controllers\Api\AuthTokenController;
 use App\Services\Auth\ReviewLoginService;
 use App\Http\Controllers\Api\BusinessListingController;
+use App\Http\Controllers\Api\BusinessDraftController;
 use App\Http\Controllers\Api\BusinessPhotoController;
 use App\Http\Controllers\Api\BusinessWebsiteReadController;
 use App\Http\Controllers\Api\CatalogController;
@@ -256,6 +257,16 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/businesses/mine/{businessListing}/website-read', [BusinessWebsiteReadController::class, 'store']);
     Route::get('/businesses/mine/{businessListing}/website-read', [BusinessWebsiteReadController::class, 'latest']);
     Route::get('/businesses/mine/{businessListing}/website-read/{websiteRead}', [BusinessWebsiteReadController::class, 'show']);
+    // AI business draft (3-05, docs/design/business-extraction.md). Owner only
+    // (BusinessListingPolicy::manageDraft); run limits are in BusinessDraftService.
+    Route::prefix('/businesses/mine/{businessListing}/ai-draft')->whereNumber('businessListing')->group(function () {
+        Route::get('/uploads', [BusinessDraftController::class, 'uploads']);
+        Route::post('/uploads', [BusinessDraftController::class, 'storeUpload'])->middleware('throttle:20,1');
+        Route::delete('/uploads/{businessDraftUpload}', [BusinessDraftController::class, 'destroyUpload'])->whereNumber('businessDraftUpload');
+        Route::post('/', [BusinessDraftController::class, 'store']);
+        Route::get('/', [BusinessDraftController::class, 'latest']);
+        Route::get('/{businessDraft}', [BusinessDraftController::class, 'show'])->whereNumber('businessDraft');
+    });
     // Chat with a business (3-02). New threads have their own hourly/daily cap in BusinessChatService.
     Route::post('/businesses/{businessListing}/conversation', [ConversationController::class, 'startBusiness'])
         ->whereNumber('businessListing')

@@ -165,11 +165,17 @@ class ReservationController extends Controller
         return response()->json(['reservation' => $reservation->toPayload($viewer, withHistory: true)]);
     }
 
-    /** Newest first. `before` is the id of the last reservation of the previous page. */
+    /**
+     * Newest first. `before` is the id of the last reservation of the previous
+     * page. `status` is one status, `group` one of ReservationStatus::listGroups().
+     */
     private function page(Request $request, Builder $query, string $viewer): JsonResponse
     {
+        $groups = ReservationStatus::listGroups();
         $data = $request->validate([
             'status' => ['sometimes', Rule::in(ReservationStatus::all())],
+            // A list filter of the order screens (3-12): several statuses at once.
+            'group' => ['sometimes', Rule::in(array_keys($groups))],
             'limit' => ['sometimes', 'integer', 'min:1', 'max:50'],
             'before' => ['sometimes', 'integer', 'min:1'],
         ]);
@@ -177,6 +183,7 @@ class ReservationController extends Controller
 
         $rows = $query
             ->when(isset($data['status']), fn (Builder $q) => $q->where('status', $data['status']))
+            ->when(isset($data['group']), fn (Builder $q) => $q->whereIn('status', $groups[$data['group']]))
             ->when(isset($data['before']), fn (Builder $q) => $q->where('id', '<', (int) $data['before']))
             ->with(['order', 'customer'])
             ->orderByDesc('id')

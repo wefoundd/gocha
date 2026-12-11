@@ -13,7 +13,7 @@ import {
   toggleOption,
   unitPriceMinor,
 } from '../src/commerce/cart';
-import { commerceStepFor, confirmKind, isStaleAnswer, parseCommerceSubject, type CommerceSubject } from '../src/commerce/commerceCard';
+import { commerceStepFor, confirmKind, confirmPlan, isStaleAnswer, keepsPayment, parseCommerceSubject, type CommerceSubject } from '../src/commerce/commerceCard';
 import { newIdempotencyKey } from '../src/commerce/idempotency';
 import { paymentsEnabled } from '../src/commerce/payment';
 import { localMoment, reservationStartsAt } from '../src/commerce/reservationTime';
@@ -162,6 +162,26 @@ describe('commerce card buttons', () => {
     const ready = orderSubject({ role: 'owner', status: 'ready', paid: true, keepPaymentAllowed: true });
     expect(commerceStepFor(ready, cancel, { refund: false })).toMatchObject({ body: { refund: false } });
     expect(commerceStepFor(ready, cancel)).toMatchObject({ body: { refund: true } });
+  });
+
+  it('never keeps the payment outside a failed handover, even if the card says so', () => {
+    const preparing = orderSubject({ role: 'owner', status: 'preparing', paid: true, keepPaymentAllowed: true });
+    expect(keepsPayment(preparing)).toBe(false);
+    expect(commerceStepFor(preparing, { id: 'cancel', choice: null }, { refund: false })).toMatchObject({ body: { refund: true } });
+    expect(keepsPayment(orderSubject({ role: 'owner', status: 'out_for_delivery', paid: true, keepPaymentAllowed: true }))).toBe(true);
+  });
+
+  it('asks in the 3-12 words, with the keep-payment choice only where allowed', () => {
+    const ready = confirmPlan(orderSubject({ role: 'owner', status: 'ready', paid: true, keepPaymentAllowed: true }), 'cancel');
+    expect(ready.choices.map((c) => [c.labelKey, c.choice])).toEqual([
+      ['orders.choice.refund', { refund: true }],
+      ['orders.choice.notCollected', { refund: false }],
+    ]);
+    expect(ready.lines.map((l) => l.key)).toEqual(['orders.refundNote', 'orders.keepPaymentNote']);
+    const unpaid = confirmPlan(orderSubject({ role: 'owner', status: 'awaiting_payment' }), 'cancel');
+    expect(unpaid.choices).toEqual([{ key: 'unpaid', labelKey: 'orders.choice.unpaid', variant: 'destructive', choice: {} }]);
+    expect(confirmPlan(orderSubject({ kind: 'reservation', role: 'owner', status: 'requested' }), 'decline').titleKey).toBe('orders.declineTitle');
+    expect(confirmPlan(orderSubject(), 'cancel').titleKey).toBe('orders.customerCancelTitle');
   });
 
   it('asks before cancels and declines, and treats 409 moves as a refresh', () => {

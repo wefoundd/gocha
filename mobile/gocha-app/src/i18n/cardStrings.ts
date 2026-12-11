@@ -5,7 +5,7 @@
  * dictionaries; `{name}` / `{count}` are filled from the slot's params.
  */
 import type { AppLanguageCode } from './languages';
-import { orderString } from './orderStrings';
+import { commerceString } from './commerceStrings';
 
 type CardDictionary = Record<string, string>;
 
@@ -271,5 +271,5 @@ const DICTIONARIES: Partial<Record<AppLanguageCode, CardDictionary>> = { en, he,
 export function cardString(language: string, key: string): string | null {
   const dict = DICTIONARIES[language as AppLanguageCode] ?? en;
   // Order and reservation card labels (3-11) live with the other ordering words.
-  return dict[key] ?? en[key] ?? orderString(language, key);
+  return dict[key] ?? en[key] ?? commerceString(language, key);
 }

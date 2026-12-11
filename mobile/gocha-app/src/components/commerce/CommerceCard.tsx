@@ -6,6 +6,7 @@ import { useChat } from '../../chat/ChatContext';
 import {
   commerceStepFor,
   confirmKind,
+  confirmPlan,
   isStaleAnswer,
   parseCommerceSubject,
   type CommerceChoice,
@@ -16,7 +17,8 @@ import { startOrderPayment } from '../../commerce/payment';
 import { useLanguage } from '../../i18n/LanguageContext';
 import type { StringKey } from '../../i18n/strings';
 import { useGochaTheme } from '../../theme';
-import { Button, Sheet, StructuredCard } from '../ui';
+import { OrderConfirmSheet } from '../business/OrderConfirmSheet';
+import { StructuredCard } from '../ui';
 import type { CardAction, CardActRequest, StructuredCardData } from '../ui/structuredCardModel';
 
 type Props = {
@@ -116,16 +118,8 @@ export function CommerceCard({ chatId, card }: Props) {
   };
 
   const line = { writingDirection: rtl ? 'rtl' : 'ltr', textAlign: 'auto' } as const;
-  const confirmTitle = confirm
-    ? confirm.kind === 'decline'
-      ? confirm.subject.kind === 'order'
-        ? t('commerce.confirm.declineTitle')
-        : t('commerce.confirm.declineReservationTitle')
-      : confirm.subject.kind === 'order'
-        ? t('commerce.confirm.cancelOrderTitle')
-        : t('commerce.confirm.cancelReservationTitle')
-    : '';
-  const refunds = Boolean(confirm && confirm.subject.role === 'owner' && confirm.subject.paid);
+  const plan = confirm ? confirmPlan(confirm.subject, confirm.kind) : null;
+  const word = (key: string) => t(key as StringKey);
 
   return (
     <View style={[styles.column, { gap: spacing.xs }]}>
@@ -137,40 +131,20 @@ export function CommerceCard({ chatId, card }: Props) {
       ) : null}
       {/* The card sits in the left-to-right message list; the sheet takes the app's direction (web). */}
       <View {...({ dir: rtl ? 'rtl' : 'ltr' } as object)} style={styles.portal}>
-      <Sheet
-        visible={confirm !== null}
-        onClose={() => answer(null)}
-        closeLabel={t('common.close')}
-        title={confirmTitle}
-        footer={
-          <View style={{ gap: spacing.sm }}>
-            <Button
-              fullWidth
-              variant="destructive"
-              label={confirm?.kind === 'decline' ? t('commerce.confirm.declineAction') : t('commerce.confirm.cancelAction')}
-              onPress={() => answer({ refund: true })}
-            />
-            {confirm?.subject.keepPaymentAllowed ? (
-              <Button
-                fullWidth
-                variant="secondary"
-                label={t('commerce.confirm.keepPayment')}
-                accessibilityHint={t('commerce.confirm.keepPaymentHint')}
-                onPress={() => answer({ refund: false })}
-              />
-            ) : null}
-            <Button fullWidth variant="ghost" label={t('commerce.confirm.back')} onPress={() => answer(null)} />
-          </View>
-        }>
-        <Text style={[theme.text.body, line, { color: colors.textSecondary, fontFamily: theme.typography.sans }]}>
-          {refunds ? t('commerce.confirm.refundBody') : t('commerce.confirm.body')}
-        </Text>
-        {confirm?.subject.keepPaymentAllowed ? (
-          <Text style={[theme.text.caption, line, { color: colors.textSecondary, fontFamily: theme.typography.sans, marginTop: spacing.sm }]}>
-            {t('commerce.confirm.keepPaymentHint')}
-          </Text>
-        ) : null}
-      </Sheet>
+        <OrderConfirmSheet
+          visible={plan !== null}
+          title={plan ? word(plan.titleKey) : ''}
+          lines={(plan?.lines ?? []).map((item) =>
+            item.choiceKey ? word(item.key).replace('{choice}', word(item.choiceKey)) : word(item.key),
+          )}
+          choices={(plan?.choices ?? []).map((item) => ({
+            key: item.key,
+            label: word(item.labelKey),
+            variant: item.variant,
+            onPress: () => answer(item.choice),
+          }))}
+          onClose={() => answer(null)}
+        />
       </View>
     </View>
   );

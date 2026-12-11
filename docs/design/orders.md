@@ -154,7 +154,7 @@ All under `auth:sanctum`. Creation is limited to `orders.create_per_minute` (10)
 | Method | Path | Who | Notes |
 |---|---|---|---|
 | POST | `/businesses/{id}/orders` | customer | `{idempotencyKey, fulfilment, address?, pickupNote?, note?, conversationId?, draft?, lines[{itemId, quantity, options[valueId]}]}` → 201 `{order}` (200 on a replay) |
-| GET | `/orders` | customer | own orders, newest first; `status`, `limit` (max 50), `before` (id) → `{orders, paging{nextBefore}}` |
+| GET | `/orders` | customer | own orders, newest first; `status`, `group` (3-12), `limit` (max 50), `before` (id) → `{orders, paging{nextBefore}}` |
 | GET | `/orders/{id}` | customer | `{order}` with `history` |
 | POST | `/orders/{id}/submit`, `/orders/{id}/cancel` | customer | cancel takes `reason?` |
 | GET | `/businesses/mine/{id}/orders`, `.../orders/{order}` | owner | drafts are left out |
@@ -173,9 +173,11 @@ Payloads are per viewer and carry flags like `message.post`: `nextStatuses` (whe
 
 ## 8. What the next tasks must use
 
-**3-11 (chat cards).** Create through `CommerceService::placeOrder` / `requestReservation` with the business chat's `conversationId`; never insert orders directly. Build the card from the order payload; show actions from `nextStatuses` / `canCancel`; send actions to the routes above. Treat 409 `ALREADY_IN_STATUS` / `INVALID_TRANSITION` as "refresh the card" (the body has the current `status`). 3-10 sends no realtime event or push: add them after commit at the two places a status is written, `moveOrder` and `moveReservation`.
+**3-11 (chat cards).** Built: see section 11. Create through `CommerceService::placeOrder` / `requestReservation` with the business chat's `conversationId`; never insert orders directly. Build the card from the order payload; show actions from `nextStatuses` / `canCancel`; send actions to the routes above. Treat 409 `ALREADY_IN_STATUS` / `INVALID_TRANSITION` as "refresh the card" (the body has the current `status`). 3-10 sends no realtime event or push: add them after commit at the two places a status is written, `moveOrder` and `moveReservation`.
 
 **3-12 (business screen).** The business list and transition routes above. One-tap buttons come from `nextStatuses`. A reservation's payment order is not in the order list; it is `reservation.payment`.
+
+**Built in 3-12.** Every list route (orders and reservations, owner and customer) takes `group`, a list filter of several statuses: orders `active` (`paid` to `ready`), `awaiting_payment` (`draft`, `awaiting_payment`; a business never sees drafts), `done` (`delivered`, `completed`), `cancelled` (`cancelled`, `expired`, `refunded`); reservations `active` (`requested`, `confirmed`), `done` (`completed`, `no_show`), `cancelled` (`declined`, `cancelled`). `OrderStatus::listGroups()` / `ReservationStatus::listGroups()`; `OrderListFilterTest` pins that every status is in one group and that nothing crosses businesses. The app's rules (next step, refund choices) are in `mobile/gocha-app/src/business/orderActions.ts`. A business cancelling a paid reservation always refunds in the app: it never sends `refund: false` for a reservation (section 10 leaves that open).
 
 **3-14 (Stripe).**
 - Create the PaymentIntent for an `awaiting_payment` order with a Stripe idempotency key built from the order id, then `attachPaymentIntent(orderId, intentId)`: one intent per order, a second call returns the first id.
@@ -210,6 +212,18 @@ Locking: the deletion locks the user's conversations, then the user, then the bu
 - An admin suspending a business (3-17) does nothing to its open orders yet.
 - Account deletion racing a message send in one of the user's chats no longer deadlocks (section 5), but a message stored after the deletion committed fails on its sender reference; the app cannot get there because the user's tokens are gone.
 - A refund made outside the app on a live paid reservation marks the order `refunded` and leaves the reservation as it is.
-- No notification of any kind is sent (3-11).
 - 429 answers use the shared wording, which mentions sign-in attempts.
 - MariaDB: the concurrency tests ran locally on MySQL 9.6 and run in CI on MariaDB 10.11; the production server's version was not checked.
+
+## 11. Chat cards (3-11)
+
+An order or reservation created with the customer's business chat as `conversationId` puts **one** card in that chat: a message of type `order` / `reservation` written as the customer, linked by `orders.message_id` / `reservations.message_id` (unique). `Commerce/CommerceCards` writes it after the create transaction (a replayed create returns the same card), locking conversation, customer, then the order or reservation (lock order of section 5). Without a chat there is no card. The chat-list line is `MessagePreview`: "Order: 2 items · $24.50", "Reservation: Fri 7:30 PM" (in the offset the customer booked from).
+
+- **Only in business chats.** `POST /conversations/{id}/messages` refuses both types (422 `USE_ORDER_API` in a business chat, `BUSINESS_CHAT_ONLY` elsewhere). Creating an order or reservation into a business chat the business closed is 403 `BUSINESS_CHAT_UNAVAILABLE`. A card cannot be deleted for everyone (the order stays); delete-for-me works.
+- **Drawn per viewer** by `OrderCardPresenter` / `ReservationCardPresenter` from `toPayload(role)`: `nextStatuses`, `canCancel`, `canSubmit` decide the buttons, so the card never offers a move the server would refuse. Table in `structured-card.md` section 3. `card.subject` carries ids, role and the money for the app.
+- **Buttons go to the 3-10 routes** (`src/commerce/commerceCard.ts` `commerceStepFor`): customer cancel / submit, owner `transition` with `{to}`; a paid owner cancel sends `refund`, `false` only when the card's `keepPaymentAllowed` and the 3-12 rule `businessMayKeepPayment` (ready / out for delivery) both agree. Cancel and decline ask first in the 3-12 words (`confirmPlan`, `OrderConfirmSheet`). No optimistic UI; a 409 `ALREADY_IN_STATUS` / `INVALID_TRANSITION` just rereads the chat.
+- **Pay.** Drawn disabled with "Payments are coming soon" while `orders.payments_enabled` (`GOCHA_PAYMENTS_ENABLED`, default false; `/api/meta` `payments.enabled`) is off. The one hook for 3-15 is `startOrderPayment` in `src/commerce/payment.ts`. The client never marks anything paid. From `paid` on the card is the receipt (lines with prices, total, "Receipt · Order #N").
+- **Realtime and push.** `moveOrder` / `moveReservation` call `CommerceCards::orderMoved` / `reservationMoved` after the audit: `ChatRealtime::messageUpdated` (after commit, per viewer) and `MessagePushService::commerceUpdated` to the other party only: the customer's move pushes the owner, the owner's the customer, a system move (expiry, payment) the customer, and the owner too when the order is paid. The push body is the status line only ("Order: Preparing"): no items, address or notes; mute, blocks, hidden and locked chats apply as for messages. A reservation's payment order updates the reservation's card and pushes only when it is paid.
+- **Creating** (app): the business chat composer's bag button (customer, chat open) and Order / Book on the business page open `OrderSheet` (catalog products, options, then pickup or delivery address, pickup note, note) or `ReservationSheet` (service, date, time, party 1..50, note). Both send an idempotency key that is reused for a retry of the same request and renewed when the request changes. Totals in the sheet are for display; the server prices the order.
+- **Order screens.** A realtime `message.created` / `message.updated` with an order or reservation card refreshes the 3-12 list while it is shown (`src/commerce/commerceEvents.ts`).
+- Tests: `tests/Feature/CommerceCardTest.php` (flags per viewer and status, refused outside business chats, broadcast and push per transition, no leaks in push text, previews); `__tests__/commerce.test.ts` (cart totals and options, button routing, refund rule, confirm plan, reservation time, idempotency keys).

@@ -15,7 +15,7 @@ use App\Support\OrderStatus;
 use App\Support\OrderTransitions;
 
 /**
- * Order card (3-11, docs/design/orders.md section 10). Drawn from the order
+ * Order card (3-11, docs/design/orders.md section 11). Drawn from the order
  * row for each viewer; every button comes from the flags Order::toPayload
  * gives that viewer (`nextStatuses`, `canCancel`, `canSubmit`), so the card and
  * the order API can never disagree. The buttons go to the order API (not
