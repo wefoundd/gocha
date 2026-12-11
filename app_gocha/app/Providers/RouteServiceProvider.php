@@ -55,6 +55,11 @@ class RouteServiceProvider extends ServiceProvider
             return $limits;
         });
 
+        // Business photo changes (3-07): upload, import, reorder, cover, delete.
+        RateLimiter::for('business-photos', function (Request $request) {
+            return Limit::perMinute(30)->by('business-photos:'.($request->user()?->id ?: $request->ip()));
+        });
+
         RateLimiter::for('otp-verify', function (Request $request) {
             return Limit::perMinute(30)->by($request->ip());
         });

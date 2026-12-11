@@ -116,6 +116,7 @@ class BusinessListingService
     {
         // Catalog rows go with the database cascade; their photos do not.
         app(CatalogService::class)->deletePhotosFor($listing);
+        app(BusinessPhotoService::class)->deleteFilesFor($listing);
 
         foreach (['cover_photo_path', 'logo_photo_path'] as $column) {
             if ($listing->{$column}) {
@@ -142,6 +143,8 @@ class BusinessListingService
         Storage::disk('public')->put($path, $contents);
 
         $listing->forceFill(['cover_photo_path' => $path])->save();
+        // The owner's latest choice shows: a new single cover replaces a gallery cover (3-07).
+        app(BusinessPhotoService::class)->clearCover($listing);
 
         return $listing->fresh();
     }

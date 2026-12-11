@@ -62,6 +62,7 @@ class BusinessListingController extends Controller
             });
 
         $rows = $query
+            ->with('coverPhoto')
             ->orderBy('name')
             ->orderBy('id')
             ->offset(($page - 1) * $limit)
@@ -146,13 +147,17 @@ class BusinessListingController extends Controller
             ->where('status', BusinessListingStatus::APPROVED)
             ->firstOrFail();
 
-        return response()->json(['listing' => $listing->toPublicPayload()]);
+        return response()->json([
+            // The gallery (3-07) only on the business page, not in directory rows.
+            'listing' => $listing->toPublicPayload() + ['photos' => $listing->publicPhotosPayload()],
+        ]);
     }
 
     public function mine(Request $request): JsonResponse
     {
         $listings = BusinessListing::query()
             ->where('owner_user_id', $request->user()->id)
+            ->with('coverPhoto')
             ->orderByDesc('updated_at')
             ->get()
             ->map(fn (BusinessListing $listing) => $listing->toOwnerPayload())

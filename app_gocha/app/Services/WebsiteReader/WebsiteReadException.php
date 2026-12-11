@@ -38,6 +38,9 @@ class WebsiteReadException extends RuntimeException
 
     public const NOT_HTML = 'not_html';
 
+    /** Image mode (3-07): the answer is not a JPEG, PNG, WebP or GIF. */
+    public const NOT_IMAGE = 'not_image';
+
     public const ROBOTS_DISALLOWED = 'robots_disallowed';
 
     public const ROBOTS_UNREACHABLE = 'robots_unreachable';

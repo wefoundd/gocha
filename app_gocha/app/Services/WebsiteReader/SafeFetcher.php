@@ -26,10 +26,24 @@ use Throwable;
  *
  * Proxies from the environment are ignored, cookies and credentials are
  * never sent, and TLS certificates are verified.
+ *
+ * Content types: `fetch()` takes HTML only (pages) or anything (robots.txt).
+ * `fetchImage()` (3-07, business photos from the owner's website) takes only
+ * JPEG, PNG, WebP or GIF, with the caller's own size cap; every rule above is
+ * the same.
  */
 class SafeFetcher
 {
     private const REDIRECT_STATUSES = [301, 302, 303, 307, 308];
+
+    private const MODE_ANY = 'any';
+
+    private const MODE_HTML = 'html';
+
+    private const MODE_IMAGE = 'image';
+
+    /** Raster types a business photo may come as (3-07). No SVG: it is a document, not a picture. */
+    private const IMAGE_TYPES = ['image/jpeg', 'image/pjpeg', 'image/png', 'image/webp', 'image/gif'];
 
     /** @var callable|null */
     private $handler;
@@ -49,6 +63,30 @@ class SafeFetcher
      */
     public function fetch(SafeUrl $url, FetchBudget $budget, int $maxBytes, bool $htmlOnly, ?callable $hopCheck = null): FetchedResponse
     {
+        return $this->fetchAs($url, $budget, $maxBytes, $htmlOnly ? self::MODE_HTML : self::MODE_ANY, $hopCheck);
+    }
+
+    /**
+     * One image for the business photo import (3-07). Same SSRF rules, pin
+     * and redirect checks as fetch(); a 2xx answer that is not JPEG, PNG,
+     * WebP or GIF is refused on its headers (`not_image`) before any body
+     * byte is read, and the body is cut off at $maxBytes while it streams
+     * (`truncated`). The caller still checks the bytes themselves.
+     *
+     * @param  callable(SafeUrl): void|null  $hopCheck  Called for the first URL and for every redirect target.
+     *
+     * @throws WebsiteReadException
+     */
+    public function fetchImage(SafeUrl $url, FetchBudget $budget, int $maxBytes, ?callable $hopCheck = null): FetchedResponse
+    {
+        return $this->fetchAs($url, $budget, $maxBytes, self::MODE_IMAGE, $hopCheck);
+    }
+
+    /**
+     * @throws WebsiteReadException
+     */
+    private function fetchAs(SafeUrl $url, FetchBudget $budget, int $maxBytes, string $mode, ?callable $hopCheck): FetchedResponse
+    {
         $maxRedirects = (int) config('gocha.website_reader.max_redirects', 3);
         $current = $url;
 
@@ -59,7 +97,7 @@ class SafeFetcher
 
             $address = $this->checkedAddress($current, $budget);
             $timeout = $budget->take((float) config('gocha.website_reader.request_timeout', 10));
-            $response = $this->request($current, $address, $timeout, $maxBytes, $htmlOnly);
+            $response = $this->request($current, $address, $timeout, $maxBytes, $mode);
 
             if (! in_array($response->status, self::REDIRECT_STATUSES, true)) {
                 return $response;
@@ -134,7 +172,7 @@ class SafeFetcher
     /**
      * @throws WebsiteReadException
      */
-    private function request(SafeUrl $url, string $address, float $timeout, int $maxBytes, bool $htmlOnly): FetchedResponse
+    private function request(SafeUrl $url, string $address, float $timeout, int $maxBytes, string $mode): FetchedResponse
     {
         $sink = new CappedSink($maxBytes);
         $head = null;
@@ -143,7 +181,11 @@ class SafeFetcher
         $options = [
             'headers' => [
                 'User-Agent' => (string) config('gocha.website_reader.user_agent'),
-                'Accept' => $htmlOnly ? 'text/html,application/xhtml+xml;q=0.9' : 'text/plain,*/*;q=0.1',
+                'Accept' => match ($mode) {
+                    self::MODE_HTML => 'text/html,application/xhtml+xml;q=0.9',
+                    self::MODE_IMAGE => 'image/jpeg,image/png,image/webp,image/gif;q=0.9',
+                    default => 'text/plain,*/*;q=0.1',
+                },
             ],
             'allow_redirects' => false,
             'http_errors' => false,
@@ -157,12 +199,18 @@ class SafeFetcher
             'connect_timeout' => min((float) config('gocha.website_reader.connect_timeout', 5), $timeout),
             'timeout' => $timeout,
             'sink' => $sink,
-            'on_headers' => static function (ResponseInterface $response) use (&$head, $htmlOnly): void {
+            'on_headers' => static function (ResponseInterface $response) use (&$head, $mode): void {
                 $head = $response;
                 $status = $response->getStatusCode();
-                if ($htmlOnly && $status >= 200 && $status < 300 && ! self::isHtml($response->getHeaderLine('Content-Type'))) {
-                    // Thrown before the body: nothing that is not HTML is downloaded.
+                if ($status < 200 || $status >= 300) {
+                    return;
+                }
+                // Thrown before the body: nothing of the wrong type is downloaded.
+                if ($mode === self::MODE_HTML && ! self::isHtml($response->getHeaderLine('Content-Type'))) {
                     throw new WebsiteReadException(WebsiteReadException::NOT_HTML);
+                }
+                if ($mode === self::MODE_IMAGE && ! self::isImage($response->getHeaderLine('Content-Type'))) {
+                    throw new WebsiteReadException(WebsiteReadException::NOT_IMAGE);
                 }
             },
             'on_stats' => static function (TransferStats $stats) use (&$connectedTo): void {
@@ -229,6 +277,11 @@ class SafeFetcher
         $type = strtolower(trim(explode(';', $contentType)[0]));
 
         return $type === 'text/html' || $type === 'application/xhtml+xml';
+    }
+
+    public static function isImage(string $contentType): bool
+    {
+        return in_array(strtolower(trim(explode(';', $contentType)[0])), self::IMAGE_TYPES, true);
     }
 
     private function transportReason(Throwable $e): string

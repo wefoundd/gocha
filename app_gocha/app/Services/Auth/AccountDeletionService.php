@@ -14,6 +14,7 @@ use App\Models\ProfileCard;
 use App\Models\StatusItem;
 use App\Models\User;
 use App\Models\VerificationSubmission;
+use App\Services\Business\BusinessPhotoService;
 use App\Services\Business\CatalogService;
 use App\Services\Chat\ChatMediaStorage;
 use App\Services\Media\PrivateMedia;
@@ -155,6 +156,10 @@ class AccountDeletionService
             });
 
         foreach (app(CatalogService::class)->photoPathsFor($listingIds) as $path) {
+            $paths[] = $path;
+        }
+
+        foreach (app(BusinessPhotoService::class)->photoPathsFor($listingIds) as $path) {
             $paths[] = $path;
         }
 
