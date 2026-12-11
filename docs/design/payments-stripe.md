@@ -1,6 +1,6 @@
 # Payments with Stripe Connect (3-13)
 
-**3-14 is built: see section 15 for what was built, the decisions taken on the way and what still needs a Stripe test account.**
+**3-14 is built: see section 15 for what was built, the decisions taken on the way and what still needs a Stripe test account. The 3-15 web sheet and the owner's payments screen are built: section 16.**
 
 Design for 3-14 (server) and 3-15 (payment sheet). No code, no Stripe account and no Stripe API call was made for this document. Everything was checked against docs.stripe.com and the Stripe SDK repositories on 2026-12-11; sources are in section 13, and what could not be confirmed is in section 14. It builds on `docs/design/orders.md` (3-10) and `docs/design/catalog.md` (3-09).
 
@@ -524,3 +524,26 @@ None of this could be checked without an account. `docs/ops/payments-go-live.md`
 - Dispute details in the customer and owner order payloads.
 - The admin pages (3-17) and the payment sheet (3-15).
 - Only USD and the United States are enabled; other currencies have a rule in config but no minimum, so they are refused until someone sets one.
+
+## 16. As built (3-15, web part)
+
+The web payment sheet and the owner's payments screen are built. The native sheet is not: `@stripe/stripe-react-native` needs the build-only check of section 9 (iOS dynamic frameworks), and that waits on the owner's approval. No Stripe account or key existed, so nothing here has talked to Stripe; the screenshots used a stubbed Stripe.js and mocked payment routes.
+
+| Piece | Where |
+|---|---|
+| The hook | `mobile/gocha-app/src/commerce/payment.ts` (native: always `unavailable`, nothing opens) and `payment.web.ts` (web: start the payment, open the sheet) |
+| Rules (tested) | `src/commerce/paymentFlow.ts`: start answer check, refusal → message, Stripe confirm result → close or stay, Stripe locale, return URL |
+| Sheet | `src/components/commerce/PaymentSheetHost.web.tsx` (one per app, lazy) → `StripePaymentSheet.web.tsx` (`loadStripe(pk, {stripeAccount})`, `Elements` + `PaymentElement` in our `Sheet`) |
+| Redirect return | `src/commerce/paymentReturn.ts`, `src/components/commerce/PaymentReturnRouter.tsx`, called first in `web/main.tsx` |
+| Owner screen | `src/screens/businesses/BusinessPaymentsScreen.tsx`, `src/business/paymentAccount.ts`, `src/business/openStripePage(.web).ts` |
+
+Decisions:
+
+1. **One sheet host, reached through a small bus.** `startOrderPayment` stays a plain function (the 3-11 contract); the sheet lives once in the app shell, inside the theme, language and direction providers, so it matches the app in light, dark and RTL. Only `.web.tsx` files import `@stripe/*`; the Stripe code is a lazy chunk and Stripe.js itself loads from js.stripe.com only when a customer taps Pay (`@stripe/stripe-js/pure`).
+2. **Direct charge on the web:** `loadStripe(publishableKey, {stripeAccount: stripeAccountId})`, one instance per business account, `Elements` with the order's client secret. Appearance follows our palette; the Element's locale is the app language when Stripe speaks it, else `auto`.
+3. **Outcomes.** `submitted` only when `confirmPayment` reports the intent `succeeded`, `processing` or `requires_capture` (or Stripe says it was already confirmed). Card and form errors keep the sheet open with Stripe's own localized text; other errors keep it open with ours. A confirm in flight cannot be closed. Start refusals come back as `failed` with a translated message under the card (`PAYMENTS_UNAVAILABLE`, `PAYMENT_WINDOW_PASSED`, `INVALID_TRANSITION`, `BELOW_MINIMUM`, `PAYMENT_PROVIDER_ERROR`, rate limit); a 404 (switch off) is `unavailable`. **Nothing on the client marks an order paid**: the card becomes the receipt when the webhook has moved the order.
+4. **3-D Secure.** `redirect: 'if_required'`: cards check in Stripe's own frame and stay on the page. A redirect method returns to `/?account={user}&conversation={chat}&payment=return&order={id}`, so the 1A-10 chat link opens the chat; Stripe's `payment_intent`, `payment_intent_client_secret` and `redirect_status` are removed from the address before anything else runs.
+5. **Owner screen** (same on web, iOS and Android): status from `GET .../payments`, setup with `POST .../payments/account` (first time, or after a disconnect) then `POST .../payments/onboarding-link`, opened in the system browser (web: same tab, because the link arrives after a server call and a new tab would be a blocked pop-up; Stripe's return route brings the owner back to the screen). Back in the app (`AppState` active after a setup tap, or the web return page) it asks `GET .../payments?refresh=1`. Stripe requirement codes are shown as a few plain hints; a `rejected.*` account gets no setup button (more details cannot fix it). Hidden while `payments.enabled` is false.
+6. No backend change was needed.
+
+Still to do: the native sheet after the build check (section 9; fallback is hosted Checkout), a test-mode run on web with a real test key (Payment Element, a 3-D Secure test card, the redirect return, wallets once the payment method domain is registered), then iOS and Android.
