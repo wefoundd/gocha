@@ -40,7 +40,7 @@ Prints no secret (`.env` keys are names only). Read the SUMMARY and confirm befo
 
 In order: preflight (aborts if 8091 is taken) → packages `redis-server`, `supervisor`, `ffmpeg`,
 `php8.3-redis` (only the missing ones) → Redis checks → `public/.user.ini` upload limits → missing `.env`
-keys (`REDIS_*`, `REVERB_*`; existing keys are never changed) → programs `gocha-queue`, `gocha-website-reader` (queue `website-reader`, one process, 3-04) and `gocha-reverb`
+keys (`REDIS_*`, `REVERB_*`; existing keys are never changed) → programs `gocha-queue`, `gocha-website-reader` (queue `website-reader`, one process, 3-04), `gocha-ai` (queue `ai`, one process, 4-01; idle until `GOCHA_AI_PIPELINE_ENABLED` is on, `docs/design/ai-pipeline.md`) and `gocha-reverb`
 → Gocha's `schedule:run` cron → nginx include for `/ws/` (`nginx -t`, automatic restore on failure).
 It does **not** touch `QUEUE_CONNECTION` or `BROADCAST_DRIVER`.
 
@@ -48,11 +48,11 @@ It does **not** touch `QUEUE_CONNECTION` or `BROADCAST_DRIVER`.
 - If Redis was already there it is reused. Reverb keys: pass `GOCHA_REVERB_APP_KEY` / `_SECRET` from
   Infisical, or let the script generate them and copy them from `.env` into Infisical afterwards.
 
-Verify: `supervisorctl status` shows `gocha-queue:*`, `gocha-website-reader:*` and `gocha-reverb:*` RUNNING and Rydit's programs
+Verify: `supervisorctl status` shows `gocha-queue:*`, `gocha-website-reader:*`, `gocha-ai:*` and `gocha-reverb:*` RUNNING and Rydit's programs
 unchanged; `ss -ltnp | grep 8091` shows `127.0.0.1` only; `scripts/smoke-realtime.sh <key>` passes.
 
-Rollback: `supervisorctl stop gocha-queue:* gocha-website-reader:* gocha-reverb:*`, delete
-`/etc/supervisor/conf.d/gocha-{queue,website-reader,reverb}.conf`, `supervisorctl update gocha-queue gocha-website-reader gocha-reverb`;
+Rollback: `supervisorctl stop gocha-queue:* gocha-website-reader:* gocha-ai:* gocha-reverb:*`, delete
+`/etc/supervisor/conf.d/gocha-{queue,website-reader,ai,reverb}.conf`, `supervisorctl update gocha-queue gocha-website-reader gocha-ai gocha-reverb`;
 restore the nginx site file and `.env` from the backup folder, `nginx -t && systemctl reload nginx`;
 `crontab -e` to drop the line. Packages can stay installed: nothing uses them.
 

@@ -109,7 +109,7 @@ Route::middleware('admin.panel')->group(function () {
         Route::post('admins/{adminAccount}/reset-2fa', [AdminAccountController::class, 'resetTwoFactor'])->middleware('throttle:admin-reauth')->name('admins.reset-2fa');
     });
 
-    // AI cost page (4-01, docs/design/ai-pipeline.md): read-only, plus one audited action.
+    // AI cost page (4-01, docs/design/ai-pipeline.md): read-only, plus one audited action behind a password re-check.
     Route::get('ai', [AiCostController::class, 'index'])->middleware('admin.can:'.P::AI_VIEW)->name('ai');
-    Route::post('ai/breaker/reset', [AiCostController::class, 'resetBreaker'])->middleware('admin.can:'.P::AI_MANAGE)->name('ai.breaker.reset');
+    Route::post('ai/breaker/reset', [AiCostController::class, 'resetBreaker'])->middleware(['admin.can:'.P::AI_MANAGE, 'throttle:admin-reauth'])->name('ai.breaker.reset');
 });

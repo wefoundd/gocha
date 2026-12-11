@@ -270,15 +270,23 @@ class AiBudget
      */
     private function ensureCounters(array $takes): void
     {
-        $now = now();
-        // Outside the spend transaction: a new row is committed at once, so
-        // parallel workers never wait on each other's insert.
-        DB::table('ai_budget_counters')->insertOrIgnore(array_map(fn (array $take) => [
-            'scope' => $take[0],
-            'period' => $take[1],
-            'created_at' => $now,
-            'updated_at' => $now,
-        ], $takes));
+        // Outside the spend transaction, and only for rows that are missing
+        // (the first call of a day, or of a user that day). One row per
+        // statement, in the lock order: a multi-row INSERT IGNORE from parallel
+        // workers deadlocks on MySQL/MariaDB (AiBudgetConcurrencyTest).
+        foreach ($takes as [$scope, $period]) {
+            if (DB::table('ai_budget_counters')->where('scope', $scope)->where('period', $period)->exists()) {
+                continue;
+            }
+
+            $now = now();
+            DB::transaction(fn () => DB::table('ai_budget_counters')->insertOrIgnore([
+                'scope' => $scope,
+                'period' => $period,
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]), 5);
+        }
     }
 
     /**

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Admin\AdminAudit;
+use App\Admin\AdminAuthService;
 use App\Admin\AdminPermission;
 use App\Models\AiBudgetCounter;
 use App\Models\AiUsageLedger;
@@ -12,6 +13,7 @@ use App\Services\Ai\Pipeline\AiPipeline;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\View\View;
 
 /**
@@ -78,14 +80,24 @@ class AiCostController extends AdminController
         ]);
     }
 
-    public function resetBreaker(Request $request, AiCircuitBreaker $breaker, AdminAudit $audit): RedirectResponse
+    /**
+     * Close the breaker by hand. Asks for the acting admin's own password again
+     * (the 3-17 step-up: throttled by `admin-reauth`, the session is signed out
+     * after admin.reauth.max_failures wrong entries), and is audited.
+     */
+    public function resetBreaker(Request $request, AiCircuitBreaker $breaker, AdminAudit $audit, AdminAuthService $auth): RedirectResponse
     {
-        // No scripts in the admin, so the confirmation is typed.
-        $request->validate([
-            'confirm' => ['required', 'in:RESET'],
-        ], [
-            'confirm.in' => 'Type RESET to confirm.',
-        ]);
+        $data = $request->validate(['current_password' => ['required', 'string', 'max:1024']]);
+        $me = $this->admin($request);
+
+        if (! Hash::check($data['current_password'], (string) $me->password)) {
+            if ($auth->registerReauthFailure($request, $me, 'ai.breaker_reset_refused', 'wrong_current_password')) {
+                return redirect()->route('admin.login')->withErrors(['email' => AccountController::SIGNED_OUT]);
+            }
+
+            return redirect()->route('admin.ai')->withErrors(['current_password' => 'Your password is not right.']);
+        }
+        $auth->clearReauthFailures($request);
 
         $before = $breaker->reset();
         $after = $breaker->status();
@@ -97,6 +109,6 @@ class AiCostController extends AdminController
             ['state' => $after['state']],
         );
 
-        return back()->with('admin_notice', 'Circuit breaker closed. It opens again by itself if calls keep failing.');
+        return redirect()->route('admin.ai')->with('admin_notice', 'Circuit breaker closed. It opens again by itself if calls keep failing.');
     }
 }

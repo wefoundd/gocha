@@ -23,6 +23,7 @@ REDIS_CACHE_DB="${GOCHA_REDIS_CACHE_DB:-5}"
 REDIS_PREFIX="${GOCHA_REDIS_PREFIX:-gocha_database_}"
 CACHE_PREFIX="${GOCHA_CACHE_PREFIX:-gocha_cache_}"
 QUEUE_PROCS="${GOCHA_QUEUE_PROCS:-2}"
+AI_PROCS="${GOCHA_AI_PROCS:-1}"
 SITE_FILE="${GOCHA_NGINX_SITE_FILE:-$NGINX_SITES_AVAILABLE/$APP_HOST}"
 WS_SNIPPET="$NGINX_SNIPPETS/gocha-reverb-ws.conf"
 ENV_FILE="$PROD_PATH/.env"
@@ -74,6 +75,7 @@ fi
 supervisor_name_is_ours gocha-reverb
 supervisor_name_is_ours gocha-queue
 supervisor_name_is_ours gocha-website-reader
+supervisor_name_is_ours gocha-ai
 
 [[ -f "$SITE_FILE" ]] || die "nginx site file $SITE_FILE not found (set GOCHA_NGINX_SITE_FILE)"
 refuse_rydit "$SITE_FILE"
@@ -305,7 +307,7 @@ if [[ "$BROADCAST_NOW" == "reverb" && ( -z "$QUEUE_NOW" || "$QUEUE_NOW" == "sync
 fi
 
 # ---------------------------------------------------------------------------------------
-section "5. Supervisor programs: gocha-queue, gocha-website-reader, gocha-reverb"
+section "5. Supervisor programs: gocha-queue, gocha-website-reader, gocha-ai, gocha-reverb"
 
 # --timeout (60) stays below retry_after (90, config/queue.php) so a job is never run twice.
 # --max-time recycles a worker every hour; supervisor starts it again.
@@ -318,17 +320,24 @@ QUEUE_CHANGED="$LAST_CHANGED"
 write_supervisor_program gocha-website-reader "$PROD_PATH" 1 95 \
   "$PHP_BIN" artisan queue:work redis --queue=website-reader,business-extraction --sleep=3 --tries=1 --timeout=85 --max-time=3600 --max-jobs=200
 READER_CHANGED="$LAST_CHANGED"
+# AI pipeline (4-01, docs/design/ai-pipeline.md): its own queue and one process, so model calls
+# never hold back the default queue or the website reader. It idles until
+# GOCHA_AI_PIPELINE_ENABLED is on. --timeout (85) matches the job and stays below retry_after (90).
+write_supervisor_program gocha-ai "$PROD_PATH" "$AI_PROCS" 95 \
+  "$PHP_BIN" artisan queue:work redis --queue=ai --sleep=3 --tries=1 --timeout=85 --max-time=3600 --max-jobs=200
+AI_CHANGED="$LAST_CHANGED"
 write_supervisor_program gocha-reverb "$PROD_PATH" 1 15 \
   "$PHP_BIN" artisan reverb:start --host=127.0.0.1 --port="$REVERB_PORT"
 REVERB_CHANGED="$LAST_CHANGED"
 
-if [[ "$QUEUE_CHANGED" -eq 1 || "$READER_CHANGED" -eq 1 || "$REVERB_CHANGED" -eq 1 ]]; then
+if [[ "$QUEUE_CHANGED" -eq 1 || "$READER_CHANGED" -eq 1 || "$AI_CHANGED" -eq 1 || "$REVERB_CHANGED" -eq 1 ]]; then
   run mkdir -p "$SUPERVISOR_LOG_DIR"
-  supervisor_update gocha-queue gocha-website-reader gocha-reverb
+  supervisor_update gocha-queue gocha-website-reader gocha-ai gocha-reverb
 fi
 PROGRAMS_OK=1
 supervisor_wait_running gocha-queue || PROGRAMS_OK=0
 supervisor_wait_running gocha-website-reader || PROGRAMS_OK=0
+supervisor_wait_running gocha-ai || PROGRAMS_OK=0
 supervisor_wait_running gocha-reverb || PROGRAMS_OK=0
 if is_apply; then
   if port_in_use "$REVERB_PORT" && port_loopback_only "$REVERB_PORT"; then

@@ -41,12 +41,12 @@
     </div>
 
     @if ($canManage && $breaker['state'] !== 'closed')
-        <form method="post" action="{{ route('admin.ai.breaker.reset') }}" class="card">
+        <form method="post" action="{{ route('admin.ai.breaker.reset') }}" class="card" autocomplete="off">
             @csrf
             <b>Close the circuit breaker now</b>
             <div class="muted small">Use this only after the cause is fixed (for example a new API key). The action is written to the audit log.</div>
             <div class="inline">
-                <div><label for="confirm">Type RESET</label><input id="confirm" name="confirm" type="text" autocomplete="off"></div>
+                <div><label for="current_password">Your password</label><input id="current_password" name="current_password" type="password" required autocomplete="current-password"></div>
                 <div><button type="submit" class="danger">Reset breaker</button></div>
             </div>
         </form>

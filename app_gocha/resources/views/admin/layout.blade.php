@@ -48,7 +48,7 @@
         .tag.bad { background: #fdecee; color: var(--danger); }
         .tag.good { background: #e8f6ee; color: var(--ok); }
         .inline { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
-        .inline input[type=text] { width: 160px; }
+        .inline input[type=password] { width: 220px; }
         .tag { display: inline-block; padding: 1px 8px; border-radius: 99px; background: #eeeef6; font-size: 12px; }
         .tag.ok { background: #e8f6ee; color: var(--ok); }
         .tag.warn { background: #fff4dc; color: #7a4b00; }

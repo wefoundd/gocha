@@ -100,6 +100,10 @@ jobs:
       - name: Run concurrency tests
         run: php artisan test --filter=CommerceConcurrencyTest
 
+      # AI budgets are conditional UPDATEs under row locks (docs/design/ai-pipeline.md).
+      - name: Run AI budget concurrency tests
+        run: php artisan test --filter=AiBudgetConcurrencyTest
+
       # The admin audit log is append-only through database triggers
       # (docs/design/admin.md). SQLite has its own trigger syntax, so the
       # MariaDB ones are proven here, with the rest of the admin tests.
