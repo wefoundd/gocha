@@ -6,6 +6,7 @@ import { industryLabel } from '../../data/businessIndustries';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
 import { Avatar } from '../ui';
+import { isolate } from '../ui/structuredCardModel';
 
 type Props = {
   business: PublicBusinessListing;
@@ -15,9 +16,11 @@ type Props = {
 /** One approved listing in Discover → Businesses (3-01). */
 export function BusinessCard({ business, onPress }: Props) {
   const { theme } = useGochaTheme();
-  const { t } = useLanguage();
+  const { t, rtl } = useLanguage();
   const { colors, spacing, radii, sizes } = theme;
-  const font = { fontFamily: theme.typography.sans };
+  // Names and descriptions are often in another script than the app language;
+  // every line starts on the app language's side (as in StructuredCard).
+  const font = { fontFamily: theme.typography.sans, writingDirection: rtl ? 'rtl' : 'ltr', textAlign: 'auto' } as const;
   const secondary = [theme.text.caption, font, { color: colors.textSecondary }];
   const category = business.category ? industryLabel(business.category) : null;
   const place = business.noPhysicalAddress ? t('business.onlineOnly') : business.address;
@@ -43,17 +46,17 @@ export function BusinessCard({ business, onPress }: Props) {
       <View style={[styles.body, { gap: spacing.xs }]}>
         <View style={[styles.row, { gap: spacing.xs }]}>
           <Text numberOfLines={1} style={[theme.text.title, font, styles.shrink, { color: colors.text }]}>
-            {business.name}
+            {isolate(business.name)}
           </Text>
           {business.isVerified ? (
             <Ionicons name="checkmark-circle" size={sizes.icon - 4} color={colors.primaryText} />
           ) : null}
         </View>
-        {category ? <Text style={secondary} numberOfLines={1}>{category}</Text> : null}
-        {place ? <Text style={secondary} numberOfLines={1}>{place}</Text> : null}
+        {category ? <Text style={secondary} numberOfLines={1}>{isolate(category)}</Text> : null}
+        {place ? <Text style={secondary} numberOfLines={1}>{isolate(place)}</Text> : null}
         {business.description ? (
           <Text style={secondary} numberOfLines={2}>
-            {business.description}
+            {isolate(business.description)}
           </Text>
         ) : null}
       </View>

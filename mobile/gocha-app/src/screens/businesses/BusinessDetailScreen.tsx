@@ -10,6 +10,7 @@ import { useChat } from '../../chat/ChatContext';
 import { ScreenContainer } from '../../components/app/ScreenContainer';
 import { SettingsGroup } from '../../components/app/SettingsGroup';
 import { Avatar, Banner, Button, EmptyState, ListRow, ScreenHeader, SkeletonRow } from '../../components/ui';
+import { isolate } from '../../components/ui/structuredCardModel';
 import { useAuth } from '../../context/AuthContext';
 import { industryLabel } from '../../data/businessIndustries';
 import { useLanguage } from '../../i18n/LanguageContext';
@@ -40,11 +41,13 @@ export function BusinessDetailScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<DiscoverStackParamList>>();
   const route = useRoute<RouteProp<DiscoverStackParamList, 'BusinessDetail'>>();
   const { theme } = useGochaTheme();
-  const { t } = useLanguage();
+  const { t, rtl } = useLanguage();
   const { user } = useAuth();
   const { startBusinessChat } = useChat();
   const { colors, spacing, radii, sizes } = theme;
-  const font = { fontFamily: theme.typography.sans };
+  // Names and descriptions are often in another script than the app language;
+  // every line starts on the app language's side (as in StructuredCard).
+  const font = { fontFamily: theme.typography.sans, writingDirection: rtl ? 'rtl' : 'ltr', textAlign: 'auto' } as const;
   const { slug, listing: initial } = route.params;
 
   const [listing, setListing] = useState<PublicBusinessListing | null>(initial ?? null);
@@ -151,7 +154,7 @@ export function BusinessDetailScreen() {
           <Avatar name={listing.name} uri={listing.logoPhotoUrl} size="large" decorative />
           <View style={[styles.flex, { gap: spacing.xs }]}>
             <Text accessibilityRole="header" style={[theme.text.largeTitle, font, { color: colors.text }]}>
-              {listing.name}
+              {isolate(listing.name)}
             </Text>
             {listing.isVerified ? (
               <View style={[styles.row, { gap: spacing.xs }]}>
@@ -184,7 +187,7 @@ export function BusinessDetailScreen() {
         {listing.description ? (
           <SettingsGroup title={t('business.detail.about')}>
             <Text style={[theme.text.body, font, { color: colors.text, padding: spacing.lg }]}>
-              {listing.description}
+              {isolate(listing.description)}
             </Text>
           </SettingsGroup>
         ) : null}
