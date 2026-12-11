@@ -41,6 +41,7 @@ Task tags: `[Fable]` = `claude-fable-5-2`, `[Opus]` = `claude-opus-5-5`. Rule in
 | Q12 (new) | Are reservations paid (full / deposit) or free? A free reservation earns no fee. | 3 | Support both; fee applies only to paid amounts. |
 | Q13 (new) | Launch countries and currencies for payments | 3 | One country, one currency first. Stripe Connect is not available in every country. |
 | Q14 (new) | Who is allowed to approve a group↔Rydit connection: Rydit platform admin, or each hub admin? | 2 | Rydit platform admin. |
+| Q15–Q18 (new, 3-13) | Payment methods at launch; refunds from the Stripe Dashboard; receipts; fee on the whole total; fee kept on a lost dispute (Q9b) | 3 | Listed with defaults in `docs/design/payments-stripe.md` section 12. |
 
 ## 1. Phase 1A: reliable core
 
@@ -233,7 +234,7 @@ Catalog, orders, reservations
 - [ ] 3-12 `[Opus]` Business order screen: list of orders/reservations, one-tap status updates (decision 8), customer order history.
 
 Payments
-- [ ] 3-13 `[Fable]` Stripe Connect design spike (2–3 days): connected-account type, direct charges with `application_fee_amount`, who carries disputes, payout schedule, supported countries (Q13), Apple Pay/Google Pay setup. Direct charges are the right fit: the business is the merchant, Stripe's processing fees come out of the business's side, Gocha receives only its fee. Confirm against current Stripe docs before building.
+- [x] 3-13 `[Fable]` Stripe Connect design spike (2–3 days): connected-account type, direct charges with `application_fee_amount`, who carries disputes, payout schedule, supported countries (Q13), Apple Pay/Google Pay setup. Direct charges are the right fit: the business is the merchant, Stripe's processing fees come out of the business's side, Gocha receives only its fee. Confirm against current Stripe docs before building. **Done:** `docs/design/payments-stripe.md`. Full-dashboard accounts where Stripe collects its fees from the business and carries losses (the old "Standard"), created with Accounts v2 and read through v1; fee rounded half up in minor units; two webhook endpoints; Q9 default = return the fee; one country and currency at launch. The Stripe React Native SDK needs exactly RN 0.87 + New Architecture (fits) but forces iOS dynamic frameworks: 3-15 starts with a build check, fallback is Stripe-hosted Checkout.
 - [ ] 3-14 `[Fable]` Stripe build: business onboarding to Stripe (hosted by Stripe), a business cannot take paid orders until Stripe marks it able to charge; PaymentIntent per order with idempotency keys; fee = admin percentage snapshotted on the order at creation, rounded in minor units; webhooks (signature check, idempotent, out-of-order safe) are the only thing that marks an order paid; refunds full/partial with the Q9 fee rule; dispute and payout events recorded; internal ledger table (order, gross, Gocha fee, Stripe fee as reported, net) reconciled against Stripe daily.
 - [ ] 3-15 `[Fable]` Payment sheet on all platforms: Stripe's native sheet with Apple Pay / Google Pay on iOS/Android, Stripe's web element on web (`.web` twin, DOM mechanics only). No card data touches our server. Confirm Stripe's React Native SDK supports RN 0.87 at the start.
 
