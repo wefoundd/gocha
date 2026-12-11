@@ -313,8 +313,11 @@ after commit with the callees that are rung. Today it only writes the log line
   It reads `calls.enabled`, sends `X-Gocha-Device-Id` on every call request, answers the `callId` of a
   `409 CALL_IN_PROGRESS` and calls leave on hang-up. A local run against LiveKit 1.14 delivered
   `participant_left` and `room_finished` webhooks that this server verified (200).
-- **1B-06:** group size cap (config `max_group_participants`, today counted at start only: members who
-  join later are not counted), `canPublish: false` tokens for listeners if wanted.
+- **1B-06:** done on the client. The group cap (`max_group_participants`) is counted at start (the caller
+  plus the members rung) and, since 1B-06, again on accept: a group call that already has that many
+  `accepted` participants refuses one more joiner with `422 CALL_GROUP_TOO_LARGE` ("This call is full."),
+  so late joiners and members added after the start cannot pass the room's provider cap. Not built:
+  `canPublish: false` tokens for listeners.
 - **Removing someone from a group call** (a removal from the group, an admin kick, a block inside the
   group): it must go through `CallService::leaveLocked` under the call lock, so the state, the live
   column and the events stay right, and then call `removeParticipant` after commit, so their media

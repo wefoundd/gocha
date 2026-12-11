@@ -6,12 +6,14 @@ import { useCalls } from '../../calls/CallProvider';
 import type { CallOutcome, CallSession } from '../../calls/callState';
 import { formatCallDuration } from '../../calls/types';
 import { useChat } from '../../chat/ChatContext';
+import { useAuth } from '../../context/AuthContext';
 import type { StringKey } from '../../i18n/strings';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
 import { Avatar } from '../app/Avatar';
 import { Button, IconButton, Sheet } from '../ui';
 import { CallVideoView } from './CallVideoView';
+import { CallParticipantsSheet, GroupCallStage } from './GroupCallStage';
 
 const OUTCOME_TEXT: Record<CallOutcome, StringKey> = {
   ended: 'calls.outcomeEnded',
@@ -26,6 +28,8 @@ const OUTCOME_TEXT: Record<CallOutcome, StringKey> = {
   unavailable: 'calls.outcomeUnavailable',
   failed: 'calls.outcomeFailed',
   updateRequired: 'calls.outcomeUpdateRequired',
+  left: 'calls.outcomeLeft',
+  tooLarge: 'calls.outcomeTooLarge',
 };
 
 function useCallClock(session: CallSession | null): number | null {
@@ -42,10 +46,11 @@ function useCallClock(session: CallSession | null): number | null {
 }
 
 /**
- * The 1:1 call screens, drawn above the whole app while a call is on:
+ * The call screens, drawn above the whole app while a call is on:
  * incoming (accept / decline), outgoing ("Calling…", cancel), in the call
  * (video, controls, duration, poor-connection hint) and a short "ended" state.
- * Group calls (grid) are 1B-06.
+ * Group calls (1B-06) show the group name, an active-speaker view (voice) or
+ * a paged grid (video), and a participant list.
  */
 export function CallOverlay() {
   const calls = useCalls();
@@ -53,8 +58,12 @@ export function CallOverlay() {
   const { t } = useLanguage();
   const insets = useSafeAreaInsets();
   const { getChat } = useChat();
-  const { session, controls, quality, video, notice, supportsSpeaker } = calls.state;
+  const { user } = useAuth();
+  const { session, controls, quality, video, notice, supportsSpeaker, remotes, audioOnly } = calls.state;
   const seconds = useCallClock(session);
+  const [peopleOpen, setPeopleOpen] = useState(false);
+  const sessionKey = session?.key;
+  useEffect(() => setPeopleOpen(false), [sessionKey]);
 
   const noticeSheet =
     notice?.kind === 'alreadyInCall' ? (
@@ -89,7 +98,10 @@ export function CallOverlay() {
   const chat = getChat(String(session.conversationId));
   const name = chat?.name || session.peerName || t('calls.unknownPeer');
   const isVideo = session.kind === 'video';
-  const incomingRinging = session.direction === 'incoming' && (session.phase === 'ringing' || session.phase === 'accepting');
+  const isGroup = session.isGroup;
+  // A join from the group banner never rang: it shows the in-call controls while it connects.
+  const incomingRinging =
+    session.direction === 'incoming' && !session.join && (session.phase === 'ringing' || session.phase === 'accepting');
   const outgoingRinging = session.direction === 'outgoing' && (session.phase === 'starting' || session.phase === 'ringing');
   const inCall = session.phase === 'joined';
   const ended = session.phase === 'ended';
@@ -98,7 +110,9 @@ export function CallOverlay() {
   if (ended) {
     status = t(OUTCOME_TEXT[session.outcome ?? 'ended']);
   } else if (incomingRinging) {
-    status = t(isVideo ? 'calls.incomingVideo' : 'calls.incomingVoice');
+    status = isGroup
+      ? t(isVideo ? 'calls.incomingGroupVideo' : 'calls.incomingGroupVoice')
+      : t(isVideo ? 'calls.incomingVideo' : 'calls.incomingVoice');
   } else if (outgoingRinging) {
     status = t('calls.calling');
   } else if (session.media === 'reconnecting') {
@@ -109,8 +123,10 @@ export function CallOverlay() {
     status = seconds !== null ? formatCallDuration(seconds) : t('calls.connecting');
   }
 
-  const remote = !ended ? video.remote : null;
-  const local = !ended && controls.cameraOn ? video.local : null;
+  // A group call draws every video in its own stage.
+  const groupStage = isGroup && !ended && (inCall || (session.join && session.phase === 'accepting'));
+  const remote = !ended && !isGroup ? video.remote : null;
+  const local = !ended && !isGroup && controls.cameraOn ? video.local : null;
   const onVideo = Boolean(remote);
   const textColor = onVideo ? theme.colors.primaryForeground : theme.colors.cardForeground;
   const subColor = onVideo ? theme.colors.primaryForeground : theme.colors.mutedForeground;
@@ -127,7 +143,7 @@ export function CallOverlay() {
           styles.header,
           { paddingTop: insets.top + theme.spacing.xl, paddingHorizontal: theme.spacing.lg, gap: theme.spacing.sm },
         ]}>
-        {!onVideo ? (
+        {!onVideo && !groupStage ? (
           <Avatar label={chat?.avatarLabel ?? name.slice(0, 1).toUpperCase()} color={chat?.avatarColor} size={88} />
         ) : null}
         <Text
@@ -157,7 +173,22 @@ export function CallOverlay() {
             </Text>
           </View>
         ) : null}
-        {inCall && quality === 'poor' ? (
+        {inCall && isGroup && isVideo && audioOnly ? (
+          <View
+            style={[
+              styles.pill,
+              {
+                backgroundColor: theme.colors.card,
+                borderRadius: theme.radii.pill,
+                paddingHorizontal: theme.spacing.md,
+                paddingVertical: theme.spacing.xs,
+              },
+            ]}>
+            <Text style={[theme.text.caption, { color: theme.colors.cardForeground, fontFamily: theme.typography.sans }]}>
+              {t('calls.audioOnly')}
+            </Text>
+          </View>
+        ) : inCall && quality === 'poor' ? (
           <View
             style={[
               styles.pill,
@@ -174,6 +205,20 @@ export function CallOverlay() {
           </View>
         ) : null}
       </View>
+
+      {groupStage ? (
+        <View style={{ flex: 1, marginBottom: insets.bottom + theme.spacing.xl + 96 }}>
+          <GroupCallStage
+            isVideo={isVideo}
+            remotes={remotes}
+            participants={session.participants}
+            localVideo={controls.cameraOn ? video.local : null}
+            mirror={controls.frontCamera}
+            muted={controls.muted}
+            audioOnly={audioOnly}
+          />
+        </View>
+      ) : null}
 
       {local ? (
         <CallVideoView
@@ -253,6 +298,16 @@ export function CallOverlay() {
                 testID="call-flip"
               />
             ) : null}
+            {isGroup ? (
+              <IconButton
+                size="large"
+                icon="people"
+                variant="secondary"
+                accessibilityLabel={t('calls.participants')}
+                onPress={() => setPeopleOpen(true)}
+                testID="call-participants"
+              />
+            ) : null}
             {supportsSpeaker ? (
               <IconButton
                 size="large"
@@ -275,6 +330,16 @@ export function CallOverlay() {
           </>
         )}
       </View>
+      {isGroup && !ended ? (
+        <CallParticipantsSheet
+          visible={peopleOpen}
+          onClose={() => setPeopleOpen(false)}
+          viewerId={user?.id ?? null}
+          participants={session.participants}
+          remotes={remotes}
+          muted={controls.muted}
+        />
+      ) : null}
       {noticeSheet}
     </View>
   );

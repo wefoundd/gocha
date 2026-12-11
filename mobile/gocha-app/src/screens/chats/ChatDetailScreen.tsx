@@ -34,6 +34,7 @@ import {
 import { GroupPostComposer, type GroupPostKind } from '../../components/chat/GroupPostComposer';
 import { StatusRing } from '../../components/status/StatusRing';
 import { ChatCallButtons } from '../../components/calls/ChatCallButtons';
+import { GroupCallBanner } from '../../components/calls/GroupCallBanner';
 import { isCallableChat, useCalls } from '../../calls/CallProvider';
 import { openStatusViewer } from '../../navigation/rootNavigation';
 import { statusRingTone } from '../../status/statusLogic';
@@ -569,6 +570,8 @@ export function ChatDetailScreen() {
           />
         </View>
       </View>
+
+      <GroupCallBanner chat={chat} />
 
       {searchOpen ? (
         <View style={[styles.searchBar, { backgroundColor: theme.colors.muted }]}>

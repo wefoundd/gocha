@@ -3,12 +3,13 @@ import {
   stateRank,
   type CallEvent,
   type CallKind,
+  type CallParticipant,
   type CallRecord,
   type CallServerState,
 } from './types';
 
 /**
- * The client's view of the one call this device is part of (1:1 only for now).
+ * The client's view of the one call this device is part of (1:1 or group).
  * A pure reducer, so the ordering rules below are tested without React or
  * a network (__tests__/callState.test.ts).
  *
@@ -19,6 +20,10 @@ import {
  *    about it can start ringing or reopen the call screen again.
  *  - The media layer can finish connecting after the call ended; the reducer
  *    keeps the call ended and the engine hangs up the late room.
+ *  - Group calls: someone else declining, missing or leaving never ends the
+ *    call here; only a final server state, or this user leaving, does. A user
+ *    who left may join again from the chat banner (`joinRequested`), even
+ *    though the call id is in `finished`.
  */
 
 /**
@@ -45,7 +50,11 @@ export type CallOutcome =
   | 'blocked'
   | 'unavailable'
   | 'failed'
-  | 'updateRequired';
+  | 'updateRequired'
+  /** This user left a group call that goes on. */
+  | 'left'
+  /** `CALL_GROUP_TOO_LARGE`: the group or the call is over the server's cap. */
+  | 'tooLarge';
 
 export type CallSession = {
   /** Local id of this session; timers check it so they never touch a newer call. */
@@ -60,7 +69,13 @@ export type CallSession = {
   /** When the call was answered (epoch ms), for the duration on screen. */
   answeredAtMs: number | null;
   outcome: CallOutcome | null;
+  /** Chat name (the group name for a group call), or the other person's name. */
   peerName: string | null;
+  isGroup: boolean;
+  /** Joining a call that is already going on (chat banner), not answering a ring. */
+  join: boolean;
+  /** The server's participant list (names and states), from the latest call record. */
+  participants: CallParticipant[];
 };
 
 /** Something to tell the user outside the call screen. */
@@ -97,9 +112,12 @@ export type CallAction =
       conversationId: number;
       kind: CallKind;
       peerName: string | null;
+      isGroup?: boolean;
     }
-  | { type: 'incoming'; key: number; event: CallEvent; peerName: string | null }
-  | { type: 'incomingRecord'; key: number; call: CallRecord; peerName: string | null }
+  | { type: 'incoming'; key: number; event: CallEvent; peerName: string | null; isGroup?: boolean }
+  | { type: 'incomingRecord'; key: number; call: CallRecord; peerName: string | null; isGroup?: boolean }
+  /** Join a group call that is already going on (accept follows). */
+  | { type: 'joinRequested'; key: number; call: CallRecord; peerName: string | null }
   | { type: 'snapshot'; call: CallRecord; viewer: CallViewer; nowMs: number }
   | { type: 'event'; event: CallEvent; viewer: CallViewer; nowMs: number }
   /** `409 CALL_IN_PROGRESS` on start: answer the call that is already there. */
@@ -197,9 +215,18 @@ function applySnapshot(state: CallStoreState, call: CallRecord, viewer: CallView
   if (stateRank(call.state) < stateRank(session.serverState)) {
     return state;
   }
-  let next: CallSession = { ...session, callId: call.id, kind: call.kind, serverState: call.state };
-  const named = call.participants.find((row) => row.userId !== viewer.userId)?.name;
-  if (!next.peerName && named) {
+  const others = call.participants.filter((row) => row.userId !== viewer.userId);
+  let next: CallSession = {
+    ...session,
+    callId: call.id,
+    kind: call.kind,
+    serverState: call.state,
+    participants: call.participants,
+    // Only a group can have more than one other person in the call.
+    isGroup: session.isGroup || others.length > 1,
+  };
+  const named = others[0]?.name;
+  if (!next.peerName && !next.isGroup && named) {
     next = { ...next, peerName: named };
   }
   const withSession = { ...state, session: next };
@@ -293,11 +320,29 @@ function applyEvent(state: CallStoreState, event: CallEvent, viewer: CallViewer,
   }
 }
 
+function newSession(
+  fields: Pick<CallSession, 'key' | 'callId' | 'conversationId' | 'kind' | 'direction' | 'phase' | 'serverState'> &
+    Partial<Pick<CallSession, 'peerName' | 'isGroup' | 'join' | 'participants'>>,
+): CallSession {
+  return {
+    media: 'idle',
+    answeredAtMs: null,
+    outcome: null,
+    peerName: null,
+    isGroup: false,
+    join: false,
+    participants: [],
+    ...fields,
+  };
+}
+
 function newIncoming(
   state: CallStoreState,
   key: number,
   fields: { callId: number; conversationId: number; kind: CallKind; serverState: CallServerState },
   peerName: string | null,
+  isGroup = false,
+  participants: CallParticipant[] = [],
 ): CallStoreState {
   if (state.finished.includes(fields.callId)) {
     return state;
@@ -307,24 +352,24 @@ function newIncoming(
     // another one is not shown (the server records this user as busy).
     return state;
   }
-  if (fields.serverState !== 'ringing') {
+  // A group call can already be active while this user is still rung (the record says so).
+  if (fields.serverState !== 'ringing' && !(isGroup && fields.serverState === 'active')) {
     return state;
   }
   return {
     ...state,
-    session: {
+    session: newSession({
       key,
       callId: fields.callId,
       conversationId: fields.conversationId,
       kind: fields.kind,
       direction: 'incoming',
       phase: 'ringing',
-      serverState: 'ringing',
-      media: 'idle',
-      answeredAtMs: null,
-      outcome: null,
+      serverState: fields.serverState,
       peerName,
-    },
+      isGroup,
+      participants,
+    }),
     controls: initialControls(fields.kind),
     quality: 'good',
   };
@@ -339,7 +384,7 @@ export function callReducer(state: CallStoreState, action: CallAction): CallStor
       return {
         ...state,
         notice: null,
-        session: {
+        session: newSession({
           key: action.key,
           callId: null,
           conversationId: action.conversationId,
@@ -347,14 +392,37 @@ export function callReducer(state: CallStoreState, action: CallAction): CallStor
           direction: 'outgoing',
           phase: 'starting',
           serverState: null,
-          media: 'idle',
-          answeredAtMs: null,
-          outcome: null,
           peerName: action.peerName,
-        },
+          isGroup: action.isGroup ?? false,
+        }),
         controls: initialControls(action.kind),
         quality: 'good',
       };
+    case 'joinRequested': {
+      const { call } = action;
+      if (isSessionLive(state.session) || !isLiveState(call.state)) {
+        return state;
+      }
+      return {
+        ...state,
+        notice: null,
+        session: newSession({
+          key: action.key,
+          callId: call.id,
+          conversationId: call.conversationId,
+          kind: call.kind,
+          direction: 'incoming',
+          phase: 'accepting',
+          serverState: call.state,
+          peerName: action.peerName,
+          isGroup: true,
+          join: true,
+          participants: call.participants,
+        }),
+        controls: initialControls(call.kind),
+        quality: 'good',
+      };
+    }
     case 'incoming': {
       const { event } = action;
       if (event.name !== 'call.ringing' || event.initiatorUserId === null || event.state === null) {
@@ -370,6 +438,7 @@ export function callReducer(state: CallStoreState, action: CallAction): CallStor
           serverState: event.state,
         },
         action.peerName,
+        action.isGroup,
       );
     }
     case 'incomingRecord': {
@@ -382,6 +451,9 @@ export function callReducer(state: CallStoreState, action: CallAction): CallStor
         action.key,
         { callId: call.id, conversationId: call.conversationId, kind: call.kind, serverState: call.state },
         action.peerName,
+        // The list holds this user too: more than two people means a group.
+        Boolean(action.isGroup) || call.participants.length > 2,
+        call.participants,
       );
     }
     case 'snapshot':
@@ -393,12 +465,19 @@ export function callReducer(state: CallStoreState, action: CallAction): CallStor
       if (!session || session.key !== action.key || session.phase !== 'starting') {
         return state;
       }
-      if (state.finished.includes(action.callId)) {
+      // A group call this user left goes on and may be joined again.
+      if (state.finished.includes(action.callId) && !session.isGroup) {
         return endSession(state, 'ended');
       }
       return {
         ...state,
-        session: { ...session, callId: action.callId, direction: 'incoming', phase: 'accepting' },
+        session: {
+          ...session,
+          callId: action.callId,
+          direction: 'incoming',
+          phase: 'accepting',
+          join: session.isGroup,
+        },
       };
     }
     case 'acceptRequested': {
@@ -413,6 +492,10 @@ export function callReducer(state: CallStoreState, action: CallAction): CallStor
       const session = state.session;
       if (!session || session.phase !== 'accepting') {
         return state;
+      }
+      // A join from the banner never rang: it simply fails, and the banner offers it again.
+      if (session.join) {
+        return endSession(state, 'failed');
       }
       return { ...state, session: { ...session, phase: 'ringing' } };
     }

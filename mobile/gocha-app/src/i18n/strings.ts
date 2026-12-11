@@ -115,7 +115,31 @@ export type StringKey =
   | 'calls.leaveOtherCall'
   | 'calls.close'
   | 'calls.unknownPeer'
-  | 'calls.micUnavailable';
+  | 'calls.micUnavailable'
+  | 'calls.groupCallInProgress'
+  | 'calls.join'
+  | 'calls.inCallCount'
+  | 'calls.incomingGroupVoice'
+  | 'calls.incomingGroupVideo'
+  | 'calls.participants'
+  | 'calls.you'
+  | 'calls.stateInCall'
+  | 'calls.stateRinging'
+  | 'calls.stateNotInCall'
+  | 'calls.muted'
+  | 'calls.audioOnly'
+  | 'calls.outcomeLeft'
+  | 'calls.outcomeTooLarge'
+  | 'calls.nextPage'
+  | 'calls.previousPage'
+  | 'calls.historyEmpty'
+  | 'calls.historyFailed'
+  | 'calls.retry'
+  | 'calls.incoming'
+  | 'calls.outgoing'
+  | 'calls.missed'
+  | 'calls.openChat'
+  | 'calls.groupCall';
 
 type Dictionary = Record<StringKey, string>;
 
@@ -235,6 +259,30 @@ const en: Dictionary = {
   'calls.close': 'Close',
   'calls.unknownPeer': 'Gocha user',
   'calls.micUnavailable': 'Microphone is off: allow it in Settings to be heard',
+  'calls.groupCallInProgress': 'Call in progress',
+  'calls.join': 'Join',
+  'calls.inCallCount': '{count} in call',
+  'calls.incomingGroupVoice': 'Incoming group voice call',
+  'calls.incomingGroupVideo': 'Incoming group video call',
+  'calls.participants': 'Participants',
+  'calls.you': 'You',
+  'calls.stateInCall': 'In call',
+  'calls.stateRinging': 'Ringing',
+  'calls.stateNotInCall': 'Not in call',
+  'calls.muted': 'Muted',
+  'calls.audioOnly': 'Video paused: weak connection',
+  'calls.outcomeLeft': 'You left the call',
+  'calls.outcomeTooLarge': 'Too many people for this call',
+  'calls.nextPage': 'Next page',
+  'calls.previousPage': 'Previous page',
+  'calls.historyEmpty': 'No calls yet',
+  'calls.historyFailed': 'Could not load your calls',
+  'calls.retry': 'Try again',
+  'calls.incoming': 'Incoming',
+  'calls.outgoing': 'Outgoing',
+  'calls.missed': 'Missed',
+  'calls.openChat': 'Open chat',
+  'calls.groupCall': 'Group call',
 };
 
 const he: Dictionary = {
@@ -347,6 +395,30 @@ const he: Dictionary = {
   'calls.close': 'סגור',
   'calls.unknownPeer': 'משתמש Gocha',
   'calls.micUnavailable': 'המיקרופון כבוי: אפשר אותו בהגדרות כדי שישמעו אותך',
+  'calls.groupCallInProgress': 'שיחה מתקיימת',
+  'calls.join': 'הצטרפות',
+  'calls.inCallCount': '{count} בשיחה',
+  'calls.incomingGroupVoice': 'שיחה קולית קבוצתית נכנסת',
+  'calls.incomingGroupVideo': 'שיחת וידאו קבוצתית נכנסת',
+  'calls.participants': 'משתתפים',
+  'calls.you': 'את/ה',
+  'calls.stateInCall': 'בשיחה',
+  'calls.stateRinging': 'מצלצל',
+  'calls.stateNotInCall': 'לא בשיחה',
+  'calls.muted': 'מושתק',
+  'calls.audioOnly': 'הווידאו הושהה: חיבור חלש',
+  'calls.outcomeLeft': 'יצאת מהשיחה',
+  'calls.outcomeTooLarge': 'יותר מדי אנשים לשיחה הזו',
+  'calls.nextPage': 'הדף הבא',
+  'calls.previousPage': 'הדף הקודם',
+  'calls.historyEmpty': 'אין עדיין שיחות',
+  'calls.historyFailed': 'לא ניתן לטעון את השיחות',
+  'calls.retry': 'נסה שוב',
+  'calls.incoming': 'נכנסת',
+  'calls.outgoing': 'יוצאת',
+  'calls.missed': 'לא נענתה',
+  'calls.openChat': 'פתח צ׳אט',
+  'calls.groupCall': 'שיחה קבוצתית',
 };
 
 const es: Dictionary = {
@@ -427,6 +499,30 @@ const es: Dictionary = {
   'calls.close': 'Cerrar',
   'calls.unknownPeer': 'Usuario de Gocha',
   'calls.micUnavailable': 'Micrófono desactivado: permítelo en Ajustes para que te oigan',
+  'calls.groupCallInProgress': 'Llamada en curso',
+  'calls.join': 'Unirse',
+  'calls.inCallCount': '{count} en la llamada',
+  'calls.incomingGroupVoice': 'Llamada de voz grupal entrante',
+  'calls.incomingGroupVideo': 'Videollamada grupal entrante',
+  'calls.participants': 'Participantes',
+  'calls.you': 'Tú',
+  'calls.stateInCall': 'En la llamada',
+  'calls.stateRinging': 'Sonando',
+  'calls.stateNotInCall': 'No está en la llamada',
+  'calls.muted': 'Silenciado',
+  'calls.audioOnly': 'Video en pausa: conexión débil',
+  'calls.outcomeLeft': 'Saliste de la llamada',
+  'calls.outcomeTooLarge': 'Demasiadas personas para esta llamada',
+  'calls.nextPage': 'Página siguiente',
+  'calls.previousPage': 'Página anterior',
+  'calls.historyEmpty': 'Aún no hay llamadas',
+  'calls.historyFailed': 'No se pudieron cargar tus llamadas',
+  'calls.retry': 'Reintentar',
+  'calls.incoming': 'Entrante',
+  'calls.outgoing': 'Saliente',
+  'calls.missed': 'Perdida',
+  'calls.openChat': 'Abrir chat',
+  'calls.groupCall': 'Llamada grupal',
 };
 
 const fr: Dictionary = {
@@ -507,6 +603,30 @@ const fr: Dictionary = {
   'calls.close': 'Fermer',
   'calls.unknownPeer': 'Utilisateur Gocha',
   'calls.micUnavailable': 'Micro désactivé : autorisez-le dans Réglages pour être entendu',
+  'calls.groupCallInProgress': 'Appel en cours',
+  'calls.join': 'Rejoindre',
+  'calls.inCallCount': '{count} dans l’appel',
+  'calls.incomingGroupVoice': 'Appel vocal de groupe entrant',
+  'calls.incomingGroupVideo': 'Appel vidéo de groupe entrant',
+  'calls.participants': 'Participants',
+  'calls.you': 'Vous',
+  'calls.stateInCall': 'Dans l’appel',
+  'calls.stateRinging': 'Sonnerie',
+  'calls.stateNotInCall': 'Pas dans l’appel',
+  'calls.muted': 'Micro coupé',
+  'calls.audioOnly': 'Vidéo en pause : connexion faible',
+  'calls.outcomeLeft': 'Vous avez quitté l’appel',
+  'calls.outcomeTooLarge': 'Trop de personnes pour cet appel',
+  'calls.nextPage': 'Page suivante',
+  'calls.previousPage': 'Page précédente',
+  'calls.historyEmpty': 'Aucun appel pour l’instant',
+  'calls.historyFailed': 'Impossible de charger vos appels',
+  'calls.retry': 'Réessayer',
+  'calls.incoming': 'Entrant',
+  'calls.outgoing': 'Sortant',
+  'calls.missed': 'Manqué',
+  'calls.openChat': 'Ouvrir la discussion',
+  'calls.groupCall': 'Appel de groupe',
 };
 
 const ar: Dictionary = {
@@ -587,6 +707,30 @@ const ar: Dictionary = {
   'calls.close': 'إغلاق',
   'calls.unknownPeer': 'مستخدم Gocha',
   'calls.micUnavailable': 'الميكروفون متوقف: اسمح به في الإعدادات ليسمعك الآخرون',
+  'calls.groupCallInProgress': 'مكالمة جارية',
+  'calls.join': 'انضمام',
+  'calls.inCallCount': '{count} في المكالمة',
+  'calls.incomingGroupVoice': 'مكالمة صوتية جماعية واردة',
+  'calls.incomingGroupVideo': 'مكالمة فيديو جماعية واردة',
+  'calls.participants': 'المشاركون',
+  'calls.you': 'أنت',
+  'calls.stateInCall': 'في المكالمة',
+  'calls.stateRinging': 'يرن',
+  'calls.stateNotInCall': 'ليس في المكالمة',
+  'calls.muted': 'مكتوم',
+  'calls.audioOnly': 'الفيديو متوقف: اتصال ضعيف',
+  'calls.outcomeLeft': 'غادرت المكالمة',
+  'calls.outcomeTooLarge': 'عدد كبير جدًا لهذه المكالمة',
+  'calls.nextPage': 'الصفحة التالية',
+  'calls.previousPage': 'الصفحة السابقة',
+  'calls.historyEmpty': 'لا توجد مكالمات بعد',
+  'calls.historyFailed': 'تعذر تحميل مكالماتك',
+  'calls.retry': 'إعادة المحاولة',
+  'calls.incoming': 'واردة',
+  'calls.outgoing': 'صادرة',
+  'calls.missed': 'فائتة',
+  'calls.openChat': 'فتح الدردشة',
+  'calls.groupCall': 'مكالمة جماعية',
 };
 
 const ru: Dictionary = {
@@ -667,6 +811,30 @@ const ru: Dictionary = {
   'calls.close': 'Закрыть',
   'calls.unknownPeer': 'Пользователь Gocha',
   'calls.micUnavailable': 'Микрофон выключен: разрешите его в настройках, чтобы вас слышали',
+  'calls.groupCallInProgress': 'Идёт звонок',
+  'calls.join': 'Присоединиться',
+  'calls.inCallCount': '{count} в звонке',
+  'calls.incomingGroupVoice': 'Входящий групповой аудиозвонок',
+  'calls.incomingGroupVideo': 'Входящий групповой видеозвонок',
+  'calls.participants': 'Участники',
+  'calls.you': 'Вы',
+  'calls.stateInCall': 'В звонке',
+  'calls.stateRinging': 'Звонит',
+  'calls.stateNotInCall': 'Не в звонке',
+  'calls.muted': 'Микрофон выключен',
+  'calls.audioOnly': 'Видео приостановлено: слабая связь',
+  'calls.outcomeLeft': 'Вы вышли из звонка',
+  'calls.outcomeTooLarge': 'Слишком много людей для этого звонка',
+  'calls.nextPage': 'Следующая страница',
+  'calls.previousPage': 'Предыдущая страница',
+  'calls.historyEmpty': 'Звонков пока нет',
+  'calls.historyFailed': 'Не удалось загрузить звонки',
+  'calls.retry': 'Повторить',
+  'calls.incoming': 'Входящий',
+  'calls.outgoing': 'Исходящий',
+  'calls.missed': 'Пропущенный',
+  'calls.openChat': 'Открыть чат',
+  'calls.groupCall': 'Групповой звонок',
 };
 
 const de: Dictionary = {
@@ -747,6 +915,30 @@ const de: Dictionary = {
   'calls.close': 'Schließen',
   'calls.unknownPeer': 'Gocha-Nutzer',
   'calls.micUnavailable': 'Mikrofon aus: erlaube es in den Einstellungen, damit man dich hört',
+  'calls.groupCallInProgress': 'Anruf läuft',
+  'calls.join': 'Beitreten',
+  'calls.inCallCount': '{count} im Anruf',
+  'calls.incomingGroupVoice': 'Eingehender Gruppen-Sprachanruf',
+  'calls.incomingGroupVideo': 'Eingehender Gruppen-Videoanruf',
+  'calls.participants': 'Teilnehmende',
+  'calls.you': 'Du',
+  'calls.stateInCall': 'Im Anruf',
+  'calls.stateRinging': 'Klingelt',
+  'calls.stateNotInCall': 'Nicht im Anruf',
+  'calls.muted': 'Stumm',
+  'calls.audioOnly': 'Video pausiert: schwache Verbindung',
+  'calls.outcomeLeft': 'Du hast den Anruf verlassen',
+  'calls.outcomeTooLarge': 'Zu viele Personen für diesen Anruf',
+  'calls.nextPage': 'Nächste Seite',
+  'calls.previousPage': 'Vorherige Seite',
+  'calls.historyEmpty': 'Noch keine Anrufe',
+  'calls.historyFailed': 'Anrufe konnten nicht geladen werden',
+  'calls.retry': 'Erneut versuchen',
+  'calls.incoming': 'Eingehend',
+  'calls.outgoing': 'Ausgehend',
+  'calls.missed': 'Verpasst',
+  'calls.openChat': 'Chat öffnen',
+  'calls.groupCall': 'Gruppenanruf',
 };
 
 const pt: Dictionary = {
@@ -827,6 +1019,30 @@ const pt: Dictionary = {
   'calls.close': 'Fechar',
   'calls.unknownPeer': 'Usuário do Gocha',
   'calls.micUnavailable': 'Microfone desligado: permita nos Ajustes para ser ouvido',
+  'calls.groupCallInProgress': 'Chamada em andamento',
+  'calls.join': 'Entrar',
+  'calls.inCallCount': '{count} na chamada',
+  'calls.incomingGroupVoice': 'Chamada de voz em grupo recebida',
+  'calls.incomingGroupVideo': 'Videochamada em grupo recebida',
+  'calls.participants': 'Participantes',
+  'calls.you': 'Você',
+  'calls.stateInCall': 'Na chamada',
+  'calls.stateRinging': 'Tocando',
+  'calls.stateNotInCall': 'Fora da chamada',
+  'calls.muted': 'Silenciado',
+  'calls.audioOnly': 'Vídeo pausado: conexão fraca',
+  'calls.outcomeLeft': 'Você saiu da chamada',
+  'calls.outcomeTooLarge': 'Pessoas demais para esta chamada',
+  'calls.nextPage': 'Próxima página',
+  'calls.previousPage': 'Página anterior',
+  'calls.historyEmpty': 'Nenhuma chamada ainda',
+  'calls.historyFailed': 'Não foi possível carregar suas chamadas',
+  'calls.retry': 'Tentar de novo',
+  'calls.incoming': 'Recebida',
+  'calls.outgoing': 'Feita',
+  'calls.missed': 'Perdida',
+  'calls.openChat': 'Abrir conversa',
+  'calls.groupCall': 'Chamada em grupo',
 };
 
 const DICTIONARIES: Partial<Record<AppLanguageCode, Dictionary>> = {

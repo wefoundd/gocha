@@ -1,22 +1,24 @@
 import { View } from 'react-native';
 
-import { isCallableChat, useCalls } from '../../calls/CallProvider';
+import { isCallableChat, isCallableGroup, useCalls } from '../../calls/CallProvider';
 import type { ChatRecord } from '../../chat/types';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { IconButton } from '../ui';
 
 /**
- * Voice and video call buttons for a 1:1 chat header. Nothing renders while
- * calls are switched off (`calls.enabled` in /api/meta), for groups, lists,
- * the assistant, or a blocked chat.
+ * Voice and video call buttons for a 1:1 or group chat header. Nothing renders
+ * while calls are switched off (`calls.enabled` in /api/meta), for lists, the
+ * assistant, or a blocked chat. In a group with a call going on, starting one
+ * joins it (the server answers `CALL_IN_PROGRESS`).
  */
 export function ChatCallButtons({ chat }: { chat: ChatRecord }) {
   const calls = useCalls();
   const { t } = useLanguage();
-  if (!calls.state.enabled || !isCallableChat(chat)) {
+  const group = isCallableGroup(chat);
+  if (!calls.state.enabled || !(group || isCallableChat(chat))) {
     return null;
   }
-  const start = (kind: 'audio' | 'video') => calls.start(Number(chat.id), kind, chat.name);
+  const start = (kind: 'audio' | 'video') => calls.start(Number(chat.id), kind, chat.name, group);
   return (
     <View style={{ flexDirection: 'row' }}>
       <IconButton
