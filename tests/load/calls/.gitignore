@@ -1,0 +1,4 @@
+node_modules/
+# Run state (tokens, generated secret) and raw results stay out of git.
+.state/
+out/
