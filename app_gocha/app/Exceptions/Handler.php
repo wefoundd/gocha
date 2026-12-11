@@ -6,13 +6,14 @@ use App\Support\CorrelationId;
 use App\Exceptions\GroupPostException;
 use App\Exceptions\BusinessChatException;
 use Illuminate\Auth\AuthenticationException;
-use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Exceptions\Handler as ExceptionHandler;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Session\TokenMismatchException;
 use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
 use Throwable;
 
@@ -165,10 +166,12 @@ class Handler extends ExceptionHandler
             ], 429, ['Retry-After' => (string) $retryAfter]);
         }
 
-        // A missing route-bound model or firstOrFail() is a 404, not a server fault.
-        $status = $e instanceof ModelNotFoundException
-            ? 404
-            : (method_exists($e, 'getStatusCode') ? $e->getStatusCode() : 500);
+        // A route-model-binding miss or firstOrFail() is a 404, not a server fault.
+        if ($e instanceof ModelNotFoundException) {
+            $e = new NotFoundHttpException('Not found.', $e);
+        }
+
+        $status = method_exists($e, 'getStatusCode') ? $e->getStatusCode() : 500;
         $code = match ($status) {
             401 => 'UNAUTHENTICATED',
             403 => 'FORBIDDEN',
@@ -180,7 +183,7 @@ class Handler extends ExceptionHandler
 
         $message = match ($status) {
             401 => 'Sign in required.',
-            404 => $e instanceof ModelNotFoundException
+            404 => $e->getPrevious() instanceof ModelNotFoundException
                 ? 'That item could not be found.'
                 : 'The requested API route was not found.',
             429 => 'Too many requests. Wait and try again.',

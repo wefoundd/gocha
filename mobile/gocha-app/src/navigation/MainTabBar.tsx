@@ -80,6 +80,7 @@ export function MainTabBar({ state, descriptors, navigation }: BottomTabBarProps
         return (
           <Pressable
             key={route.key}
+            testID={`tab-${route.name}`}
             accessibilityRole="button"
             accessibilityState={isFocused ? { selected: true } : {}}
             accessibilityLabel={options.tabBarAccessibilityLabel}

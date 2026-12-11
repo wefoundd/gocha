@@ -48,6 +48,8 @@ export type SettingsStackParamList = {
   MyBusinessListings: { tab?: 'live' | 'drafts' | 'pending' } | undefined;
   BusinessListingForm: { listingId?: number } | undefined;
   BusinessVerification: { listingId: number };
+  /** Owner's catalog editor (3-09). */
+  BusinessCatalog: { listingId: number };
   AdminReview: undefined;
   UsernameSettings: undefined;
   LanguageSettings: undefined;

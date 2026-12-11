@@ -1,21 +1,52 @@
 {
-  "capturedAt": "2026-09-16T13:53:26.528Z",
-  "routes": [
+  "capturedAt": "2026-12-11T16:09:36.103Z",
+  "source": "Local web build + local API seeded by StoreScreenshotSeeder (fictional demo data), light mode, en-US",
+  "devices": [
+    {
+      "id": "google-play-phone",
+      "dir": "store/google-play/screenshots/phone",
+      "size": "1080x1920"
+    },
+    {
+      "id": "iphone-6.3",
+      "dir": "store/apple-app-store/screenshots/iphone-6.3",
+      "size": "1206x2622"
+    },
+    {
+      "id": "iphone-6.7",
+      "dir": "store/apple-app-store/screenshots/iphone-6.7",
+      "size": "1290x2796"
+    },
+    {
+      "id": "iphone-6.9",
+      "dir": "store/apple-app-store/screenshots/iphone-6.9",
+      "size": "1320x2868"
+    }
+  ],
+  "screens": [
     {
       "name": "01-chats",
-      "path": "/ChatsTab/ChatsList"
+      "title": "Chat list"
     },
     {
-      "name": "02-catch-up",
-      "path": "/CatchUpTab"
+      "name": "02-group-posts",
+      "title": "Group chat with giveaway, poll and ride cards"
     },
     {
-      "name": "03-discover",
-      "path": "/DiscoverTab"
+      "name": "03-catch-up",
+      "title": "Catch Up"
     },
     {
-      "name": "04-settings",
-      "path": "/SettingsTab"
+      "name": "04-discover",
+      "title": "Discover, Around Me"
+    },
+    {
+      "name": "05-status",
+      "title": "Status viewer"
+    },
+    {
+      "name": "06-profile-card",
+      "title": "Profile card (shared link page)"
     }
   ]
 }

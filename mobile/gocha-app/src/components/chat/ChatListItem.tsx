@@ -4,17 +4,12 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { Avatar } from '../app/Avatar';
 import { Badge } from '../ui/Badge';
 import { StatusRing } from '../status/StatusRing';
-import { chatListAvatarBadge } from '../../chat/chatListPresentation';
+import { chatListAvatarBadge, chatListDateLabel } from '../../chat/chatListPresentation';
 import type { ChatRecord } from '../../chat/types';
 import { useChat } from '../../chat/ChatContext';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { statusRingTone } from '../../status/statusLogic';
 import { useGochaTheme } from '../../theme';
-import { formatActivityLabel } from '../../utils/formatDateTime';
-
-function formatDraftDateLabel(timestamp: number): string {
-  return formatActivityLabel(timestamp);
-}
 
 type Props = {
   chat: ChatRecord;
@@ -45,8 +40,7 @@ export function ChatListItem({
   const draftText = getChatDraft(chat.id).trim();
   const draftUpdatedAt = getChatDraftUpdatedAt(chat.id);
   const hasDraft = draftText.length > 0;
-  const dateLabel =
-    hasDraft && draftUpdatedAt ? formatDraftDateLabel(draftUpdatedAt) : chat.dateLabel;
+  const dateLabel = chatListDateLabel(chat, hasDraft ? draftUpdatedAt : null);
   const unread = chat.unreadCount > 0 || Boolean(chat.markedUnread);
 
   const chatLabels = preferences.labelsEnabled

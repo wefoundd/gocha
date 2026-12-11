@@ -95,12 +95,8 @@ EOF
 square_icon "$LOGO" "$STORE/google-play/graphics/icon-512.png" 512
 square_icon "$LOGO" "$STORE/apple-app-store/graphics/app-icon-1024.png" 1024
 
-IM -size 1024x500 \
-  "xc:#0B0820" \
-  "$LOGO" -resize 360x360 -gravity west -geometry +72+70 -composite \
-  -font DejaVu-Sans-Bold -pointsize 72 -fill white -gravity west -annotate +470+190 'Gocha' \
-  -font DejaVu-Sans -pointsize 34 -fill '#B8B2FF' -gravity west -annotate +470+290 'Connect. Catch up. Discover.' \
-  "$STORE/google-play/graphics/feature-graphic.png"
+# The Play feature graphic (1024x500, brand blue) is drawn by
+# scripts/capture-store-screenshots.mjs, so it uses the same fonts as the app.
 
 declare -A IOS_ICONS=(
   [Icon-40.png]=40

@@ -114,6 +114,9 @@ class BusinessListingService
 
     public function delete(BusinessListing $listing): void
     {
+        // Catalog rows go with the database cascade; their photos do not.
+        app(CatalogService::class)->deletePhotosFor($listing);
+
         foreach (['cover_photo_path', 'logo_photo_path'] as $column) {
             if ($listing->{$column}) {
                 Storage::disk('public')->delete($listing->{$column});

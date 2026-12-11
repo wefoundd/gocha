@@ -8,6 +8,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { ApiError, fetchPublicBusiness, type PublicBusinessListing } from '../../api/client';
 import { useChat } from '../../chat/ChatContext';
 import { ScreenContainer } from '../../components/app/ScreenContainer';
+import { BusinessCatalogSection } from '../../components/business/BusinessCatalogSection';
 import { SettingsGroup } from '../../components/app/SettingsGroup';
 import { Avatar, Banner, Button, EmptyState, ListRow, ScreenHeader, SkeletonRow } from '../../components/ui';
 import { isolate } from '../../components/ui/structuredCardModel';
@@ -191,6 +192,9 @@ export function BusinessDetailScreen() {
             </Text>
           </SettingsGroup>
         ) : null}
+
+        {/* 3-09: the real catalog; draws nothing until the business has one. */}
+        <BusinessCatalogSection business={listing.slug} />
 
         <SettingsGroup>
           {category ? (
