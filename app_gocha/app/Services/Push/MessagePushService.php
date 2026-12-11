@@ -418,6 +418,7 @@ class MessagePushService
             $label = match ($type) {
                 MessageType::OFFER => 'Offer',
                 MessageType::POLL => 'Poll',
+                MessageType::RIDE => 'Ride',
                 default => 'Event',
             };
 

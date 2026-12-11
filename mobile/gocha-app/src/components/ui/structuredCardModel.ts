@@ -10,7 +10,7 @@ import type { IconName } from './internal';
 export const SUPPORTED_CARD_VERSION = 1;
 
 /** Card types this build can act on. Others get the read-only fallback. */
-export const KNOWN_CARD_TYPES: readonly string[] = ['offer', 'poll', 'rsvp'];
+export const KNOWN_CARD_TYPES: readonly string[] = ['offer', 'poll', 'rsvp', 'ride'];
 
 export type CardText = {
   /** i18n key the app resolves; null for user content. */

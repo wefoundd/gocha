@@ -14,6 +14,9 @@ final class MessageType
 
     public const RSVP = 'rsvp';
 
+    /** A community ride (2-06): origin, destination, date, time and seats; no payment. */
+    public const RIDE = 'ride';
+
     public const IMAGE = 'image';
 
     public const VOICE = 'voice';
@@ -28,14 +31,14 @@ final class MessageType
     {
         return [
             self::TEXT, self::EMOJI, self::IMAGE, self::VOICE, self::FILE,
-            self::OFFER, self::POLL, self::RSVP, self::CALL,
+            self::OFFER, self::POLL, self::RSVP, self::RIDE, self::CALL,
         ];
     }
 
     /** @return list<string> */
     public static function interactive(): array
     {
-        return [self::OFFER, self::POLL, self::RSVP];
+        return [self::OFFER, self::POLL, self::RSVP, self::RIDE];
     }
 
     public static function isInteractive(string $type): bool

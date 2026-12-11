@@ -131,7 +131,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 - **Calls** (1B-02): `calls` (conversation, initiator, kind `audio|video`, state, end_reason, room_name, started/answered/ended_at) and `call_participants` (state, reason, accepted_device, joined/left_at, provider_session_id and provider_left_at for the reconnect grace). Since 1B-07 `calls.e2ee` (fixed at creation) and `calls.e2ee_key` (the media key, `encrypted` cast, hidden, NULL once the call is over). Two nullable unique columns enforce the rules in the database: `calls.active_conversation_id` (one live call per conversation) and `call_participants.active_user_id` (one call per user at a time).
 
 ### Message system
-- **Types** (`MessageType`): `text`, `emoji`, `image`, `voice`, `file`, `offer`, `poll`, `rsvp`, and `call` (a call-log entry only the server writes; payload adds `call{}` and a plain `text` label). The interactive ones are offer, poll and rsvp, and they are **group only** (`GROUP_ONLY` error in a DM).
+- **Types** (`MessageType`): `text`, `emoji`, `image`, `voice`, `file`, `offer`, `poll`, `rsvp`, `ride`, and `call` (a call-log entry only the server writes; payload adds `call{}` and a plain `text` label). The interactive ones are offer, poll, rsvp and ride, and they are **group only** (`GROUP_ONLY` error in a DM).
 - **Sending** (`sendMessage`):
   - Interactive types go to `GroupPostService::create`.
   - Images go to `ChatMediaMessageService` (`metadata.mediaPath` on the private disk).
@@ -147,12 +147,13 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - One transaction updates the conversation's last message and bumps the other participants' `unread_count`. Blocked users and broadcasts are skipped.
   - Broadcast sends are owner only, and `BroadcastDeliveryService` copies each message into every recipient's DM.
 - **Interactive actions:**
-  - `POST .../act` accepts `claim|unclaim|taken|release|vote|close`.
+  - `POST .../act` accepts `claim|unclaim|taken|release|vote|close|join|leave`.
   - Every change must go through `GroupPostService::act`, which takes a row lock and runs `syncOfferStatus`.
   - Offer status (`available|taken`) and quantity live in `metadata.offer`.
   - Polls support `vote|multi` and an anonymous option. RSVP choices are `going|maybe|cant`.
+  - **Ride (2-06, community ride, no payment):** create with `origin`, `destination` (required, max 120), `date` (`Y-m-d`, not before yesterday), `time` (`H:i`), `seats` (1 to `GroupPostService::RIDE_MAX_SEATS` = 8, the poster not counted). Stored in `metadata.ride`; body `origin → destination`; chat list / push preview "Ride: ...". Riders are `message_responses` rows with choice `rider`. `join` ("I'm in") counts riders under the row lock, so seats never oversell (409 `RIDE_FULL`); a rider's repeat join is a no-op; the poster cannot join (422 `OWN_RIDE`). `leave` when not on it is 409 `NOT_JOINED`. `close` is poster only; a closed ride refuses join, leave and a second close (409 `CLOSED`). `post.ride` carries seats, seatsTaken, seatsLeft, full, closed, riders, myJoined, canJoin, canLeave, canClose. Card: `RideCardPresenter`. Tests: `RidePostTest`. No composer yet (2-07).
   - The payload exposes `message.post` with viewer flags (`canClaim`, `canClose`, `canUnclaim`). These fields are pinned for shipped builds (`StructuredCardTest`).
-  - **Structured card (2-02, `docs/design/structured-card.md`):** offer, poll and rsvp messages also carry `message.card`, slots resolved per viewer (`media`, `title`, `body`, `rows`, `choices`, `primaryAction`/`secondaryAction` with `labelKey` + English `label`, `statusBadge`, `footnote`, `compact`, `version`). One presenter per type in `app/Services/Chat/Cards/`, registered in `StructuredCardFactory`, reading the same `post` flags. Additive; actions still go only through `act`.
+  - **Structured card (2-02, `docs/design/structured-card.md`):** offer, poll, rsvp and ride messages also carry `message.card`, slots resolved per viewer (`media`, `title`, `body`, `rows`, `choices`, `primaryAction`/`secondaryAction` with `labelKey` + English `label`, `statusBadge`, `footnote`, `compact`, `version`). One presenter per type in `app/Services/Chat/Cards/`, registered in `StructuredCardFactory`, reading the same `post` flags. Additive; actions still go only through `act`.
   - **Stale taps (2-05):** `act` refuses `release` unless the offer is taken (409 `NOT_TAKEN`) and `taken` unless it is available (409 `ALREADY_TAKEN`). An offer saved without `status` counts as taken when claims >= quantity. `vote` takes an optional `selected` (true/false = the intended state, a mismatch is a no-op); without it a vote toggles as shipped apps expect. Pinned in `GroupPostStaleTapTest`.
 - **Message payload** (`toMessagePayload`): id (string), type, text, originalText, isTranslated, sourceLanguage, sentAt, senderUserId, senderName, isOutgoing, status (`sent|delivered|read`), post, card (interactive types only), plus mediaUrl, fileName and mimeType for image, voice and file. Voice and file add `fileSize` (bytes) and voice adds `durationSec` and `transcript` (2-08: `{status, text, originalText, isTranslated, language}` or null; text only for viewers allowed to see it). Built in `MessagePayloadFactory`.
 - **Receipts:**
@@ -355,7 +356,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 - **Native permissions** (1A-12, 1A-13, 1A-22, 1B-05): iOS `NSCameraUsageDescription`, `NSMicrophoneUsageDescription`, `NSPhotoLibraryUsageDescription`. Android: `INTERNET`, `RECORD_AUDIO`, and for calls `CAMERA`, `MODIFY_AUDIO_SETTINGS`, `BLUETOOTH_CONNECT`, `ACCESS_NETWORK_STATE`, `VIBRATE` (photos still use the system camera app); no storage permissions; the biometric permissions `react-native-keychain` merges in are removed. Update `PrivacyInfo.xcprivacy` and the store sheets when you add one.
 
 ### Chat UI
-- **Message types:** `src/chat/types.ts` (`text|image|video|voice|sticker|emoji|file|offer|poll|rsvp|call`). `call` is mapped only when the payload has `call{}`; otherwise it falls back to a text bubble.
+- **Message types:** `src/chat/types.ts` (`text|image|video|voice|sticker|emoji|file|offer|poll|rsvp|ride|call`). `call` is mapped only when the payload has `call{}`; otherwise it falls back to a text bubble.
 - **Rendering:** `components/chat/MessageBubble.tsx` switches on the type.
 - **Group posts:** drawn by the structured card since 2-05. `GroupPostCards.tsx` (OfferCard, PollCard, RsvpCard) is only the fallback for a post with no `card` (cached from a server older than 2-02). Created with `GroupPostComposer.tsx` (unchanged).
 - **Structured card (2-02, 2-05):** `components/ui/StructuredCard.tsx` draws only from `message.card` (parsed in `structuredCardModel.ts`, words in `i18n/cardStrings.ts`); unknown `card.type` or a newer `card.version` shows title + rows + "Update Gocha to respond". `MessageBubble` draws every message with a `card` through it. Taps go through `actionRequest` / `choiceRequest` (a choice sends `selected` = the opposite of what it showed); no optimistic UI: the pressed control shows a spinner and the new card comes from the `act` answer and `message.updated`. A refused tap rereads the chat.
@@ -391,6 +392,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 | Voice-note transcripts (2-08) | Built, off (`GOCHA_TRANSCRIPTION_ENABLED=false`). "Transcribing…" then a collapsible "Show transcript" under the player (`components/chat/VoiceTranscriptView.tsx`, state mapping `src/chat/voiceTranscript.ts`), translated when the viewer reads another language. Never run against the real OpenAI API |
 | Chat media URLs | Signed and short-lived (1A-16); existing files move to the private disk only after `gocha:media-make-private` runs on the server |
 | Offer, poll and RSVP group posts | Real |
+| Community ride group post (2-06) | Real on the server and drawn by the structured card; no composer until 2-07 |
 | Catch Up | Real |
 | Gocha AI chat | Real, stateless |
 | "Order assistant" chat | Mock (`chat/orderAssistant.ts`, `seedData.ts`) |

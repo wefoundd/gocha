@@ -1198,6 +1198,7 @@ export type ConversationMessageRecord = {
     offer?: import('../chat/types').OfferPost;
     poll?: import('../chat/types').PollPost;
     rsvp?: import('../chat/types').RsvpPost;
+    ride?: import('../chat/types').RidePost;
   };
   /** Interactive types: the structured card (2-02). Read it with `parseStructuredCard`. */
   card?: unknown;
