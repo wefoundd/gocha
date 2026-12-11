@@ -43,6 +43,9 @@ export const API_PATHS = {
   businessesMine: '/api/businesses/mine',
   businessesImportGoogle: '/api/businesses/import-google',
   businessesIndustries: '/api/businesses/industries',
+  /** The signed-in customer's own orders and reservations (3-10, 3-12). */
+  myOrders: '/api/orders',
+  myReservations: '/api/reservations',
   verificationsMine: '/api/verifications/mine',
   verificationUser: '/api/verifications/user',
   verificationBusiness: (listingId: number) => `/api/verifications/business/${listingId}`,

@@ -52,6 +52,12 @@ export type SettingsStackParamList = {
   BusinessCatalog: { listingId: number };
   /** Owner's photo manager (3-07). */
   BusinessPhotos: { listingId: number };
+  /** Owner's orders and reservations (3-12). */
+  BusinessOrders: { listingId: number; tab?: 'orders' | 'reservations' };
+  /** The signed-in customer's own orders and reservations (3-12). */
+  OrderHistory: undefined;
+  /** One order or reservation; `listingId` = the owner's view of that business. */
+  OrderDetail: { kind: 'order' | 'reservation'; id: number; listingId?: number };
   AdminReview: undefined;
   UsernameSettings: undefined;
   LanguageSettings: undefined;
