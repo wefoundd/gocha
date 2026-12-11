@@ -2,6 +2,7 @@
 
 use App\Admin\AdminPermission as P;
 use App\Http\Controllers\Admin\AccountController;
+use App\Http\Controllers\Admin\AiCostController;
 use App\Http\Controllers\Admin\AuditLogController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\LoginController;
@@ -38,6 +39,10 @@ Route::middleware('admin.panel')->group(function () {
     });
 
     Route::get('audit', [AuditLogController::class, 'index'])->middleware('admin.can:'.P::AUDIT_VIEW)->name('audit');
+
+    // AI cost page (4-01, docs/design/ai-pipeline.md): read-only, plus one audited action.
+    Route::get('ai', [AiCostController::class, 'index'])->middleware('admin.can:'.P::AI_VIEW)->name('ai');
+    Route::post('ai/breaker/reset', [AiCostController::class, 'resetBreaker'])->middleware('admin.can:'.P::AI_MANAGE)->name('ai.breaker.reset');
 
     // 3-17 adds its pages here: see "How to add a page" in docs/design/admin.md.
 });

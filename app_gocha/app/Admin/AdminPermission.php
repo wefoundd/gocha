@@ -42,6 +42,12 @@ final class AdminPermission
 
     public const AUDIT_VIEW = 'audit.view';
 
+    /** AI cost page: usage, budgets, circuit breaker, queue depth (4-01). */
+    public const AI_VIEW = 'ai.view';
+
+    /** Close the AI circuit breaker by hand. */
+    public const AI_MANAGE = 'ai.manage';
+
     public const ROLE_ADMIN = 'admin';
 
     public const ROLE_SUPPORT = 'support';
@@ -66,6 +72,8 @@ final class AdminPermission
             self::ORDERS_VIEW,
             self::PAYOUTS_VIEW,
             self::AUDIT_VIEW,
+            self::AI_VIEW,
+            self::AI_MANAGE,
         ],
         // Support works on reports and users only.
         self::ROLE_SUPPORT => [

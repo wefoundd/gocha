@@ -390,6 +390,134 @@ return [
         'client_poll_seconds' => 60,
     ],
 
+    // AI pipeline (4-01, docs/design/ai-pipeline.md). Off unless turned on.
+    // New message -> one debounced job per conversation on the `ai` queue ->
+    // AiGate (consent, circuit breaker, budgets) -> consumers. Money is in
+    // integer micro-units: 1 000 000 = 1 US dollar.
+    'ai_pipeline' => [
+        'enabled' => (bool) env('GOCHA_AI_PIPELINE_ENABLED', false),
+        // Own queue and worker (`gocha-ai`), so model calls never hold back push
+        // and broadcasts (default) or the website reader.
+        'queue' => 'ai',
+        // Message types that start work. Not: emoji, call, order, reservation.
+        'trigger_types' => ['text', 'image', 'voice', 'file', 'offer', 'poll', 'rsvp', 'ride'],
+        // One pending job per conversation: the first message starts the window,
+        // later ones ride along. Seconds.
+        'debounce' => [
+            'direct_seconds' => 20,
+            'group_seconds' => 60,
+            // A conversation with this many messages inside busy_window_seconds waits longer.
+            'busy_messages' => 30,
+            'busy_window_seconds' => 300,
+            'busy_seconds' => 180,
+        ],
+        'job' => [
+            // Paid calls per job; the rest is picked up by a follow-up job.
+            'max_calls' => 12,
+            // No new call starts after this many seconds (job timeout 85, retry_after 90).
+            'max_seconds' => 50,
+        ],
+        // Jobs waiting on the `ai` queue. At soft only features with priority
+        // high or above run; at hard nothing is queued (the sweep catches up).
+        'backpressure' => [
+            'soft_depth' => (int) env('GOCHA_AI_QUEUE_SOFT_DEPTH', 200),
+            'hard_depth' => (int) env('GOCHA_AI_QUEUE_HARD_DEPTH', 1000),
+        ],
+        // START VALUES, not approved by the client. Set them from one week of
+        // measured traffic (docs/PLAN.md Phase 4 release gate).
+        'budgets' => [
+            'user_daily_micros' => (int) env('GOCHA_AI_BUDGET_USER_DAILY_MICROS', 50_000),
+            'global_daily_micros' => (int) env('GOCHA_AI_BUDGET_GLOBAL_DAILY_MICROS', 5_000_000),
+            'global_monthly_micros' => (int) env('GOCHA_AI_BUDGET_GLOBAL_MONTHLY_MICROS', 100_000_000),
+            // From this share of the global daily budget every call uses the cheap tier.
+            'saver_percent' => 80,
+            // Email once when the global daily budget passes this share.
+            'warn_percent' => 80,
+        ],
+        // priority: low < normal < high < interactive (degrade order, lowest first).
+        // ceiling_percent: the share of the global budgets this feature may spend into.
+        // estimate_micros: taken before a call, corrected to the real cost after it.
+        // Only catch_up has a consumer today; the others are reserved for 4-03..4-07.
+        'features' => [
+            'catch_up' => [
+                'priority' => 'high',
+                'tier' => 'cheap',
+                'ceiling_percent' => 95,
+                'daily_micros' => (int) env('GOCHA_AI_BUDGET_CATCH_UP_DAILY_MICROS', 3_000_000),
+                'estimate_micros' => 800,
+                'max_output_tokens' => 400,
+            ],
+            'retrieval_index' => [
+                'priority' => 'normal',
+                'tier' => 'cheap',
+                'ceiling_percent' => 90,
+                'daily_micros' => (int) env('GOCHA_AI_BUDGET_RETRIEVAL_DAILY_MICROS', 1_000_000),
+                'estimate_micros' => 100,
+                'max_output_tokens' => 0,
+            ],
+            'attention' => [
+                'priority' => 'normal',
+                'tier' => 'cheap',
+                'ceiling_percent' => 90,
+                'daily_micros' => (int) env('GOCHA_AI_BUDGET_ATTENTION_DAILY_MICROS', 1_000_000),
+                'estimate_micros' => 600,
+                'max_output_tokens' => 300,
+            ],
+            'suggested_replies' => [
+                'priority' => 'low',
+                'tier' => 'cheap',
+                'ceiling_percent' => 80,
+                'daily_micros' => (int) env('GOCHA_AI_BUDGET_REPLIES_DAILY_MICROS', 500_000),
+                'estimate_micros' => 500,
+                'max_output_tokens' => 200,
+            ],
+            'assistant_chat' => [
+                'priority' => 'interactive',
+                'tier' => 'cheap',
+                'ceiling_percent' => 100,
+                'daily_micros' => (int) env('GOCHA_AI_BUDGET_ASSISTANT_DAILY_MICROS', 2_000_000),
+                'estimate_micros' => 1_000,
+                'max_output_tokens' => 600,
+            ],
+        ],
+        // Feature class => handler. Each handler calls OpenAI only through AiGate::run.
+        'consumers' => [
+            'catch_up' => \App\Services\Ai\Pipeline\Consumers\CatchUpConsumer::class,
+        ],
+        // Model per tier. The cheap tier is the default for every feature.
+        'tiers' => [
+            'cheap' => env('GOCHA_AI_MODEL_CHEAP', env('OPENAI_CATCH_UP_MODEL', 'gpt-4o-mini')),
+            'standard' => env('GOCHA_AI_MODEL_STANDARD', 'gpt-6-luna'),
+            'premium' => env('GOCHA_AI_MODEL_PREMIUM', 'gpt-6.1-terra'),
+        ],
+        // Micro-dollars per 1000 tokens [input, output]. CHECK AGAINST THE
+        // PROVIDER'S PRICE PAGE before turning the pipeline on: these are start
+        // values. A model missing here is charged at default_price (set high on purpose).
+        'prices' => [
+            'gpt-4o-mini' => [150, 600],
+        ],
+        'default_price' => [5_000, 15_000],
+        // Circuit breaker around every OpenAI call while the pipeline is on.
+        'breaker' => [
+            'window_seconds' => 300,
+            // Fewer finished calls than this in the window never trip it.
+            'min_calls' => 10,
+            'failure_percent' => 50,
+            // A chat call slower than this counts as slow.
+            'slow_ms' => 12_000,
+            'slow_percent' => 60,
+            // First pause; doubles on each failed probe up to the maximum.
+            'open_seconds' => 120,
+            'max_open_seconds' => 900,
+            // One probe call is let through per this many seconds while half-open.
+            'probe_seconds' => 60,
+        ],
+        // Catch Up fed by the pipeline: a brief younger than this is left for later.
+        'catch_up' => [
+            'min_refresh_seconds' => 120,
+        ],
+    ],
+
     'alerts' => [
         'to' => env('GOCHA_ALERT_EMAIL', 'nate@wefoundd.com'),
     ],

@@ -43,6 +43,11 @@
         .codes { columns: 2; list-style: none; padding: 0; font-size: 16px; }
         .filters { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0 12px; align-items: end; }
         .pager { display: flex; justify-content: space-between; margin-top: 14px; }
+        .num { text-align: right; font-variant-numeric: tabular-nums; }
+        .tag.bad { background: #fdecee; color: var(--danger); }
+        .tag.good { background: #e8f6ee; color: var(--ok); }
+        .inline { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+        .inline input[type=text] { width: 160px; }
         .tag { display: inline-block; padding: 1px 8px; border-radius: 99px; background: #eeeef6; font-size: 12px; }
     </style>
 </head>

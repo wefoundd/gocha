@@ -26,6 +26,8 @@ class AdminRolesTest extends TestCase
         P::ORDERS_VIEW,
         P::PAYOUTS_VIEW,
         P::AUDIT_VIEW,
+        P::AI_VIEW,
+        P::AI_MANAGE,
     ];
 
     protected function setUp(): void

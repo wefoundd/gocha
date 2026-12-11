@@ -11,6 +11,10 @@ use App\Models\User;
 use App\Services\Ai\MeteredOpenAiClient;
 use App\Services\Ai\OpenAiBudgetExceededException;
 use App\Services\Ai\OpenAiCircuitOpenException;
+use App\Services\Ai\Pipeline\AiFeature;
+use App\Services\Ai\Pipeline\AiGate;
+use App\Services\Ai\Pipeline\AiRefusedException;
+use App\Services\Ai\Pipeline\AiReservation;
 use App\Services\Alerts\SuperAdminAlerter;
 use App\Support\MessagePreview;
 use App\Support\MessageType;
@@ -20,11 +24,36 @@ use Throwable;
 
 class CatchUpBriefGenerator
 {
+    /** A brief was written (one paid call). */
+    public const WRITTEN = 'written';
+
+    /** Nothing to do: no consent, no messages, or the brief is already current. */
+    public const SKIPPED = 'skipped';
+
+    /** The brief is stale but was refreshed a moment ago (pipeline only). */
+    public const TOO_SOON = 'too_soon';
+
     public function __construct(
         private MeteredOpenAiClient $openAi,
         private CatchUpBriefValidator $validator,
         private SuperAdminAlerter $alerts,
+        private AiGate $gate,
     ) {
+    }
+
+    /**
+     * Refresh one person's brief of one conversation. Used by the AI pipeline
+     * (docs/design/ai-pipeline.md) right after new messages; the sweep below
+     * does the same for everyone every five minutes.
+     *
+     * @param  int  $minRefreshSeconds  leave a brief younger than this alone (0 = always refresh)
+     * @return self::WRITTEN|self::SKIPPED|self::TOO_SOON
+     *
+     * @throws AiRefusedException when the pipeline's gate refuses the call
+     */
+    public function refreshParticipant(ConversationParticipant $participant, string $correlationId, int $minRefreshSeconds = 0): string
+    {
+        return $this->refresh($participant, $correlationId, $minRefreshSeconds);
     }
 
     public function generate(string $correlationId): int
@@ -82,6 +111,16 @@ class CatchUpBriefGenerator
                         'reason' => $e->getMessage(),
                     ]);
                     break;
+                } catch (AiRefusedException $e) {
+                    // Pipeline on: the gate refused. One person's own limit does not stop the others.
+                    if (! $e->stopsEveryone()) {
+                        continue;
+                    }
+                    Log::warning('gocha.catch_up.stopped', [
+                        'correlation_id' => $correlationId,
+                        'reason' => $e->reason,
+                    ]);
+                    break;
                 } catch (Throwable $e) {
                     $failures++;
                     Log::warning('gocha.catch_up.brief_failed', [
@@ -113,19 +152,24 @@ class CatchUpBriefGenerator
 
     private function refreshBrief(ConversationParticipant $participant, string $correlationId): bool
     {
+        return $this->refresh($participant, $correlationId, 0) === self::WRITTEN;
+    }
+
+    private function refresh(ConversationParticipant $participant, string $correlationId, int $minRefreshSeconds): string
+    {
         $user = User::query()->find($participant->user_id);
         $conversation = Conversation::query()
             ->with('participants')
             ->find($participant->conversation_id);
 
         if (! $user || ! $conversation) {
-            return false;
+            return self::SKIPPED;
         }
 
         // Summaries send chat text to OpenAI, so they need the reader's opt-in
         // and only include messages from senders who opted in (guideline 5.1.2).
         if (! $user->allowsAiProcessing()) {
-            return false;
+            return self::SKIPPED;
         }
 
         $limit = (int) config('gocha.catch_up.max_messages_per_conversation', 20);
@@ -141,7 +185,7 @@ class CatchUpBriefGenerator
             ->values();
 
         if ($messages->isEmpty()) {
-            return false;
+            return self::SKIPPED;
         }
 
         /** @var Message $latest */
@@ -152,11 +196,16 @@ class CatchUpBriefGenerator
             ->first();
 
         if ($existing && (int) $existing->source_message_id === (int) $latest->id) {
-            return false;
+            return self::SKIPPED;
+        }
+
+        if ($minRefreshSeconds > 0 && $existing?->generated_at
+            && $existing->generated_at->gt(now()->subSeconds($minRefreshSeconds))) {
+            return self::TOO_SOON;
         }
 
         $transcript = $this->assembleTranscript($messages, $user);
-        $decoded = $this->openAi->chatJson([
+        $decoded = $this->summarize($user, (int) $conversation->id, [
             [
                 'role' => 'system',
                 'content' => $this->systemPrompt(),
@@ -165,7 +214,7 @@ class CatchUpBriefGenerator
                 'role' => 'user',
                 'content' => $transcript,
             ],
-        ], $correlationId, 'catch-up-summarize');
+        ], $correlationId);
 
         $validated = $this->validator->validate($decoded);
 
@@ -194,7 +243,31 @@ class CatchUpBriefGenerator
             'priority' => $validated['priority'],
         ]);
 
-        return true;
+        return self::WRITTEN;
+    }
+
+    /**
+     * The one model call of a brief. Pipeline flag off: the shipped path
+     * (hourly call budget of MeteredOpenAiClient). Flag on: through AiGate, so
+     * consent, the circuit breaker, the money budgets and the ledger apply to
+     * the sweep and to the event-driven jobs alike.
+     *
+     * @param  array<int, array{role: string, content: string}>  $prompt
+     * @return array<string, mixed>
+     */
+    private function summarize(User $user, int $conversationId, array $prompt, string $correlationId): array
+    {
+        if (! $this->gate->enabled()) {
+            return $this->openAi->chatJson($prompt, $correlationId, 'catch-up-summarize');
+        }
+
+        return $this->gate->run(
+            AiFeature::CATCH_UP,
+            $user,
+            fn (AiReservation $reservation) => $this->openAi->chatJsonFor($reservation, $prompt, 'catch-up-summarize'),
+            $conversationId,
+            $correlationId,
+        )->json;
     }
 
     /**
