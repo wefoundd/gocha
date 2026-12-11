@@ -20,14 +20,14 @@ export function chatListAvatarBadge(
  * timestamp keeps the label it was mapped with.
  */
 export function chatListDateLabel(
-  chat: Pick<ChatRecord, 'lastActivityAt' | 'dateLabel' | 'isOrderAssistant'>,
+  chat: Pick<ChatRecord, 'lastActivityAt' | 'dateLabel' | 'isGochaAi'>,
   draftUpdatedAt?: number | null,
   now: number = Date.now(),
 ): string {
   if (draftUpdatedAt) {
     return formatActivityLabel(draftUpdatedAt, now);
   }
-  if (chat.isOrderAssistant) {
+  if (chat.isGochaAi) {
     return chat.dateLabel;
   }
   if (Number.isFinite(chat.lastActivityAt) && chat.lastActivityAt > 0) {

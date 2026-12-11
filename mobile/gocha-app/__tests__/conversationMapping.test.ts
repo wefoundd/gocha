@@ -1,5 +1,5 @@
 import { mapConversationRecord, mergeConversationLists } from '../src/chat/conversationApi';
-import { createOrderAssistantChat } from '../src/chat/seedData';
+import { createGochaAiChat } from '../src/chat/gochaAiChat';
 import type { ConversationRecord } from '../src/api/client';
 import type { ChatRecord } from '../src/chat/types';
 
@@ -118,7 +118,7 @@ describe('chat flags', () => {
 });
 
 describe('mergeConversationLists', () => {
-  const assistant = createOrderAssistantChat();
+  const assistant = createGochaAiChat();
 
   it('keeps a group created after the fetch started', () => {
     const incoming = chatStub('12', { name: 'Existing' });

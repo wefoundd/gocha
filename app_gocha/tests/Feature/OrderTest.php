@@ -11,6 +11,7 @@ use App\Models\Order;
 use App\Models\User;
 use App\Models\UserBlock;
 use App\Services\Auth\AccountDeletionService;
+use App\Services\Business\BusinessChatService;
 use App\Services\Business\CatalogService;
 use App\Services\Commerce\CommerceService;
 use App\Support\BusinessListingStatus;
@@ -866,18 +867,23 @@ class OrderTest extends TestCase
             ->assertJsonPath('order.nextStatuses', []);
     }
 
-    public function test_the_order_chat_must_hold_both_sides_and_account_deletion_removes_what_the_customer_typed(): void
+    public function test_the_order_chat_must_be_the_business_chat_and_account_deletion_removes_what_the_customer_typed(): void
     {
         $pizza = $this->product($this->shop);
         $lines = [['itemId' => $pizza->id, 'quantity' => 1]];
-        $chat = Conversation::query()->create(['type' => 'dm', 'created_by_user_id' => $this->customer->id]);
-        $chat->participants()->attach([$this->customer->id]);
+        // A personal chat with the owner is not the business chat.
+        $personal = Conversation::query()->create(['type' => 'dm', 'created_by_user_id' => $this->customer->id]);
+        $personal->participants()->attach([$this->customer->id, $this->owner->id]);
+        // Nor is someone else's chat with this business, or the customer's chat with another business.
+        $bob = User::factory()->create();
+        $bobs = app(BusinessChatService::class)->start($bob, $this->shop)['conversation'];
+        $elsewhere = app(BusinessChatService::class)->start($this->customer, $this->listing(User::factory()->create()))['conversation'];
+        foreach ([$personal->id, $bobs->id, $elsewhere->id, 999999] as $wrong) {
+            $this->placeOrder($this->customer, $this->shop, $lines, ['conversationId' => $wrong])
+                ->assertStatus(422)->assertJsonPath('code', 'INVALID_CONVERSATION');
+        }
 
-        // The owner is not in that chat.
-        $this->placeOrder($this->customer, $this->shop, $lines, ['conversationId' => $chat->id])
-            ->assertStatus(422)->assertJsonPath('code', 'INVALID_CONVERSATION');
-
-        $chat->participants()->attach([$this->owner->id]);
+        $chat = app(BusinessChatService::class)->start($this->customer, $this->shop)['conversation'];
         $id = $this->placeOrder($this->customer, $this->shop, $lines, [
             'conversationId' => $chat->id,
             'fulfilment' => 'delivery',

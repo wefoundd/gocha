@@ -2,6 +2,7 @@ import {
   actOnConversationMessage,
   deleteConversationMessage,
   createConversation,
+  startBusinessConversation,
   createGroupConversation,
   createBroadcastConversation,
   addConversationParticipant,
@@ -25,7 +26,7 @@ import { fetchConversationMessagePage, fetchConversationPage } from '../api/chat
 import { chatFlagsFromRecord, chatFlagsOf, DEFAULT_CHAT_FLAGS } from './chatPreferencesStore';
 import { mapMessageRecord } from './messageMapping';
 import type { MessagePage, MessagePageQuery } from './messageSync';
-import { isOrderAssistantChat } from './orderAssistant';
+import { isGochaAiChat } from './gochaAiChat';
 import type { ChatFlags, ChatRecord } from './types';
 import { formatIsoNumericDate } from '../utils/formatDateTime';
 
@@ -85,6 +86,8 @@ export function mapConversationRecord(
     members: record.members ?? existing?.members,
     groupCount: record.groupCount ?? existing?.groupCount,
     isBusiness: record.isBusiness,
+    businessRole: record.businessRole ?? undefined,
+    business: record.business ?? undefined,
     isSecret: existing?.isSecret ?? false,
     listIds: existing?.listIds ?? [],
     labelIds: existing?.labelIds ?? [],
@@ -215,7 +218,7 @@ export function mergeConversationLists(
 ): ChatRecord[] {
   const apiIds = new Set(apiChats.map((chat) => chat.id));
   const keep = current.filter((chat) => {
-    if (isOrderAssistantChat(chat.id) || apiIds.has(chat.id)) {
+    if (isGochaAiChat(chat.id) || apiIds.has(chat.id)) {
       return false;
     }
     if (!/^\d+$/.test(chat.id)) {
@@ -250,6 +253,11 @@ export async function loadConversationMessages(
 
 export async function openDirectConversation(userId: number): Promise<ChatRecord> {
   const record = await createConversation(userId);
+  return mapConversationRecord(record);
+}
+
+export async function openBusinessConversation(listingId: number): Promise<ChatRecord> {
+  const record = await startBusinessConversation(listingId);
   return mapConversationRecord(record);
 }
 

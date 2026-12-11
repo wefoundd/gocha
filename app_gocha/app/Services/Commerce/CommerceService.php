@@ -1154,7 +1154,10 @@ class CommerceService
         return [$chosen, $total];
     }
 
-    /** The chat the card will live in: both the customer and the business owner must be in it. */
+    /**
+     * The chat the card will live in (3-11): the customer's business chat
+     * with this business (3-02), nothing else.
+     */
     private function conversationFor(User $customer, BusinessListing $business, ?int $conversationId): ?int
     {
         if ($conversationId === null) {
@@ -1162,12 +1165,12 @@ class CommerceService
         }
 
         $conversation = Conversation::query()->whereKey($conversationId)->first();
-        $owner = $business->owner;
         if (
             ! $conversation
+            || ! $conversation->is_business
+            || (int) $conversation->business_listing_id !== (int) $business->id
+            || (int) $conversation->created_by_user_id !== (int) $customer->id
             || ! $conversation->allowsParticipant($customer)
-            || ! $owner
-            || ! $conversation->allowsParticipant($owner)
         ) {
             throw new OrderException('INVALID_CONVERSATION', 'That chat cannot hold this order.', 422);
         }

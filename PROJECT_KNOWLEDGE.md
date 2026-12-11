@@ -52,7 +52,8 @@ Planned next: in-chat commerce (orders, bookings, payments), a full AI assistant
   - Codes: `UNAUTHENTICATED` 401, `FORBIDDEN` 403, `NOT_FOUND` 404, `CONFLICT` 409, `CSRF_MISMATCH` 419, `VALIDATION_ERROR` 422, `RATE_LIMITED` 429, `INTERNAL`.
   - The Handler **replaces the message text of generic HttpExceptions**. For a custom message, throw a domain exception or return `response()->json(['code'=>..,'message'=>..], status)`.
   - The 429 wording always mentions sign-in attempts.
-  - A `ModelNotFoundException` (route-model-binding miss, `firstOrFail`) answers 404 `NOT_FOUND` since 3-09; before that it fell through to 500 `INTERNAL`.
+  - A `ModelNotFoundException` (route-model-binding miss, `firstOrFail`) answers 404 `NOT_FOUND` ("That item could not be found.") since 3-09; before that it fell through to 500 `INTERNAL`.
+  - `BusinessChatException` (3-02) renders `{code, message, ...extra}` with its own status (403, 404, 422 or 429; 429 is `retryable`).
 
 ### Routes (`routes/api.php`, `/api` prefix; `web.php` is empty)
 The global `api` limiter allows 60 requests per minute per user or IP. Named limiters are defined in `app/Providers/RouteServiceProvider.php` (`api`, `media`, `otp-request`, `otp-verify`, `review-login`, `token-rotate`, `device-token-issue`, `calls-start`, `calls-signal`, `calls-read`, `calls-webhook`) and `BroadcastServiceProvider` (`broadcasting-auth`, 120/min); others are inline `throttle:N,1`.
@@ -61,7 +62,7 @@ The global `api` limiter allows 60 requests per minute per user or IP. Named lim
   - `GET /health`, `GET /version` (reports `APP_BUILD_SHA`)
   - `GET /meta` (auth config, languages, the Firebase web config, whether review login is enabled, and `realtime: {key, host, port, scheme, path}` or `null`; see "Realtime" below)
   - `GET /groups/discover`, `GET /groups/search`
-  - `GET /businesses`, `GET /businesses/industries`, `GET /businesses/{slug}`, `GET /businesses/{slug or id}/catalog` (3-09: available items of an approved business, else 404)
+  - `GET /businesses` (3-01: approved only; `q` matches name, description, address and category label with `LIKE`, wildcards escaped; `category` must be an industry id from `config/business.php`; `page` and `limit` (default 20, max 50); returns `{listings, paging:{page,limit,hasMore,nextPage}, categories:[{id,label,count}]}`, the categories in use), `GET /businesses/industries`, `GET /businesses/{slug}` (404 when not approved), `GET /businesses/{slug or id}/catalog` (3-09: available items of an approved business, else 404)
   - `GET /c/{slug}` (public profile card)
 - **Auth (outside sanctum):**
   - `POST /auth/otp/request`, `POST /auth/otp/verify`
@@ -85,6 +86,7 @@ The global `api` limiter allows 60 requests per minute per user or IP. Named lim
     - `GET|POST /{c}/typing` (POST is 120/min), `POST /{c}/read`
     - `POST /{c}/participants`, `DELETE /{c}/participants/{user}`
     - `PUT /{c}/preferences` (`ConversationPreferenceController`): the caller's own `muted`, `mutedUntil`, `hidden`, `locked`. Idempotent; refuses any PIN field.
+    - `POST /businesses/{id}/conversation` (3-02, `startBusiness`, 30/min): opens or reuses the caller's business chat with the listing's owner (201 new, 200 reused). Rules in `BusinessChatService` (see "Other services").
   - **Statuses:**
     - `GET|POST /statuses`, `POST /statuses/media`
     - `GET /statuses/users/{user}`
@@ -100,8 +102,9 @@ The global `api` limiter allows 60 requests per minute per user or IP. Named lim
     - `GET /businesses/mine`, `POST /businesses`, `POST /businesses/import-google`
     - `PUT /businesses/mine/{id}`, plus `.../draft|submit|unpublish|cover|logo|sync-reviews`
     - `DELETE /businesses/mine/{id}`
+    - `POST /businesses/mine/{id}/chat` `{enabled}` (3-02): the owner turns "Customers can message" on or off, live listings included.
     - **Catalog** (3-09, `CatalogController`, `docs/design/catalog.md`): `GET|POST /businesses/mine/{id}/catalog`, `POST .../catalog/reorder`, `PUT|DELETE .../catalog/{item}`, `POST .../catalog/{item}/availability`, `POST|DELETE .../catalog/{item}/photo`. Owner only through `BusinessListingPolicy`; the item must belong to the business (404).
-  - **Verification:** `GET /verifications/mine`, `POST /verifications/user`, `POST /verifications/business/{id}`. Documents go to the private disk; `documentUrl` is `null` in these owner responses.
+  - **Verification:** `GET /verifications/mine`, `POST /verifications/user`, `POST /verifications/business/{id}`. Documents go to the private disk; `documentUrl` is `null` in these owner responses. Business documents (3-03): a photo (jpg, png, webp, heic) or a PDF, up to 10 MB, checked by content; owner only; one at a time (409 `VERIFICATION_PENDING` while one waits, 409 `ALREADY_VERIFIED` once verified); a rejection allows a new upload. Submitting sets the listing's `verification_status` to `pending`.
   - **Admin** (`prefix admin`, middleware `admin` = `EnsureAdmin`, which checks `users.is_admin` and otherwise returns 403 `FORBIDDEN`):
     - `GET /admin/reports`, `POST /admin/reports/{r}/resolve`
     - `GET /admin/business-listings`, `POST .../{id}/approve|reject`
@@ -117,6 +120,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - Flags: `is_admin`, `discoverable`, `ai_features_enabled`, `ai_consent_decided_at`, `terms_accepted_at`, and (1A-11, default true) `read_receipts_enabled`, `notify_messages`, `notify_previews`, `notify_sound`.
   - `allowsAiProcessing()` is **the single AI consent gate**.
 - **`conversations`:** type `dm|group|broadcast`, name, created_by_user_id, last_message_body/at/sender_user_id, `message_sequence` (the per-chat counter, 1A-05).
+  - Business chats (3-02): `is_business` (bool) and `business_listing_id` (nullOnDelete) on a `dm`; the customer is `created_by_user_id`, unique per (listing, customer). They are kept apart from personal DMs: `Conversation::personal()` is used by direct-chat lookup, broadcasts, status contacts and contact search, so a customer never becomes a status contact. `displayNameFor` shows the business name to the customer and the customer's name to the owner.
   - Its participants are in `conversation_participants` (`unread_count`, `last_read_at`, and the caller's own chat flags `is_muted`, `muted_until`, `is_hidden`, `is_locked` from 1A-09).
 - **`messages`:**
   - Columns: type, body, `metadata` (json), `delivered_at`, `read_at`, `deleted_at`, `sequence` (nullable; unique per conversation, see "Realtime").
@@ -230,12 +234,13 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - `UserBlock::hiddenUserIdsFor` works in both directions. Respect it in every new chat or search feature.
 - **Business:**
   - `BusinessListingService`.
+  - `BusinessChatService` (3-02): `start(user, listing)` refuses in this order: not approved → 404 `NOT_FOUND` (there is no suspended status yet; 3-17), own business → 422 `OWN_BUSINESS`, chat off → 403 `BUSINESS_CHAT_DISABLED`, a block either way → 403 `USER_BLOCKED`. An existing thread is reused (free); a new one counts against `gocha.business_chat.new_per_hour` (10) and `new_per_day` (30) per customer (`GOCHA_BUSINESS_CHAT_NEW_PER_HOUR|_PER_DAY`) → 429 `RATE_LIMITED` with `retryAfterSeconds`. Owner only, no staff accounts. `assertCustomerCanSend` (in `sendMessage`): the customer gets 403 `BUSINESS_CHAT_UNAVAILABLE` once the listing is gone, unapproved or chat-off; the owner can always reply. Conversation payloads carry `businessRole` (`customer|owner|null`) and `business` `{id, slug, name, logoPhotoUrl, acceptingMessages}`.
   - `CatalogService` (3-09): catalog CRUD in one transaction with the business row locked (currency rule, item cap, order); `update` re-reads the item with `lockForUpdate`. Never decrements stock. Listing and account deletion also delete catalog photos.
   - `GoogleBusinessImportService` imports from a Maps URL plus the Places API, It no longer fetches or stores Google reviews (Places policy: only `place_id` may be stored). `POST /businesses/mine/{id}/sync-reviews` is a no-op kept for shipped builds, and payloads always return `googleReviews: []`. It no longer fetches Google photos either: import prefills only name, address, website, category, description and Maps URL, and logo/cover come only from the owner's upload. Old clients' `logo_import_path`/`cover_import_path` are ignored. `php artisan gocha:purge-google-import-photos [--dry-run]` (run once after deploy) clears listing logos/covers byte-identical to a `business-imports/` file, then deletes that folder.
 - **Other:** `StatusService` (expiry plus hourly `gocha:status-prune`), `ProfileCardService`, `CommunityGroupJoinService`, `GooglePlacesClient`, `VerificationService`.
 
 ### Tests
-- `tests/Feature` has 56 files and `tests/Unit` 2 (451 tests, all passing at the last run; `CatalogTest` added in 3-09). Run with `php artisan test`. Write tests only for core rules (`docs/PLAN.md` 7.1): no UI or simple CRUD tests.
+- `tests/Feature` has 59 files and `tests/Unit` 2 (475 tests, all passing at the last run; `CatalogTest` added in 3-09; `BusinessDirectoryTest`, `BusinessChatTest`, `BusinessVerificationUploadTest` in 3-01..3-03). Run with `php artisan test`. Write tests only for core rules (`docs/PLAN.md` 7.1): no UI or simple CRUD tests.
 - phpunit uses **SQLite :memory:**, while production is MySQL/MariaDB. Avoid MySQL-only SQL and JSON queries that behave differently. The Phase 1A migrations have run only on SQLite (and the sequence migration on MySQL 9.6), not on MariaDB.
 - Cache, session and mail use array drivers; QUEUE is sync; broadcasting is `null`; `OPENAI_API_KEY=test-openai-key`. Realtime and push tests use fakes (`Event::fake`, a fake `PushSender`, `Http::fake`).
 - Usual pattern: `RefreshDatabase`, then `User::factory()->create()` (state `aiEnabled()`), then `$this->actingAs($user)->postJson('/api/...')->assertJsonPath(...)`. Other models are created with `::create()` or `forceFill`.
@@ -256,7 +261,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - `consent` (terms and AI consent) shows `ConsentScreen`.
   - `main` shows `RootNavigator`.
 - **Tabs** (`src/navigation/RootNavigator.tsx`, custom `MainTabBar.tsx`):
-  - ChatsTab (`ChatsStackNavigator`), CatchUpTab, DiscoverTab (`DiscoverStackNavigator`: DiscoverHub, BusinessDetail, BusinessListingForm), SettingsTab (`SettingsStackNavigator`).
+  - ChatsTab (`ChatsStackNavigator`), CatchUpTab, DiscoverTab (`DiscoverStackNavigator`: DiscoverHub, BusinessDetail `{slug, listing?}`, BusinessListingForm), SettingsTab (`SettingsStackNavigator`).
   - CallsTab: with calls off a web-only placeholder (no tab on native); with `calls.enabled` the call history on every platform (1B-08).
 - **Adding a route:**
   1. Update `src/navigation/types.ts`.
@@ -385,13 +390,14 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - **Design system** (`docs/design/design-system.md`): `src/components/ui/` has `Button`, `IconButton`, `ListRow`, `ScreenHeader`, `Sheet`, `TextField` (1A-03) and `Avatar`, `Badge`, `Banner`, `Chip`, `EmptyState`, `SegmentedControl`, `Skeleton`/`SkeletonRow` (2-01), `Switch` (2-03). Component gallery: `src/screens/dev/ComponentGalleryScreen.tsx`, Settings row and route exist only when `__DEV__`. Screens not yet restyled still hard-code spacing and font sizes until their 2-03 batch.
   - **2-03 batch A (restyled):** Settings and every sub-screen, profile cards (list, add, edit, requests, detail, public page), Edit profile, statuses (list, viewer, composer), `BrandText`, app `Avatar`, `ProfileAvatar`, `UnreadDot`, `BootstrapErrorBoundary`. Settings screens are built from `SettingsPage` + `SettingsGroup` (`components/app/SettingsGroup.tsx`) + `ListRow`. Media screens use the `media`/`onMedia*` tokens. `ProfileAvatar` is the ui `Avatar` (photo, else initials); on web a stored SVG avatar is drawn over the initials, the generated character avatar is gone. Behaviour of sign out, delete account, hidden-chat PIN and linked accounts is unchanged.
   - **2-03 batch B (restyled):** welcome, sign in / create account (review login fields), code, onboarding, consent, Discover (Around Me, Businesses, business page, listing form, `IndustryPicker`, `AddressAutocompleteField`), Catch Up. Signed-out and first-run screens share `components/auth/AuthLayout.tsx`. `BootstrapErrorBoundary` shows a ui `EmptyState` inside its own `ThemeProvider` (saved theme) and reads the device language itself, since it sits above every provider.
+  - **3-01..3-03:** `screens/businesses/BusinessesScreen.tsx` (Discover → Businesses on `GET /businesses`: debounced search, category chips, "Show more" paging, skeleton / error / empty states), `components/business/BusinessCard.tsx`, `BusinessDetailScreen.tsx` (loads by slug; "Message" when the listing takes chats and the viewer is not the owner; user content wrapped in `isolate()` so it starts on the app language's side). Business chats: `ChatContext.startBusinessChat`, a "Customers" chat filter in business mode, a storefront mark on owner-side rows, a "Customer · {business}" / "Business" subtitle and a notice bar instead of the composer when the business stopped taking messages. Verification: `screens/settings/BusinessVerificationScreen.tsx` (Settings stack `BusinessVerification {listingId}`, from My listings → Verification), `business/verificationState.ts` (tested), `pickPdf()` in `chat/pickMedia(.web).ts`. My listings also has the "Customers can message" switch. The old "Order assistant" was the real Gocha AI chat and is now named so (`chat/gochaAiChat.ts`, `isGochaAi`); `data/mock.ts` is gone.
   - **3-09:** catalog editor `screens/businesses/CatalogEditorScreen.tsx` (Settings stack route `BusinessCatalog {listingId}`, opened from Settings → Catalog in business mode and from My listings), `components/business/CatalogItemSheet.tsx`, `CatalogItemRow.tsx`, and the read-only `BusinessCatalogSection.tsx` on `BusinessDetailScreen`. Money: `business/catalogMoney.ts` (typed text ↔ integer minor units with string arithmetic; tests `__tests__/catalogMoney.test.ts`), form: `business/catalogDraft.ts`, API: `business/catalogApi.ts`. `ui/Stepper` takes an optional `step`.
   - **2-07:** `ui/Stepper` (adjustable a11y, -/+ `IconButton`s) and `ui/DateTimeField` (native: inline month grid with min date, 24-hour grid and 5-minute grid, locale names and first weekday; web twin `DateTimeField.web.tsx`: DOM `<input type=date|time>` with `colorScheme` from the theme). `GroupPostComposer` has a "Ride" kind (group only, opened from the chat ActionSheet): From/To, date, time, seats 1 to 8; `chat/rideDraft.ts` mirrors the server rules (date not before today on the local clock, max 120 chars) and maps 422 field errors back to fields (`rideServerErrors`). Web RTL: `i18n/DirectionScope.web.tsx` wraps the app in a `dir` View because react-native-web resolves `start`/`end` styles from `dir`, not from `I18nManager` (before this every logical padding was LTR in Arabic on web); the message FlatList keeps `dir="ltr"` so bubbles stay put. Web scroll: `ChatDetailScreen.scrollToNewest` scrolls to measured content height minus viewport (FlatList `scrollToEnd` stopped short with variable rows); mark-read logic untouched.
   - **2-03 batch C (restyled):** chat list (`ChatsScreen`, `ChatListItem`, `SwipeableRow`, `ChatFilterBar`, `GlobalSearchResults`, `SearchField`), chat detail (`ChatDetailScreen` header and search, `MessageBubble`, voice player and its web twin, `FileAttachment`, `TypingIndicator`, `VoiceTranscriptView`, `ChatComposer`, `VoiceRecorderBar`, `ActionSheet`, emoji / sticker / duration pickers, `GroupPostComposer` on ui `Sheet`), `MainTabBar`, header menus (`HeaderOverflowMenu`, `DropdownMenu`, `AnimatedHamburgerMenu`), `ChatLockScreen` (on `SettingsPage`). Brand text and icons use `primaryText` everywhere in chats, groups, broadcasts, `GroupCallBanner` and `MyBusinessListingsScreen` (dark mode fix). Chat list header: large "Chats" title, account logo, status button, a compose icon that opens the new chat / group / broadcast menu. Chat detail: per-day date separators (Today, Yesterday, date), repeated sender names hidden in a run, reply quote shows the replied sender, `ellipsis-vertical` options menu. Handlers, gestures and `ChatContext` are unchanged. `StructuredCard` internals and call screens are not part of batch C.
 - **i18n:**
   - Usage: `const { t } = useLanguage(); t('tabs.chats')`.
   - Keys are the `StringKey` union in `src/i18n/strings.ts`. Add a new key to the union and to every language map. 31 languages are listed in `languages.ts`, with RTL support.
-  - 2-03 keys live outside `strings.ts` so batches do not collide; `translate()` checks `src/i18n/settingsStrings.ts` (batch A: settings, profile card, status admin, bootstrap, shared `common.*`; one entry per key with 8 languages) first, then `src/i18n/screenStrings.ts` (batch B: auth, onboarding, consent, Discover, business, Catch Up; one map per language, missing keys fall back to English), then `src/i18n/chatStrings.ts` (batch C: `chats.*`, `chat.*`, `chatLock.*`; one entry per key with 8 languages), then `src/i18n/catalogStrings.ts` (3-09: `catalog.*`, same shape). A key lives in only one of them. Translated in 2-07: disappearing-message labels and durations (`chat.duration.*`, `chat.disappearing.*`; helpers take an optional `t`, English default), `statusExpiresLabel` (`status.expired`, `status.expiresIn`) and `MyBusinessListingsScreen` (`myListings.*`). Still English: `DurationPickerSheet` preset labels. The consent legal text (`consent.rulesBody`, `consent.aiBody`, `consent.agree`, `consent.allowAi`) is English in every language until the owner approves translations.
+  - 2-03 keys live outside `strings.ts` so batches do not collide; `translate()` checks `src/i18n/settingsStrings.ts` (batch A: settings, profile card, status admin, bootstrap, shared `common.*`; one entry per key with 8 languages) first, then `src/i18n/screenStrings.ts` (batch B: auth, onboarding, consent, Discover, business, Catch Up; one map per language, missing keys fall back to English), then `src/i18n/chatStrings.ts` (batch C: `chats.*`, `chat.*`, `chatLock.*`; one entry per key with 8 languages), then `src/i18n/businessStrings.ts` (3-01..3-03: `business.*`, `verification.*`, same shape), then `src/i18n/catalogStrings.ts` (3-09: `catalog.*`, same shape). A key lives in only one of them. Translated in 2-07: disappearing-message labels and durations (`chat.duration.*`, `chat.disappearing.*`; helpers take an optional `t`, English default), `statusExpiresLabel` (`status.expired`, `status.expiresIn`) and `MyBusinessListingsScreen` (`myListings.*`). Still English: `DurationPickerSheet` preset labels. The consent legal text (`consent.rulesBody`, `consent.aiBody`, `consent.agree`, `consent.allowAi`) is English in every language until the owner approves translations.
   - `useLanguage()` outside `LanguageProvider` returns English (isolated tests) instead of throwing.
   - Screens not yet restyled still hard-code English.
 
@@ -408,28 +414,27 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 | Offer, poll and RSVP group posts | Real |
 | Community ride group post (2-06, 2-07) | Real: server rules, structured card and composer (group chats) |
 | Catch Up | Real |
-| Gocha AI chat | Real, stateless |
-| "Order assistant" chat | Mock (`chat/orderAssistant.ts`, `seedData.ts`) |
+| Gocha AI chat | Real, stateless (`chat/gochaAiChat.ts`; it used to be called "Order assistant") |
 | Statuses | Real |
 | Profile cards, public `/c/{slug}` | Real |
 | Global search | Real (SQL `LIKE` on text) |
 | Around Me groups, join requests | Real; shows an empty state (or an error with retry) when the API returns none |
-| Discover → Businesses list and detail | **Mock.** It reads `data/mock.ts`; `fetchPublicBusinesses` is never called |
+| Discover → Businesses list and detail | Real (3-01): approved listings, server-side search, category filter and paging |
 | Business owner listing flow (create, Google import, submit) and admin approve | Real |
-| Chatting with a business | **Not built.** `chat_enabled` is in the payload but unused in the app |
-| Verification document upload and review | API only; no app UI |
+| Chatting with a business | Real (3-02): owner-only business chats, server rules, "Customers" inbox filter. No staff accounts |
+| Verification document upload and review | Real upload UI (3-03, photo or PDF, status, re-upload after rejection). The admin review screen does not show the document yet (3-17) |
 | Settings privacy and notification toggles | Read receipts and notification preferences saved (`/api/me/settings`); read receipts enforced by the server. Notification toggles stay web-only until the push client ships (1A-10). "Last seen" is local and web-only: there is no last-seen feature |
 | Calls | Server side built and off (`GOCHA_CALLS_ENABLED=false`, 1B-02). 1:1 call client and screens built (1B-05), hidden while `calls.enabled` is false. Group calls (1B-06) and the call history tab (1B-08) built, same switch; no ringing push. End-to-end media encryption built and off (`GOCHA_CALLS_E2EE=false`, 1B-07) |
 | Realtime | Built (server and client). Off in production until the 1A-02 runtime runs and `/api/meta` publishes a socket address; until then the apps poll |
 | Push notifications | Server side built and off (`GOCHA_PUSH_ENABLED=false`). Client part A built (device id, registration seam with no provider, in-app banner, chat links). Part B (FCM SDK, permission prompt, Android channels, badge, tap handling) waits for the Firebase project and APNs key |
-| Business catalog (3-09) | Real: owner editor (products, services, options, photos, stock, availability, order) and the public catalog section. Discover → Businesses itself is still mock until 3-01 |
+| Business catalog (3-09) | Real: owner editor (products, services, options, photos, stock, availability, order) and the public catalog section. Shown on the real business page |
 | Payments, orders | Not built |
 
 ### Admin panel
 There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Settings → Admin review, shown when `user.isAdmin`) uses the `/api/admin/*` routes for reports, business listings and verifications. Admins are set with `php artisan gocha:admin {email}` (add `--revoke` to remove); it sets `users.is_admin` and exits non-zero for an unknown email.
 
 ### Tests and type checking
-- **Jest:** 65 suites in `__tests__/` (536 tests passing at the last run). Run with `npm test` or `npx jest __tests__/x.test.ts`. Core-logic suites added in 1A: `tokenRotation`, `secureTokenStorage`, `accountScopedState`, `messageStore`, `chatCatchUp`, `realtimeSessionSafety`, `deviceId`, `messageBanner`, `chatLink`; in 1B: `callState`, `callEngine`, `callGroup`, `callHistory`, `callE2ee`.
+- **Jest:** 66 suites in `__tests__/` (549 tests passing at the last run). Run with `npm test` or `npx jest __tests__/x.test.ts`. Core-logic suites added in 1A: `tokenRotation`, `secureTokenStorage`, `accountScopedState`, `messageStore`, `chatCatchUp`, `realtimeSessionSafety`, `deviceId`, `messageBanner`, `chatLink`; in 1B: `callState`, `callEngine`, `callGroup`, `callHistory`, `callE2ee`.
 - **jest.config.js:** RN preset, Ionicons and AsyncStorage mocked.
 - **Type check:** `npm run typecheck:baseline` fails if `tsc` errors rise above `tsc-baseline.txt` (6 now; 199 before the 1A-01 tsconfig fix, 49 after it, 39 after the 1A-24 fixes, 23 after 2-03 batch A, 19 after batch B merged on top, 6 after batch C). CI runs it. Lower the number when you fix errors; never raise it. See the app README.
 - **`npm run lint`** no longer lints build output (`.eslintignore`); a few real lint errors remain and lint is not in CI yet.
