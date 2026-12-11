@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   FlatList,
   Platform,
@@ -153,6 +153,22 @@ export function ChatDetailScreen() {
   const callsEnabled = useCallsEnabled();
   const canCallBack = Boolean(chat && callsEnabled && isCallableChat(chat));
   const listRef = useRef<FlatList<ChatMessage>>(null);
+  // Measured heights of the message list's content and viewport (2-07 bug fix).
+  const listContentHeight = useRef(0);
+  const listViewportHeight = useRef(0);
+  /**
+   * Shows the newest message. `scrollToEnd` used the list's estimate of the
+   * last row's frame, which is short until that row has been measured, and
+   * no later event corrected it: the chat could open hundreds of pixels (or,
+   * on a long history, pages) above the newest message. The real content
+   * height from `onContentSizeChange` minus the viewport is exact on web and
+   * native.
+   */
+  const scrollToNewest = useCallback((animated = false) => {
+    if (listViewportHeight.current <= 0) return;
+    const offset = Math.max(0, listContentHeight.current - listViewportHeight.current);
+    listRef.current?.scrollToOffset({ offset, animated });
+  }, []);
   const [draft, setDraft] = useState(() => chatApi.getChatDraft(chatId));
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -260,9 +276,9 @@ export function ChatDetailScreen() {
 
   useEffect(() => {
     if (showTypingIndicator && !searchOpen) {
-      listRef.current?.scrollToEnd({ animated: true });
+      scrollToNewest(true);
     }
-  }, [searchOpen, showTypingIndicator]);
+  }, [scrollToNewest, searchOpen, showTypingIndicator]);
 
   if (!chat) {
     return (
@@ -446,11 +462,11 @@ export function ChatDetailScreen() {
       label: (() => {
         const effective = chatApi.getEffectiveDisappearingTimer(chat.id);
         if (effective) {
-          return t('chat.menu.disappearing').replace('{value}', formatDurationLabelShort(effective));
+          return t('chat.menu.disappearing').replace('{value}', formatDurationLabelShort(effective, t));
         }
         return t('chat.menu.disappearing').replace(
           '{value}',
-          disappearingSettingSummary(chat.disappearingOverride, chatApi.preferences.defaultDisappearingTimerSec),
+          disappearingSettingSummary(chat.disappearingOverride, chatApi.preferences.defaultDisappearingTimerSec, t),
         );
       })(),
       icon: 'timer-outline',
@@ -699,9 +715,18 @@ export function ChatDetailScreen() {
         keyExtractor={(item) => item.id}
         contentContainerStyle={{ paddingHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: spacing.lg }}
         style={{ flex: 1, backgroundColor: colors.background, direction: 'ltr' } as object}
-        onContentSizeChange={() => {
+        // Web: start/end inside the list resolve LTR too, as on native (DirectionScope.web.tsx).
+        {...({ dir: 'ltr' } as object)}
+        onLayout={(event) => {
+          listViewportHeight.current = event.nativeEvent.layout.height;
           if (!searchOpen) {
-            listRef.current?.scrollToEnd({ animated: false });
+            scrollToNewest();
+          }
+        }}
+        onContentSizeChange={(_width, height) => {
+          listContentHeight.current = height;
+          if (!searchOpen) {
+            scrollToNewest();
           }
         }}
         ListFooterComponent={
@@ -820,6 +845,7 @@ export function ChatDetailScreen() {
           { id: 'offer', label: t('chat.post.offer'), icon: 'gift-outline', onPress: () => setPostKind('offer') },
           { id: 'poll', label: t('chat.post.poll'), icon: 'stats-chart-outline', onPress: () => setPostKind('poll') },
           { id: 'rsvp', label: t('chat.post.rsvp'), icon: 'calendar-outline', onPress: () => setPostKind('rsvp') },
+          { id: 'ride', label: t('chat.post.ride'), icon: 'car-outline', onPress: () => setPostKind('ride') },
         ]}
         onClose={() => setPostMenuOpen(false)}
       />
@@ -844,6 +870,11 @@ export function ChatDetailScreen() {
             options: draft.options,
             when: draft.when,
             where: draft.where,
+            origin: draft.origin,
+            destination: draft.destination,
+            date: draft.date,
+            time: draft.time,
+            seats: draft.seats,
             image,
           });
         }}
@@ -901,6 +932,7 @@ export function ChatDetailScreen() {
         inheritLabel={disappearingSettingSummary(
           undefined,
           chatApi.preferences.defaultDisappearingTimerSec,
+          t,
         )}
         showOff
         offLabel={t('chat.disappearingOff')}

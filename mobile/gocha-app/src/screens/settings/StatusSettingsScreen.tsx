@@ -102,7 +102,7 @@ export function StatusSettingsScreen() {
               <ListRow
                 key={item.id}
                 title={title}
-                subtitle={statusExpiresLabel(item.expiresAt)}
+                subtitle={statusExpiresLabel(item.expiresAt, Date.now(), t)}
                 numberOfLines={2}
                 divider={index < list.length - 1}
                 accessibilityHint={t('status.edit')}

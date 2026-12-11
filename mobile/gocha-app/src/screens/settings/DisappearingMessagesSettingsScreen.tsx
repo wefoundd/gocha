@@ -18,7 +18,7 @@ export function DisappearingMessagesSettingsScreen() {
   const [pickerOpen, setPickerOpen] = useState(false);
 
   const defaultSec = preferences.defaultDisappearingTimerSec;
-  const summary = defaultSec === null ? t('common.off') : formatDurationLabel(defaultSec);
+  const summary = defaultSec === null ? t('common.off') : formatDurationLabel(defaultSec, t);
 
   return (
     <SettingsPage
@@ -26,7 +26,7 @@ export function DisappearingMessagesSettingsScreen() {
       intro={t('disappearing.intro')}
       onBack={() => navigation.goBack()}>
       <SettingsGroup
-        footer={`${t('disappearing.footer')} ${disappearingSettingSummary(undefined, defaultSec)}.`}>
+        footer={`${t('disappearing.footer')} ${disappearingSettingSummary(undefined, defaultSec, t)}.`}>
         <ListRow
           icon="timer-outline"
           title={t('disappearing.defaultTimer')}

@@ -1,4 +1,5 @@
 import type { ChatMessage, ChatRecord } from './types';
+import { translate, type StringKey } from '../i18n/strings';
 
 export type DisappearingOverride = number | null | undefined;
 
@@ -22,59 +23,67 @@ export function effectiveDisappearingTimerForChat(
   return effectiveDisappearingTimerSec(chat.disappearingOverride, defaultSec);
 }
 
-export function formatDurationLabel(seconds: number): string {
+/** A translator (`useLanguage().t`); English when none is passed (tests, logs). */
+export type Translate = (key: StringKey) => string;
+
+const english: Translate = (key) => translate('en', key);
+
+function withCount(text: string, count: number): string {
+  return text.replace('{count}', String(count));
+}
+
+export function formatDurationLabel(seconds: number, t: Translate = english): string {
   if (seconds < 60) {
-    return `${seconds} seconds`;
+    return withCount(t('chat.duration.seconds'), seconds);
   }
   if (seconds < 3600) {
     const minutes = Math.round(seconds / 60);
-    return minutes === 1 ? '1 minute' : `${minutes} minutes`;
+    return minutes === 1 ? t('chat.duration.minute') : withCount(t('chat.duration.minutes'), minutes);
   }
   if (seconds < 86400) {
     const hours = Math.round(seconds / 3600);
-    return hours === 1 ? '1 hour' : `${hours} hours`;
+    return hours === 1 ? t('chat.duration.hour') : withCount(t('chat.duration.hours'), hours);
   }
   const days = Math.round(seconds / 86400);
-  return days === 1 ? '1 day' : `${days} days`;
+  return days === 1 ? t('chat.duration.day') : withCount(t('chat.duration.days'), days);
 }
 
-export function formatDurationLabelShort(seconds: number): string {
+export function formatDurationLabelShort(seconds: number, t: Translate = english): string {
   if (seconds < 60) {
-    return `${seconds}s`;
+    return withCount(t('chat.duration.short.seconds'), seconds);
   }
   if (seconds < 3600) {
-    return `${Math.round(seconds / 60)} min`;
+    return withCount(t('chat.duration.short.minutes'), Math.round(seconds / 60));
   }
   if (seconds < 86400) {
-    return `${Math.round(seconds / 3600)} hr`;
+    return withCount(t('chat.duration.short.hours'), Math.round(seconds / 3600));
   }
-  return `${Math.round(seconds / 86400)} day`;
+  return withCount(t('chat.duration.short.days'), Math.round(seconds / 86400));
 }
 
-export function disappearingOverrideLabel(override: DisappearingOverride): string {
+export function disappearingOverrideLabel(override: DisappearingOverride, t: Translate = english): string {
   if (override === undefined) {
-    return 'Use account default';
+    return t('chat.disappearing.useDefault');
   }
   if (override === null) {
-    return 'Off';
+    return t('common.off');
   }
-  return formatDurationLabel(override);
+  return formatDurationLabel(override, t);
 }
 
 export function disappearingSettingSummary(
   override: DisappearingOverride,
   defaultSec: number | null,
+  t: Translate = english,
 ): string {
   if (override === undefined) {
-    if (defaultSec === null) {
-      return 'Use account default (Off)';
-    }
-    return `Use account default (${formatDurationLabel(defaultSec)})`;
+    const value = defaultSec === null ? t('common.off') : formatDurationLabel(defaultSec, t);
+    return t('chat.disappearing.useDefaultWith').replace('{value}', value);
   }
   if (override === null) {
-    return 'Off for this chat';
+    return t('chat.disappearing.offForChat');
   }
-  return formatDurationLabel(override);
+  return formatDurationLabel(override, t);
 }
 
 export function messageExpiresAtMs(sentAtMs: number, timerSec: number): number {

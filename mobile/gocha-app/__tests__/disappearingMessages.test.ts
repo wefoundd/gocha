@@ -6,6 +6,7 @@ import {
   formatDurationLabel,
   isMessageExpired,
 } from '../src/chat/disappearingMessages';
+import { translate, type StringKey } from '../src/i18n/strings';
 
 describe('disappearingMessages', () => {
   test('inherits the account default when override is undefined', () => {
@@ -30,6 +31,14 @@ describe('disappearingMessages', () => {
     expect(disappearingSettingSummary(undefined, 300)).toBe('Use account default (5 minutes)');
     expect(disappearingSettingSummary(null, 300)).toBe('Off for this chat');
     expect(disappearingSettingSummary(60, 300)).toBe('1 minute');
+  });
+
+  test('uses the app language when given a translator', () => {
+    const es = (key: StringKey) => translate('es', key);
+    expect(disappearingSettingSummary(undefined, null, es)).toBe('Usar el valor de la cuenta (Desactivado)');
+    expect(disappearingSettingSummary(undefined, 300, es)).toBe('Usar el valor de la cuenta (5 minutos)');
+    expect(disappearingSettingSummary(null, 300, es)).toBe('Desactivado en este chat');
+    expect(formatDurationLabel(86400 * 2, es)).toBe('2 días');
   });
 
   test('applies expiry metadata to outgoing messages', () => {

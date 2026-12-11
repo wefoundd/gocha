@@ -981,7 +981,10 @@ class ConversationController extends Controller
                     ->first());
             if ($lastIncoming) {
                 $preview = $this->translations->decorateCached($lastIncoming, $viewer)['text'];
-                if (trim((string) $preview) === '') {
+                if (MessageType::isInteractive((string) $lastIncoming->type)) {
+                    // A group post reads "Ride: Woodmere → JFK", as the poster's own row does.
+                    $preview = MessagePreview::post((string) $lastIncoming->type, (string) $preview);
+                } elseif (trim((string) $preview) === '') {
                     // A photo, voice note or file sent without a caption.
                     $preview = MessagePreview::for($lastIncoming);
                 }

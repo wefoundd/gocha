@@ -10,6 +10,7 @@ import {
 import { I18nManager } from 'react-native';
 
 import { useAuth } from '../context/AuthContext';
+import { DirectionScope } from './DirectionScope';
 import {
   DEFAULT_LANGUAGE,
   detectLanguage,
@@ -78,7 +79,11 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
     [language, rtl, t, setLanguage],
   );
 
-  return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
+  return (
+    <LanguageContext.Provider value={value}>
+      <DirectionScope rtl={rtl}>{children}</DirectionScope>
+    </LanguageContext.Provider>
+  );
 }
 
 /**

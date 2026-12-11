@@ -18,6 +18,7 @@ use App\Services\Chat\ChatMediaStorage;
 use App\Services\Media\PrivateMedia;
 use App\Services\Push\PushTokenRegistry;
 use App\Support\CommunityGroupMembershipStatus;
+use App\Support\MessagePreview;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -119,7 +120,7 @@ class AccountDeletionService
                     ->first();
 
                 $conversation->forceFill([
-                    'last_message_body' => $latest?->body,
+                    'last_message_body' => $latest ? MessagePreview::for($latest) : null,
                     'last_message_at' => $latest?->created_at,
                     'last_message_sender_user_id' => $latest?->sender_user_id,
                 ])->save();

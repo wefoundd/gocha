@@ -211,17 +211,25 @@ class MessagePushTest extends TestCase
         $create(['type' => 'image']);
         $create(['type' => 'poll', 'body' => 'Picnic day?']);
         $create(['type' => 'offer']);
+        $create(['type' => 'rsvp', 'body' => 'BBQ on Sunday']);
+        $create(['type' => 'ride', 'body' => 'Woodmere → JFK', 'metadata' => ['ride' => [
+            'origin' => 'Woodmere', 'destination' => 'JFK', 'date' => '2099-05-01', 'time' => '18:30', 'seats' => 3,
+        ]]]);
         $create(['type' => 'text', 'body' => str_repeat('long ', 100)]);
 
         $bodies = array_map(fn ($push) => $push->body, $this->push->sent);
+        // Group posts say their type and title, like the chat list; a ride
+        // never adds its date, time or seats (2-07).
         $this->assertSame([
             'Alice Owner: Voice message',
             'Alice Owner: Quote 2026.pdf',
             'Alice Owner: Photo',
             'Alice Owner: Poll: Picnic day?',
-            'Alice Owner: New post',
-        ], array_slice($bodies, 0, 5));
-        $this->assertLessThanOrEqual(180, mb_strlen($bodies[5]));
+            'Alice Owner: Offer',
+            'Alice Owner: RSVP: BBQ on Sunday',
+            'Alice Owner: Ride: Woodmere → JFK',
+        ], array_slice($bodies, 0, 7));
+        $this->assertLessThanOrEqual(180, mb_strlen($bodies[7]));
     }
 
     public function test_each_account_on_a_device_is_pushed_and_the_badge_counts_the_whole_device(): void

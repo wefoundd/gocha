@@ -27,6 +27,7 @@ import { useAuth } from '../../context/AuthContext';
 import { disappearingSettingSummary } from '../../chat/disappearingMessages';
 import type { ChatsStackParamList, RootTabParamList } from '../../navigation/types';
 import { useGochaTheme } from '../../theme';
+import { useLanguage } from '../../i18n/LanguageContext';
 
 type Navigation = CompositeNavigationProp<
   NativeStackNavigationProp<ChatsStackParamList, 'ChatInfo'>,
@@ -37,6 +38,7 @@ export function ChatInfoScreen() {
   const navigation = useNavigation<Navigation>();
   const route = useRoute<RouteProp<ChatsStackParamList, 'ChatInfo'>>();
   const { theme } = useGochaTheme();
+  const { t } = useLanguage();
   const chatApi = useChat();
   const { user } = useAuth();
   const chat = chatApi.getChat(route.params.chatId);
@@ -242,7 +244,7 @@ export function ChatInfoScreen() {
           </View>
           <View style={{ flex: 1 }}>
             <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-              Disappearing messages
+              {t('settings.disappearing')}
             </Text>
             <Text
               style={{
@@ -254,6 +256,7 @@ export function ChatInfoScreen() {
               {disappearingSettingSummary(
                 chat.disappearingOverride,
                 chatApi.preferences.defaultDisappearingTimerSec,
+                t,
               )}
             </Text>
           </View>
@@ -263,14 +266,15 @@ export function ChatInfoScreen() {
 
       <DurationPickerSheet
         visible={disappearPickerOpen}
-        title="Disappearing messages"
+        title={t('settings.disappearing')}
         showInherit
         inheritLabel={disappearingSettingSummary(
           undefined,
           chatApi.preferences.defaultDisappearingTimerSec,
+          t,
         )}
         showOff
-        offLabel="Turn off for this chat"
+        offLabel={t('chat.disappearingOff')}
         onClose={() => setDisappearPickerOpen(false)}
         onSelect={(selection) => chatApi.setDisappearingTimer(chat.id, selection)}
       />

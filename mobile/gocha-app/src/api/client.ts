@@ -1452,7 +1452,7 @@ export async function fetchConversationTyping(
 }
 
 export type GroupPostInput = {
-  type: 'offer' | 'poll' | 'rsvp';
+  type: 'offer' | 'poll' | 'rsvp' | 'ride';
   title?: string;
   description?: string;
   location?: string;
@@ -1463,6 +1463,12 @@ export type GroupPostInput = {
   options?: string[];
   when?: string;
   where?: string;
+  /** Ride (2-06/2-07): places, `YYYY-MM-DD`, `HH:mm` and seats 1 to 8. */
+  origin?: string;
+  destination?: string;
+  date?: string;
+  time?: string;
+  seats?: number;
   image?: { file: Blob; filename: string };
 };
 
@@ -1501,6 +1507,11 @@ export async function sendGroupPost(
         options: input.options,
         when: input.when,
         where: input.where,
+        origin: input.origin,
+        destination: input.destination,
+        date: input.date,
+        time: input.time,
+        seats: input.seats,
       }),
     },
   );
