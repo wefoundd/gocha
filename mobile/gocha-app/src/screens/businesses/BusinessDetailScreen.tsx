@@ -4,6 +4,7 @@ import type { RouteProp } from '@react-navigation/native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { ScreenContainer } from '../../components/app/ScreenContainer';
+import { BusinessCatalogSection } from '../../components/business/BusinessCatalogSection';
 import { IconButton, ScreenHeader, type IconName } from '../../components/ui';
 import { getBusinessById } from '../../data/mock';
 import { useLanguage } from '../../i18n/LanguageContext';
@@ -68,6 +69,9 @@ export function BusinessDetailScreen() {
         <Text style={[theme.text.body, font, { color: colors.textSecondary }]}>
           {business.description}
         </Text>
+
+        {/* 3-09: the real catalog (slug or id); draws nothing until the business has one. */}
+        <BusinessCatalogSection business={route.params.businessId} />
 
         {business.menu.map((section) => (
           <View key={section.id} style={{ gap: spacing.sm }}>

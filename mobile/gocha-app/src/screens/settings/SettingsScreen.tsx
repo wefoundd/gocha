@@ -167,6 +167,21 @@ export function SettingsScreen() {
           chevron
           onPress={() => navigation.navigate('MyBusinessListings')}
         />
+        {user?.profileMode === 'business' && user.activeBusinessListingId ? (
+          <ListRow
+            icon="pricetags-outline"
+            title={t('catalog.settingsRow')}
+            subtitle={
+              user.businessChatName
+                ? t('catalog.settingsRowHint').replace('{name}', user.businessChatName)
+                : undefined
+            }
+            chevron
+            onPress={() =>
+              navigation.navigate('BusinessCatalog', { listingId: user.activeBusinessListingId as number })
+            }
+          />
+        ) : null}
         <ListRow
           icon="add-circle-outline"
           title={t('settings.listBusiness')}
