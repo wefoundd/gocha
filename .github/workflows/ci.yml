@@ -100,6 +100,12 @@ jobs:
       - name: Run concurrency tests
         run: php artisan test --filter=CommerceConcurrencyTest
 
+      # The admin audit log is append-only through database triggers
+      # (docs/design/admin.md). SQLite has its own trigger syntax, so the
+      # MariaDB ones are proven here, with the rest of the admin tests.
+      - name: Run web admin tests on MariaDB
+        run: php artisan test tests/Feature/Admin
+
   app:
     name: App tests + type check
     runs-on: ubuntu-latest

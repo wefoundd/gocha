@@ -85,6 +85,8 @@ Route::get('/meta', function (FirebasePhoneAuthService $firebasePhone, ReviewLog
             : null,
         // False: the apps hide the call buttons and the call endpoints answer 404.
         'calls' => ['enabled' => CallService::enabled()],
+        // 3-11: false until payments are built (3-14/3-15); the Pay button stays disabled.
+        'payments' => ['enabled' => (bool) config('orders.payments_enabled')],
         // 3-06: the "Set up with AI" path for business owners. `extraction` false
         // hides it (the manual form stays); `websiteReader` false hides the
         // website step (menu files only). Both false while a switch is off or

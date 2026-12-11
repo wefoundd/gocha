@@ -9,7 +9,42 @@
  */
 import type { StructuredCardData } from '../components/ui/structuredCardModel';
 import type { MessagePost } from './types';
-import { formatClock, formatIsoDate } from '../utils/localeDateTime';
+import { formatClock, formatInstant, formatIsoDate } from '../utils/localeDateTime';
+import { formatMinor } from '../business/catalogMoney';
+import { parseCommerceSubject } from '../commerce/commerceCard';
+
+/**
+ * Order and reservation cards (3-11): the total in the app language's money
+ * format, and a reservation's time in the viewer's own timezone (the server
+ * writes it in the offset the customer booked from). Both come from
+ * `card.subject`; only the total row (`card.order.total`) and the first
+ * calendar row are rewritten.
+ */
+function localizeCommerceRows(card: StructuredCardData, language: string): StructuredCardData {
+  const subject = parseCommerceSubject(card.subject);
+  if (!subject) return card;
+  let changed = false;
+  let calendarDone = false;
+  const rows = card.rows.map((row) => {
+    if (row.icon === 'price' && (row.labelKey === 'card.order.total' || row.labelKey === 'card.reservation.price')) {
+      const text = formatMinor(subject.totalMinor, subject.currency, subject.currencyDecimals, language);
+      if (text !== row.text) {
+        changed = true;
+        return { ...row, text };
+      }
+    }
+    if (row.icon === 'calendar' && subject.startsAt && !calendarDone) {
+      calendarDone = true;
+      const text = formatInstant(subject.startsAt, language);
+      if (text !== row.text) {
+        changed = true;
+        return { ...row, text };
+      }
+    }
+    return row;
+  });
+  return changed ? { ...card, rows } : card;
+}
 
 export function localizeCardRows(
   card: StructuredCardData,
@@ -17,6 +52,9 @@ export function localizeCardRows(
   language: string,
   now: Date = new Date(),
 ): StructuredCardData {
+  if (card.type === 'order' || card.type === 'reservation') {
+    return localizeCommerceRows(card, language);
+  }
   const ride = post?.ride;
   if (card.type !== 'ride' || !ride) {
     return card;

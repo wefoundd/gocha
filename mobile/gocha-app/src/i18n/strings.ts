@@ -5,6 +5,8 @@ import { chatString, type ChatStringKey } from './chatStrings';
 import { businessString, type BusinessStringKey } from './businessStrings';
 import { catalogString, type CatalogStringKey } from './catalogStrings';
 import { photoString, type PhotoStringKey } from './photoStrings';
+import { orderString, type OrderStringKey } from './orderStrings';
+import { commerceString, type CommerceStringKey } from './commerceStrings';
 import { aiSetupString, type AiSetupStringKey } from './aiSetupStrings';
 
 /**
@@ -12,8 +14,10 @@ import { aiSetupString, type AiSetupStringKey } from './aiSetupStrings';
  * settingsStrings.ts (2-03 batch A), the screen keys in screenStrings.ts
  * (2-03 batch B), the chat keys in chatStrings.ts (2-03 batch C) and the
  * Gocha Business keys in businessStrings.ts (Phase 3) and the catalog keys in
- * catalogStrings.ts (3-09), the business photo keys in photoStrings.ts (3-07)
- * and the "Set up with AI" keys in aiSetupStrings.ts (3-06).
+ * catalogStrings.ts (3-09) and the business photo keys in photoStrings.ts (3-07)
+ * and the order screen keys in orderStrings.ts (3-12) and the ordering /
+ * booking keys in commerceStrings.ts (3-11) and the "Set up with AI" keys in
+ * aiSetupStrings.ts (3-06).
  */
 export type StringKey =
   | CoreStringKey
@@ -23,6 +27,8 @@ export type StringKey =
   | BusinessStringKey
   | CatalogStringKey
   | PhotoStringKey
+  | OrderStringKey
+  | CommerceStringKey
   | AiSetupStringKey;
 
 type CoreStringKey =
@@ -1338,6 +1344,14 @@ export function translate(language: string, key: StringKey): string {
   const photo = photoString(language, key);
   if (photo !== null) {
     return photo;
+  }
+  const order = orderString(language, key);
+  if (order !== null) {
+    return order;
+  }
+  const commerce = commerceString(language, key);
+  if (commerce !== null) {
+    return commerce;
   }
   const aiSetup = aiSetupString(language, key);
   if (aiSetup !== null) {

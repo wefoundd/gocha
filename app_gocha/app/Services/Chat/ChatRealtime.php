@@ -284,6 +284,11 @@ class ChatRealtime
             $messages,
             fn (Message $message) => MessageType::isInteractive((string) $message->type),
         )))->loadMissing('responses.user');
+        // Order and reservation cards (3-11) are drawn from their row.
+        (new EloquentCollection(array_filter(
+            $messages,
+            fn (Message $message) => MessageType::isCommerce((string) $message->type),
+        )))->loadMissing(Message::COMMERCE_RELATIONS);
 
         // Only posts have responses. Marking the others as loaded (and empty) keeps the
         // payload builder from asking the database once per message.

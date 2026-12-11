@@ -40,6 +40,13 @@ return [
             'driver' => 'session',
             'provider' => 'users',
         ],
+
+        // Web admin at /admin only (docs/design/admin.md). Own session store
+        // and cookie; Sanctum and the app never use this guard.
+        'admin' => [
+            'driver' => 'admin-session',
+            'provider' => 'admin_accounts',
+        ],
     ],
 
     /*
@@ -63,6 +70,11 @@ return [
         'users' => [
             'driver' => 'eloquent',
             'model' => App\Models\User::class,
+        ],
+
+        'admin_accounts' => [
+            'driver' => 'eloquent',
+            'model' => App\Models\AdminAccount::class,
         ],
 
         // 'users' => [

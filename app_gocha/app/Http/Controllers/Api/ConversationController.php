@@ -9,6 +9,7 @@ use App\Models\ConversationParticipant;
 use App\Models\Message;
 use App\Models\User;
 use App\Models\UserBlock;
+use App\Rules\SniffedUpload;
 use App\Services\Business\BusinessChatService;
 use App\Services\Chat\BroadcastDeliveryService;
 use App\Services\Chat\ChatMediaMessageService;
@@ -299,7 +300,7 @@ class ConversationController extends Controller
         $blocked = $this->blockedUserIdsFor($user);
         $query = $this->visibleMessagesQuery($conversation, $user)
             ->when($blocked !== [], fn ($query) => $query->whereNotIn('sender_user_id', $blocked))
-            ->with(['responses.user', 'sender', 'transcript']);
+            ->with(['responses.user', 'sender', 'transcript', ...Message::COMMERCE_RELATIONS]);
 
         if (! $cursorMode) {
             // The newest messages, oldest first.
@@ -380,6 +381,19 @@ class ConversationController extends Controller
         $this->businessChats->assertCustomerCanSend($conversation, $user);
 
         $type = (string) $request->input('type', MessageType::TEXT);
+        if (MessageType::isCommerce($type)) {
+            // 3-11: order and reservation cards exist only in business chats, and
+            // only the order API writes them (one card per order, tied to its row).
+            return $conversation->isBusinessConversation()
+                ? response()->json([
+                    'code' => 'USE_ORDER_API',
+                    'message' => 'Orders and reservations are placed from the business catalog.',
+                ], 422)
+                : response()->json([
+                    'code' => 'BUSINESS_CHAT_ONLY',
+                    'message' => 'Orders and reservations can only be placed in a chat with a business.',
+                ], 422);
+        }
         if (MessageType::isInteractive($type)) {
             return $this->storeGroupPost($request, $conversation);
         }
@@ -585,7 +599,7 @@ class ConversationController extends Controller
         $validated = $request->validate([
             'type' => ['sometimes', 'string', Rule::in([MessageType::IMAGE])],
             'text' => ['sometimes', 'nullable', 'string', 'max:4000'],
-            'image' => ['required', 'file', 'image', 'max:8192'],
+            'image' => SniffedUpload::image(8192),
         ]);
 
         $message = $this->mediaMessages->createImage(
@@ -693,7 +707,7 @@ class ConversationController extends Controller
             'date' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'after_or_equal:yesterday'],
             'time' => ['sometimes', 'nullable', 'date_format:H:i'],
             'seats' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:'.GroupPostService::RIDE_MAX_SEATS],
-            'image' => ['sometimes', 'file', 'image', 'max:8192'],
+            'image' => SniffedUpload::image(8192, SniffedUpload::PHOTO_OR_GIF, 'sometimes'),
         ]);
 
         $message = $this->groupPosts->create(
@@ -1007,7 +1021,7 @@ class ConversationController extends Controller
                     ->first());
             if ($lastIncoming) {
                 $preview = $this->translations->decorateCached($lastIncoming, $viewer)['text'];
-                if (MessageType::isInteractive((string) $lastIncoming->type)) {
+                if (MessageType::isInteractive((string) $lastIncoming->type) || MessageType::isCommerce((string) $lastIncoming->type)) {
                     // A group post reads "Ride: Woodmere → JFK", as the poster's own row does.
                     $preview = MessagePreview::post((string) $lastIncoming->type, (string) $preview);
                 } elseif (trim((string) $preview) === '') {

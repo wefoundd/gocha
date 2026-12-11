@@ -2,6 +2,7 @@
 
 namespace App\Services\Push;
 
+use App\Jobs\Push\SendCommercePushes;
 use App\Jobs\Push\SendMessagePushes;
 use App\Jobs\Push\SendTrailingConversationPush;
 use App\Models\Conversation;
@@ -14,6 +15,7 @@ use App\Support\MessagePreview;
 use App\Support\MessageType;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
@@ -77,6 +79,83 @@ class MessagePushService
             }
 
             report($e);
+        }
+    }
+
+    /**
+     * Queue the push for a status change of an order or reservation card
+     * (3-11), after the surrounding transaction commits. `$body` is a status
+     * line ("Order: Preparing", CommerceText::statusLine), never item names,
+     * addresses or notes; only ids and that line go on the queue.
+     *
+     * @param  list<int>  $userIds  the other party (CommerceCards::recipients)
+     * @param  int|null  $actorId  who made the change; null for the system
+     */
+    public function commerceUpdated(int $messageId, array $userIds, ?int $actorId, string $body): void
+    {
+        if (! $this->enabled() || $userIds === []) {
+            return;
+        }
+
+        DB::afterCommit(function () use ($messageId, $userIds, $actorId, $body) {
+            try {
+                if ($this->queueRunsInRequest()) {
+                    if (Cache::add('gocha.push.sync_queue_warned', 1, 3600)) {
+                        Log::warning('gocha.push.skipped_sync_queue');
+                    }
+
+                    return;
+                }
+
+                SendCommercePushes::dispatch($messageId, array_values(array_map('intval', $userIds)), $actorId, $body);
+            } catch (Throwable $e) {
+                if (app()->runningUnitTests()) {
+                    throw $e;
+                }
+
+                report($e);
+            }
+        });
+    }
+
+    /**
+     * Send the status-change push of a card (SendCommercePushes). The same
+     * rules as a new message, except that the person who made the change is
+     * the one left out (the card's sender is the customer, who must hear about
+     * the owner's moves), and a status change is never held back by the
+     * per-chat window.
+     *
+     * @param  list<int>  $userIds
+     */
+    public function deliverCommerce(int $messageId, array $userIds, ?int $actorId, string $body): void
+    {
+        if (! $this->enabled() || $userIds === []) {
+            return;
+        }
+
+        $audience = $this->audience([$messageId], $userIds, $actorId ?? 0);
+        $due = $this->rateLimit($audience, true);
+        if ($due === []) {
+            return;
+        }
+
+        $badges = $this->badgesByToken($due);
+        $pushes = [];
+        foreach ($due as $entry) {
+            foreach ($entry['tokens'] as $token) {
+                $pushes[] = $this->pushFor($entry, $token, $badges[$token->token_hash] ?? 0, $body);
+            }
+        }
+
+        $results = app(PushSender::class)->sendMany($pushes);
+        $dead = [];
+        foreach ($results as $key => $result) {
+            if ($result->isDeadToken()) {
+                $dead[] = $pushes[$key]->token;
+            }
+        }
+        if ($dead !== []) {
+            Log::info('gocha.push.tokens_pruned', ['rows' => $this->tokens->pruneTokens($dead)]);
         }
     }
 
@@ -193,9 +272,12 @@ class MessagePushService
      * told through the private-chat copies, like any other DM.
      *
      * @param  list<int>  $messageIds
+     * @param  int|null  $actorId  a card's status change (3-11): leave out this
+     *                             person (0 = the system, nobody) instead of the
+     *                             sender, and apply their blocks
      * @return list<array{user: User, row: ConversationParticipant, conversation: Conversation, message: Message, tokens: list<DevicePushToken>}>
      */
-    private function audience(array $messageIds, ?array $onlyUserIds): array
+    private function audience(array $messageIds, ?array $onlyUserIds, ?int $actorId = null): array
     {
         $messages = Message::query()
             ->with('sender.activeBusinessListing')
@@ -218,8 +300,8 @@ class MessagePushService
                 continue;
             }
 
-            $senderId = (int) $message->sender_user_id;
-            $hiddenBySender[$senderId] ??= UserBlock::hiddenUserIdsFor($senderId);
+            $senderId = $actorId ?? (int) $message->sender_user_id;
+            $hiddenBySender[$senderId] ??= $senderId > 0 ? UserBlock::hiddenUserIdsFor($senderId) : [];
 
             foreach ($conversation->participantRows as $row) {
                 $userId = (int) $row->user_id;
@@ -366,7 +448,7 @@ class MessagePushService
      *
      * @param  array<string, mixed>  $entry
      */
-    private function pushFor(array $entry, DevicePushToken $token, int $badge): PushMessage
+    private function pushFor(array $entry, DevicePushToken $token, int $badge, ?string $bodyOverride = null): PushMessage
     {
         /** @var User $user */
         $user = $entry['user'];
@@ -382,7 +464,7 @@ class MessagePushService
 
         if (! $contentHidden) {
             $senderName = trim((string) $message->sender?->chatDisplayName());
-            $preview = $this->preview($message);
+            $preview = $bodyOverride ?? $this->preview($message);
 
             if ($conversation->isGroup()) {
                 $title = trim((string) $conversation->name) ?: 'Group';
@@ -418,7 +500,7 @@ class MessagePushService
         $type = (string) $message->type;
         $text = trim((string) preg_replace('/\s+/u', ' ', (string) $message->body));
 
-        if (MessageType::isInteractive($type)) {
+        if (MessageType::isInteractive($type) || MessageType::isCommerce($type)) {
             // The same words as the chat list (MessagePreview::post): type and title only.
             return Str::limit(MessagePreview::post($type, $text), self::PREVIEW_LENGTH);
         }

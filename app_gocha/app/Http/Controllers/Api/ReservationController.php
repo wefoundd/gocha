@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\BusinessListing;
+use App\Models\Conversation;
 use App\Models\Reservation;
+use App\Services\Business\BusinessChatService;
 use App\Services\Commerce\CommerceService;
 use App\Support\BusinessListingStatus;
 use App\Support\IdempotencyKey;
@@ -47,6 +49,10 @@ class ReservationController extends Controller
             'note' => ['nullable', 'string', 'max:'.config('orders.limits.note_max')],
             'conversationId' => ['nullable', 'integer', 'min:1'],
         ]);
+
+        // 3-11: the card goes into the business chat, so the chat must be open
+        // to the customer (BusinessChatService::assertCustomerCanSend).
+        $this->assertChatOpen($request, $data['conversationId'] ?? null);
 
         [$reservation, $created] = $this->commerce->requestReservation($request->user(), $businessListing, $data);
 
@@ -136,6 +142,17 @@ class ReservationController extends Controller
 
     // ---- Shared ----------------------------------------------------------
 
+    private function assertChatOpen(Request $request, mixed $conversationId): void
+    {
+        if ($conversationId === null) {
+            return;
+        }
+        $chat = Conversation::query()->find((int) $conversationId);
+        if ($chat !== null && $chat->isBusinessCustomer($request->user())) {
+            app(BusinessChatService::class)->assertCustomerCanSend($chat, $request->user());
+        }
+    }
+
     private function assertBelongs(BusinessListing $listing, Reservation $reservation): void
     {
         abort_if((int) $reservation->business_listing_id !== (int) $listing->id, 404);
@@ -148,11 +165,17 @@ class ReservationController extends Controller
         return response()->json(['reservation' => $reservation->toPayload($viewer, withHistory: true)]);
     }
 
-    /** Newest first. `before` is the id of the last reservation of the previous page. */
+    /**
+     * Newest first. `before` is the id of the last reservation of the previous
+     * page. `status` is one status, `group` one of ReservationStatus::listGroups().
+     */
     private function page(Request $request, Builder $query, string $viewer): JsonResponse
     {
+        $groups = ReservationStatus::listGroups();
         $data = $request->validate([
             'status' => ['sometimes', Rule::in(ReservationStatus::all())],
+            // A list filter of the order screens (3-12): several statuses at once.
+            'group' => ['sometimes', Rule::in(array_keys($groups))],
             'limit' => ['sometimes', 'integer', 'min:1', 'max:50'],
             'before' => ['sometimes', 'integer', 'min:1'],
         ]);
@@ -160,6 +183,7 @@ class ReservationController extends Controller
 
         $rows = $query
             ->when(isset($data['status']), fn (Builder $q) => $q->where('status', $data['status']))
+            ->when(isset($data['group']), fn (Builder $q) => $q->whereIn('status', $groups[$data['group']]))
             ->when(isset($data['before']), fn (Builder $q) => $q->where('id', '<', (int) $data['before']))
             ->with(['order', 'customer'])
             ->orderByDesc('id')

@@ -330,6 +330,8 @@ export type AppMeta = {
   realtime?: unknown;
   /** 1B-02. Absent (older API) or `enabled: false`: no call buttons anywhere. */
   calls?: { enabled?: boolean } | null;
+  /** 3-11. Absent (older API) or `enabled: false`: the card's Pay button stays disabled (commerce/payment.ts). */
+  payments?: { enabled?: boolean } | null;
   /**
    * 3-06. "Set up with AI" for business owners: `extraction` false (or absent,
    * older API) hides it and the manual form stays; `websiteReader` false hides

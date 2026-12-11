@@ -45,6 +45,8 @@ type Props = {
   onSendSticker?: (key: string) => void;
   onSendVoice?: (voice: RecordedVoice) => void;
   onOpenGroupPosts?: () => void;
+  /** Customer in a business chat (3-11): order from the catalog or book a service. */
+  onOpenCommerce?: () => void;
   replyLabel?: string;
   /** Who wrote the message being answered ("You" or a name). */
   replySender?: string;
@@ -61,6 +63,7 @@ export function ChatComposer({
   onSendSticker,
   onSendVoice,
   onOpenGroupPosts,
+  onOpenCommerce,
   replyLabel,
   replySender,
   onCancelReply,
@@ -436,6 +439,17 @@ export function ChatComposer({
               accessibilityLabel={t('chat.groupPosts')}
               onPress={onOpenGroupPosts}>
               <Ionicons name="add-circle-outline" size={inlineIcon} color={colors.textSecondary} />
+            </Pressable>
+          ) : null}
+          {onOpenCommerce ? (
+            <Pressable
+              hitSlop={spacing.xs}
+              style={[styles.inlineAction, { width: sizes.controlSm, height: sizes.controlSm }, webActionStyle]}
+              accessibilityRole="button"
+              accessibilityLabel={t('commerce.entry.a11y')}
+              testID="composer-commerce"
+              onPress={onOpenCommerce}>
+              <Ionicons name="bag-handle-outline" size={inlineIcon} color={colors.textSecondary} />
             </Pressable>
           ) : null}
           {MEDIA_PICKING_SUPPORTED ? (

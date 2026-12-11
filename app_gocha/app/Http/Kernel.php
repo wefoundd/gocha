@@ -39,6 +39,25 @@ class Kernel extends HttpKernel
             \Illuminate\Routing\Middleware\SubstituteBindings::class,
         ],
 
+        // Web admin at /admin (docs/design/admin.md): its own session cookie and CSRF.
+        // Never add the app's StartSession or VerifyCsrfToken here.
+        'admin.web' => [
+            \App\Http\Middleware\Admin\AdminBoundary::class,
+            \App\Http\Middleware\EncryptCookies::class,
+            \Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse::class,
+            \App\Http\Middleware\Admin\StartAdminSession::class,
+            \Illuminate\View\Middleware\ShareErrorsFromSession::class,
+            \App\Http\Middleware\Admin\VerifyAdminCsrfToken::class,
+            \Illuminate\Routing\Middleware\SubstituteBindings::class,
+        ],
+
+        // Every signed-in admin page: account, finished 2FA, audit safety net.
+        'admin.panel' => [
+            \App\Http\Middleware\Admin\AuthenticateAdmin::class,
+            \App\Http\Middleware\Admin\EnsureAdminTwoFactor::class,
+            \App\Http\Middleware\Admin\AuditAdminMutations::class,
+        ],
+
         'api' => [
             \Laravel\Sanctum\Http\Middleware\EnsureFrontendRequestsAreStateful::class,
             \Illuminate\Routing\Middleware\ThrottleRequests::class.':api',
@@ -67,6 +86,8 @@ class Kernel extends HttpKernel
         'throttle' => \Illuminate\Routing\Middleware\ThrottleRequests::class,
         'verified' => \Illuminate\Auth\Middleware\EnsureEmailIsVerified::class,
         'admin' => \App\Http\Middleware\EnsureAdmin::class,
+        // Role check for /admin pages. `admin` above stays the /api/admin gate.
+        'admin.can' => \App\Http\Middleware\Admin\EnsureAdminPermission::class,
         'calls.enabled' => \App\Http\Middleware\EnsureCallsEnabled::class,
     ];
 }

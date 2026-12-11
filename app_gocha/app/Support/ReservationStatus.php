@@ -32,4 +32,19 @@ final class ReservationStatus
     {
         return [self::REQUESTED, self::CONFIRMED];
     }
+
+    /**
+     * The list filters of the order screens (3-12): `group` on the reservation
+     * list routes. Every status is in exactly one group.
+     *
+     * @return array<string, list<string>>
+     */
+    public static function listGroups(): array
+    {
+        return [
+            'active' => [self::REQUESTED, self::CONFIRMED],
+            'done' => [self::COMPLETED, self::NO_SHOW],
+            'cancelled' => [self::DECLINED, self::CANCELLED],
+        ];
+    }
 }

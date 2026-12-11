@@ -13,7 +13,7 @@ final class MessagePreview
         $type = (string) $message->type;
         $body = trim((string) $message->body);
 
-        if (MessageType::isInteractive($type)) {
+        if (MessageType::isInteractive($type) || MessageType::isCommerce($type)) {
             return self::post($type, $body);
         }
 
@@ -33,6 +33,9 @@ final class MessagePreview
             MessageType::POLL => 'Poll',
             MessageType::RSVP => 'RSVP',
             MessageType::RIDE => 'Ride',
+            // 3-11: "Order: 2 items · $24.50", "Reservation: Fri 7:30 PM".
+            MessageType::ORDER => 'Order',
+            MessageType::RESERVATION => 'Reservation',
             default => 'Post',
         };
         $text = trim($text);
