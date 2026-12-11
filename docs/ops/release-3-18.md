@@ -51,7 +51,8 @@ Laravel sorts by file name, so files with the same date run alphabetically. All 
 
 How to roll back:
 
-- Roll back the code first, or together. Running old code against new tables is fine (only new tables and nullable columns); running new code against rolled-back tables is not.
+- Often no schema rollback is needed: the old code runs fine against the new tables (they only add tables and columns). Deploy the old code and leave the schema.
+- If the schema must go too: `php artisan down`, roll back the migrations **while the new code is still on the server** (`migrate:rollback` needs the migration files), deploy the old code, `php artisan up`. New code must not serve requests against rolled-back tables.
 - Use `php artisan migrate:rollback --step=N` with the exact number of Phase 3 migrations to undo. A plain `migrate:rollback` undoes the whole last batch, which also contains every Phase 1A, 1B and 2 migration if they were deployed in the same run.
 - Before any rollback in production, prefer the switches in section 3. They stop new activity without deleting records.
 - Rehearse on staging with a production copy (section 1). `php artisan migrate --pretend` shows the SQL first.
@@ -142,7 +143,7 @@ Phase 3 entries in `app/Console/Kernel.php` (times in UTC, `config/app.php`):
 
 | Command | When | What | Without it |
 |---|---|---|---|
-| `gocha:orders-expire` | every minute | Expires unpaid orders past the window (gives back stock and slots), closes unanswered reservation requests; with payments on, sweeps and resends unanswered refunds | **Needed even with payments off**: unpaid orders would hold stock for ever |
+| `gocha:orders-expire` | every minute | Expires unpaid orders past the window (gives back stock and slots), cancels reservation requests still unanswered at their start time; with payments on, sweeps and resends unanswered refunds | **Needed even with payments off**: unpaid orders would hold stock for ever |
 | `gocha:payments-events-replay` | every 5 minutes | Replays failed or stuck Stripe events with backoff, cap 8 | Does nothing without a Stripe key |
 | `gocha:payments-reconcile` | daily 03:20 | Ledger against Stripe, previous 3 UTC days | Does nothing without a Stripe key |
 | `gocha:business-drafts-prune` | daily | Deletes AI drafts and menu uploads older than the retention | Uploads would stay past the promised 30 days |
