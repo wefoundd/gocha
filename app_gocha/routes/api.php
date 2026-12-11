@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\AuthReviewLoginController;
 use App\Http\Controllers\Api\AuthTokenController;
 use App\Services\Auth\ReviewLoginService;
 use App\Http\Controllers\Api\BusinessListingController;
+use App\Http\Controllers\Api\BusinessWebsiteReadController;
 use App\Http\Controllers\Api\CallController;
 use App\Http\Controllers\Api\CallWebhookController;
 use App\Http\Controllers\Api\CatchUpController;
@@ -242,6 +243,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/businesses/mine/{businessListing}/logo', [BusinessListingController::class, 'uploadLogo']);
     Route::post('/businesses/mine/{businessListing}/sync-reviews', [BusinessListingController::class, 'syncReviews']);
     Route::delete('/businesses/mine/{businessListing}', [BusinessListingController::class, 'destroy']);
+    // Safe website reader (3-04). Owner only; per-business and per-user limits are in the service.
+    Route::post('/businesses/mine/{businessListing}/website-read', [BusinessWebsiteReadController::class, 'store']);
+    Route::get('/businesses/mine/{businessListing}/website-read', [BusinessWebsiteReadController::class, 'latest']);
+    Route::get('/businesses/mine/{businessListing}/website-read/{websiteRead}', [BusinessWebsiteReadController::class, 'show']);
 
     Route::get('/groups/mine', [CommunityGroupController::class, 'mine']);
     Route::post('/groups', [CommunityGroupController::class, 'store']);

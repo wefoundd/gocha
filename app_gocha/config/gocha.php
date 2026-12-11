@@ -222,6 +222,42 @@ return [
         'max_translation_languages' => 4,
     ],
 
+    // Safe website reader (3-04, docs/design/website-reader.md). Reads a business
+    // owner's own website in a queued job. Everything it returns is untrusted.
+    'website_reader' => [
+        'enabled' => (bool) env('GOCHA_WEBSITE_READER_ENABLED', true),
+        // Sent on every request and matched in robots.txt by its product token.
+        'user_agent' => 'GochaBot/1.0 (+https://gocha.ai)',
+        'robots_token' => 'gochabot',
+        // Seconds. One request: connect, then the whole transfer. One job: deadline.
+        // The job (85 s) must end inside the queue's retry_after (90 s).
+        'connect_timeout' => 5,
+        'request_timeout' => 10,
+        'deadline' => 45,
+        // Each hop is validated again (address, port, scheme, robots.txt).
+        'max_redirects' => 3,
+        // Per response, cut off while streaming. Counted after decompression.
+        'max_bytes' => 2 * 1024 * 1024,
+        'robots_max_bytes' => 512 * 1024,
+        // Home page plus up to four same-site pages (menu, prices, hours, contact, about).
+        'max_pages' => 5,
+        // Pages, robots.txt files and every redirect hop.
+        'max_requests' => 16,
+        // Pause between pages of one site.
+        'page_delay_ms' => (int) env('GOCHA_WEBSITE_READER_PAGE_DELAY_MS', 500),
+        // Per page, in characters.
+        'max_text_chars' => 15000,
+        'max_images' => 40,
+        // New reads per hour.
+        'per_business_per_hour' => (int) env('GOCHA_WEBSITE_READER_PER_BUSINESS_PER_HOUR', 3),
+        'per_user_per_hour' => (int) env('GOCHA_WEBSITE_READER_PER_USER_PER_HOUR', 6),
+        'global_per_hour' => (int) env('GOCHA_WEBSITE_READER_GLOBAL_PER_HOUR', 120),
+        // A read still queued or running after this long is reported as failed.
+        'stale_after_seconds' => 600,
+        // Older reads of a business are deleted when a new one starts.
+        'keep_reads' => 5,
+    ],
+
     'gocha_ai' => [
         'max_history' => 20,
         'max_tokens' => 600,
