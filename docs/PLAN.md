@@ -122,12 +122,12 @@ Firebase Cloud Messaging (push; no charge for FCM itself at time of writing, ver
 - [ ] 1B-02 `[Fable]` Call backend: `calls` + `call_participants` tables, state machine (ringing → accepted / declined / missed / cancelled / ended, busy), short-lived room tokens minted only for conversation participants, respect blocks, timeouts, idempotent accept from several devices of one user, webhooks from the call service for room/participant end. Call events also delivered over Reverb.
 - [ ] 1B-03 `[Fable]` iOS ringing: PushKit VoIP push → CallKit incoming call. Every VoIP push must report a call to CallKit or iOS stops delivering them. Audio session handling, answering from the lock screen, a call ending elsewhere dismisses the ring.
 - [ ] 1B-04 `[Fable]` Android ringing: high-priority FCM data message → full-screen incoming-call notification + foreground service; answer/decline from the lock screen; Bluetooth/earpiece/speaker routing.
-- [ ] 1B-05 `[Fable]` Call client: join/leave, mute, camera on/off/flip, speaker, reconnect on network switch (Wi-Fi ↔ mobile), adaptive quality, "poor connection" indicator. Web twin where DOM mechanics differ.
-- [ ] 1B-06 `[Fable]` Group calls: start from a group, join an ongoing call from the chat banner, active-speaker layout, paged video grid, automatic audio-only fallback for weak clients, size cap from Q6.
+- [ ] 1B-05 `[Opus]` Call client: join/leave, mute, camera on/off/flip, speaker, reconnect on network switch (Wi-Fi ↔ mobile), adaptive quality, "poor connection" indicator. Web twin where DOM mechanics differ.
+- [ ] 1B-06 `[Opus]` Group calls: start from a group, join an ongoing call from the chat banner, active-speaker layout, paged video grid, automatic audio-only fallback for weak clients, size cap from Q6.
 - [ ] 1B-07 `[Fable]` Encrypted calls: transport encryption always; end-to-end media encryption turned on if 1B-01 confirms it on all platforms, with key exchange over our authenticated channel. If it fails on one platform, ship transport-encrypted and say so.
 - [ ] 1B-08 `[Opus]` Screens on the design-system slice: incoming, outgoing, in-call, group grid, call history list (Calls tab on native too), missed-call rows in chat, call buttons in chat headers.
 - [ ] 1B-09 `[Opus]` Permission strings (mic, camera, Bluetooth), background modes, Play Console declarations (foreground service type, full-screen intent), i18n strings, privacy form updates.
-- [ ] 1B-10 `[Fable]` Load and network test: 1:1 and group calls under packet loss and low bandwidth; measure the largest group that stays good. This produces the Q6 numbers.
+- [ ] 1B-10 `[Opus]` Load and network test: 1:1 and group calls under packet loss and low bandwidth; measure the largest group that stays good. This produces the Q6 numbers.
 - [ ] 1B-11 `[Opus]` Docs, version bump, store builds, deploy, smoke checks.
 
 ### Feasibility
@@ -403,6 +403,8 @@ Every task carries `[Fable]` (`claude-fable-5-2`) or `[Opus]` (`claude-opus-5-5`
 Not enough on their own: "sets a pattern", "touches a migration", "crosses a boundary", or "is a spike". Opus does those when the design is clear. Independent security reviews: Fable for auth, payments and AI tool calls; Opus for everything else. When in doubt, start with Opus and re-tag if it hits one of the four points.
 
 **Remaining Phase 1A after the tightening.** Fable: 1A-06 (client realtime sync), 1A-08 (push architecture). Opus: 1A-10, 1A-16 (private media; Fable reviews the production file migration only if it turns out non-trivial), 1A-19, 1A-21, 1A-22, 1A-24, 1A-25. 1A-02 was already started on Fable and is left to finish. Tags in later phases are re-checked against this rule at the start of each phase.
+
+**Phase 1B re-tag (2026-12-11, start of phase).** Fable: 1B-01 (spike decides E2EE and the SDK fit on RN 0.87), 1B-02 (call state machine: concurrency), 1B-03 (PushKit/CallKit), 1B-04 (Android call service), 1B-07 (media encryption). Opus: 1B-05 (the call SDK handles reconnect and quality; we wire it), 1B-06 (layouts on top of 1B-05), 1B-08, 1B-09, 1B-10, 1B-11. Phase 1B work integrates on branch `phase/1b` (cut from `phase/1a`, since 1A is not on `main` yet).
 
 Opus takes work with a known pattern and a small blast radius: screens on the design system, CRUD endpoints like existing ones, i18n, settings persistence, admin CRUD pages, tests in existing patterns, bugs with a clear repro, docs, deploys + smoke checks, store chores.
 
