@@ -59,6 +59,8 @@ export type SettingsStackParamList = {
   BusinessPhotos: { listingId: number };
   /** Owner's orders and reservations (3-12). */
   BusinessOrders: { listingId: number; tab?: 'orders' | 'reservations' };
+  /** Owner's Stripe account and payouts (3-15); `returned` = back from Stripe onboarding on web. */
+  BusinessPayments: { listingId: number; returned?: 'return' | 'retry' };
   /** The signed-in customer's own orders and reservations (3-12). */
   OrderHistory: undefined;
   /** One order or reservation; `listingId` = the owner's view of that business. */

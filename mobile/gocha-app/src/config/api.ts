@@ -46,6 +46,13 @@ export const API_PATHS = {
   /** The signed-in customer's own orders and reservations (3-10, 3-12). */
   myOrders: '/api/orders',
   myReservations: '/api/reservations',
+  /** 3-14 start endpoint for the payment sheet (3-15). Never marks the order paid. */
+  orderPayment: (orderId: number) => `/api/orders/${orderId}/payment`,
+  /** The owner's Stripe account (3-14, owner only; 404 while payments are off). */
+  businessPayments: (listingId: number) => `/api/businesses/mine/${listingId}/payments`,
+  businessPaymentsAccount: (listingId: number) => `/api/businesses/mine/${listingId}/payments/account`,
+  businessPaymentsOnboardingLink: (listingId: number) => `/api/businesses/mine/${listingId}/payments/onboarding-link`,
+  businessPayouts: (listingId: number) => `/api/businesses/mine/${listingId}/payments/payouts`,
   verificationsMine: '/api/verifications/mine',
   verificationUser: '/api/verifications/user',
   verificationBusiness: (listingId: number) => `/api/verifications/business/${listingId}`,

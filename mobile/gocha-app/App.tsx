@@ -34,6 +34,8 @@ import { ChatLinkRouter } from './src/notifications/ChatLinkRouter';
 import { InAppMessageBanner } from './src/notifications/InAppMessageBanner';
 import { CallProvider } from './src/calls/CallProvider';
 import { CallOverlay } from './src/components/calls/CallOverlay';
+import { PaymentReturnRouter } from './src/components/commerce/PaymentReturnRouter';
+import { PaymentSheetHost } from './src/components/commerce/PaymentSheetHost';
 import { ThemeProvider, useGochaTheme } from './src/theme';
 import { useBrandFonts } from './src/theme/fonts';
 import { isWebClient } from './src/utils/isWebClient';
@@ -166,6 +168,8 @@ function AppShell() {
           <ChatLinkRouter />
           <InAppMessageBanner />
           <CallOverlay />
+          <PaymentSheetHost />
+          <PaymentReturnRouter />
         </>
       ) : null}
     </NavigationContainer>

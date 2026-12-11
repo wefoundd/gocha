@@ -17,6 +17,7 @@ import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import {
   ApiError,
   deleteBusinessListing,
+  fetchAppMeta,
   fetchMyBusinessListings,
   setBusinessChatEnabled,
   submitBusinessListingForReview,
@@ -25,6 +26,7 @@ import {
 } from '../../api/client';
 import { formatApiError } from '../../api/formatApiError';
 import { listingsForTab, pickListingsTab, type ListingsTabId } from '../../business/listingsTabs';
+import { paymentsEnabled } from '../../commerce/paymentFlow';
 import { industryLabel } from '../../data/businessIndustries';
 import type { SettingsStackParamList } from '../../navigation/types';
 import { useGochaTheme } from '../../theme';
@@ -61,6 +63,8 @@ export function MyBusinessListingsScreen() {
   const [actionId, setActionId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [chatSaving, setChatSaving] = useState<number | null>(null);
+  // 3-15: the Payments entry exists only while the server has payments switched on.
+  const [paymentsOn, setPaymentsOn] = useState(false);
 
   async function toggleChat(listing: OwnerBusinessListing, enabled: boolean) {
     setChatSaving(listing.id);
@@ -83,6 +87,9 @@ export function MyBusinessListingsScreen() {
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    void fetchAppMeta()
+      .then((meta) => setPaymentsOn(paymentsEnabled(meta)))
+      .catch(() => setPaymentsOn(false));
     try {
       setListings(await fetchMyBusinessListings());
     } catch (err) {
@@ -305,6 +312,14 @@ export function MyBusinessListingsScreen() {
                     onPress={() => navigation.navigate('BusinessOrders', { listingId: listing.id })}>
                     <Text style={{ color: theme.colors.primaryText }}>{t('orders.title')}</Text>
                   </Pressable>
+                  {paymentsOn ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      testID={`listing-payments-${listing.id}`}
+                      onPress={() => navigation.navigate('BusinessPayments', { listingId: listing.id })}>
+                      <Text style={{ color: theme.colors.primaryText }}>{t('payments.title')}</Text>
+                    </Pressable>
+                  ) : null}
                   {canNavigate ? (
                     <Pressable onPress={() => openMaps(listing.address!)}>
                       <Text style={{ color: theme.colors.primaryText }}>{t('myListings.navigate')}</Text>

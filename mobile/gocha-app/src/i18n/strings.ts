@@ -8,6 +8,7 @@ import { photoString, type PhotoStringKey } from './photoStrings';
 import { orderString, type OrderStringKey } from './orderStrings';
 import { commerceString, type CommerceStringKey } from './commerceStrings';
 import { aiSetupString, type AiSetupStringKey } from './aiSetupStrings';
+import { paymentString, type PaymentStringKey } from './paymentStrings';
 
 /**
  * Every key `t()` accepts: this file's keys, the settings keys in
@@ -17,7 +18,7 @@ import { aiSetupString, type AiSetupStringKey } from './aiSetupStrings';
  * catalogStrings.ts (3-09) and the business photo keys in photoStrings.ts (3-07)
  * and the order screen keys in orderStrings.ts (3-12) and the ordering /
  * booking keys in commerceStrings.ts (3-11) and the "Set up with AI" keys in
- * aiSetupStrings.ts (3-06).
+ * aiSetupStrings.ts (3-06) and the payment keys in paymentStrings.ts (3-15).
  */
 export type StringKey =
   | CoreStringKey
@@ -29,7 +30,8 @@ export type StringKey =
   | PhotoStringKey
   | OrderStringKey
   | CommerceStringKey
-  | AiSetupStringKey;
+  | AiSetupStringKey
+  | PaymentStringKey;
 
 type CoreStringKey =
   | 'tabs.chats'
@@ -1356,6 +1358,10 @@ export function translate(language: string, key: StringKey): string {
   const aiSetup = aiSetupString(language, key);
   if (aiSetup !== null) {
     return aiSetup;
+  }
+  const payment = paymentString(language, key);
+  if (payment !== null) {
+    return payment;
   }
   const coreKey = key as CoreStringKey;
   const dict = DICTIONARIES[language as AppLanguageCode] ?? en;

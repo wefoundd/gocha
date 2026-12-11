@@ -72,6 +72,7 @@ export function CommerceCard({ chatId, card }: Props) {
   const subject = parseCommerceSubject(card.subject);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const mounted = useRef(true);
   useEffect(() => () => {
     mounted.current = false;
@@ -90,6 +91,7 @@ export function CommerceCard({ chatId, card }: Props) {
     const action = findAction(card, request);
     if (!action || !action.enabled) return;
     setMessage(null);
+    setNotice(null);
 
     let choice: CommerceChoice = {};
     const kind = confirmKind(action);
@@ -101,9 +103,14 @@ export function CommerceCard({ chatId, card }: Props) {
 
     const step = commerceStepFor(subject, action, choice);
     if (step.type === 'pay') {
-      // The one payment hook (3-15). It never marks anything paid.
-      const outcome = await startOrderPayment({ orderId: step.orderId });
-      if (outcome.status === 'unavailable' && mounted.current) setMessage(t('commerce.paymentsSoon'));
+      // The one payment hook (3-15). It never marks anything paid: the card
+      // turns into the receipt when the webhook has, through realtime or the poll.
+      const outcome = await startOrderPayment({ orderId: step.orderId, chatId });
+      if (mounted.current) {
+        if (outcome.status === 'unavailable') setMessage(t('commerce.paymentsSoon'));
+        if (outcome.status === 'failed') setMessage(t(outcome.messageKey));
+        if (outcome.status === 'submitted') setNotice(t('payment.submitted'));
+      }
       await refreshChatNow(chatId);
       return;
     }
@@ -127,6 +134,11 @@ export function CommerceCard({ chatId, card }: Props) {
       {message ? (
         <Text accessibilityRole="alert" style={[theme.text.caption, line, { color: colors.dangerText, fontFamily: theme.typography.sans }]}>
           {message}
+        </Text>
+      ) : null}
+      {notice ? (
+        <Text accessibilityLiveRegion="polite" style={[theme.text.caption, line, { color: colors.textSecondary, fontFamily: theme.typography.sans }]}>
+          {notice}
         </Text>
       ) : null}
       {/* The card sits in the left-to-right message list; the sheet takes the app's direction (web). */}

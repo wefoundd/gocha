@@ -13,6 +13,7 @@ import { LanguageSettingsScreen } from '../screens/settings/LanguageSettingsScre
 import { BusinessAiSetupScreen } from '../screens/businesses/BusinessAiSetupScreen';
 import { BusinessListingFormScreen } from '../screens/businesses/BusinessListingFormScreen';
 import { BusinessPhotosScreen } from '../screens/businesses/BusinessPhotosScreen';
+import { BusinessPaymentsScreen } from '../screens/businesses/BusinessPaymentsScreen';
 import { CatalogEditorScreen } from '../screens/businesses/CatalogEditorScreen';
 import { OrdersScreen } from '../screens/businesses/OrdersScreen';
 import { OrderDetailScreen } from '../screens/businesses/OrderDetailScreen';
@@ -46,6 +47,7 @@ export function SettingsStackNavigator() {
       <Stack.Screen name="BusinessCatalog" component={CatalogEditorScreen} />
       <Stack.Screen name="BusinessPhotos" component={BusinessPhotosScreen} />
       <Stack.Screen name="BusinessOrders" component={OrdersScreen} />
+      <Stack.Screen name="BusinessPayments" component={BusinessPaymentsScreen} />
       <Stack.Screen name="OrderHistory" component={OrdersScreen} />
       <Stack.Screen name="OrderDetail" component={OrderDetailScreen} />
       <Stack.Screen name="UsernameSettings" component={UsernameSettingsScreen} />
