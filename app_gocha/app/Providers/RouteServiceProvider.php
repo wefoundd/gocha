@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Admin\AdminAuthService;
 use App\Services\Auth\OtpResendCooldown;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Support\Providers\RouteServiceProvider as ServiceProvider;
@@ -116,6 +117,41 @@ class RouteServiceProvider extends ServiceProvider
                 ->by('calls-webhook:'.$request->ip());
         });
 
+        // Web admin sign-in (docs/design/admin.md). The account lockout is the
+        // main defence; these only slow a flood down.
+        RateLimiter::for('admin-login', function (Request $request) {
+            $email = strtolower(trim((string) $request->input('email', '')));
+
+            return [
+                Limit::perMinute((int) config('admin.login.per_ip_per_minute', 10))
+                    ->by('admin-login:ip:'.$request->ip()),
+                Limit::perMinute((int) config('admin.login.per_email_per_minute', 5))
+                    ->by('admin-login:email:'.hash('sha256', $email)),
+            ];
+        });
+
+        // Per address and per account that passed the password step, so
+        // several addresses cannot share one account's code guesses.
+        RateLimiter::for('admin-2fa', function (Request $request) {
+            $pending = $request->hasSession() ? $request->session()->get(AdminAuthService::PENDING) : null;
+            $accountId = is_array($pending) ? (string) ($pending['id'] ?? '') : '';
+
+            return [
+                Limit::perMinute((int) config('admin.login.two_factor_per_minute', 10))
+                    ->by('admin-2fa:ip:'.$request->ip()),
+                Limit::perMinute((int) config('admin.login.two_factor_per_account_per_minute', 10))
+                    ->by('admin-2fa:account:'.($accountId !== '' ? $accountId : 'none:'.$request->ip())),
+            ];
+        });
+
+        // Current password / code checks of a signed-in admin (account page).
+        RateLimiter::for('admin-reauth', function (Request $request) {
+            $id = $request->user('admin')?->getAuthIdentifier();
+
+            return Limit::perMinute((int) config('admin.reauth.per_minute', 5))
+                ->by('admin-reauth:'.($id !== null ? 'account:'.$id : 'ip:'.$request->ip()));
+        });
+
         $this->routes(function () {
             Route::middleware('api')
                 ->prefix('api')
@@ -123,6 +159,12 @@ class RouteServiceProvider extends ServiceProvider
 
             Route::middleware('web')
                 ->group(base_path('routes/web.php'));
+
+            // Web admin: own middleware group, never the app's `web` session.
+            Route::middleware('admin.web')
+                ->prefix('admin')
+                ->name('admin.')
+                ->group(base_path('routes/admin.php'));
         });
     }
 }
