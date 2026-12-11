@@ -372,4 +372,6 @@ nothing.
   IP allow-list for `/admin` removes this.
 - No "sign out everywhere" button; a password change or the disable command does it.
 - Not run in a browser against nginx: the nginx rule is written but not applied.
-- The MySQL/MariaDB triggers were tried on a local MySQL only, not on the server's MariaDB.
+- The triggers run on a local MySQL 9.6 and, in CI, on MariaDB 10.11 as root (the job
+  "API row-lock tests (MariaDB)" runs `tests/Feature/Admin`). Whether the server's database
+  user may create triggers is only known at the first deploy (`docs/ops/admin.md` section 4).

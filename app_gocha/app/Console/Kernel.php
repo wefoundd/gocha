@@ -37,6 +37,12 @@ class Kernel extends ConsoleKernel
         $schedule->command('gocha:calls-sweep')
             ->everyMinute()
             ->withoutOverlapping(2);
+
+        // Unpaid orders past their payment window give back stock and slots;
+        // reservation requests nobody answered are closed (docs/design/orders.md).
+        $schedule->command('gocha:orders-expire')
+            ->everyMinute()
+            ->withoutOverlapping(2);
     }
 
     /**

@@ -102,7 +102,8 @@ CREATE TRIGGER admin_audit_log_no_delete BEFORE DELETE ON admin_audit_log
   FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'admin_audit_log is append-only';
 ```
 
-Tried on SQLite (tests) and a local MySQL 9.6. Not yet on the server's MariaDB.
+Proven on SQLite (tests), a local MySQL 9.6 and MariaDB 10.11 in CI (as root). Not yet
+with the server's database user.
 
 `staging-refresh-db.sh` copies production data into staging: the audit log and the admin
 sign-ins (password hashes, encrypted authenticator keys) go with it. Staging has a

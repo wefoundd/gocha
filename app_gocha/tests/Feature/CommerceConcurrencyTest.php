@@ -1,0 +1,430 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\BusinessListing;
+use App\Models\CommerceTransition;
+use App\Models\Order;
+use App\Models\OrderLine;
+use App\Models\Reservation;
+use App\Models\User;
+use App\Services\Business\BusinessChatService;
+use App\Services\Commerce\CommerceService;
+use App\Support\CommerceReason;
+use App\Support\OrderStatus;
+use App\Support\ReservationStatus;
+use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
+use Symfony\Component\Process\Process;
+use Tests\Support\CommerceFixtures;
+use Tests\TestCase;
+
+/**
+ * Orders and reservations under real concurrency (3-10): several PHP
+ * processes, each with its own connection, hit CommerceService at the same
+ * moment. This is what proves the row locks; SQLite has no row locks, so the
+ * tests are skipped there (OrderTest covers the same rules one request at a
+ * time).
+ *
+ * Run: DB_CONNECTION=mysql DB_DATABASE=<empty test db> php artisan test --filter=CommerceConcurrencyTest
+ * The database is wiped (migrate:fresh). CI runs it on MariaDB. The workers
+ * read the config files, not this process's config() overrides: the caps are
+ * the defaults (5 open unpaid orders, 5 pending reservations).
+ */
+class CommerceConcurrencyTest extends TestCase
+{
+    use CommerceFixtures;
+
+    private static bool $migrated = false;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        if (! in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb'], true)) {
+            $this->markTestSkipped('Needs MySQL or MariaDB: SQLite has no row locks.');
+        }
+
+        if (! self::$migrated) {
+            Artisan::call('migrate:fresh');
+            self::$migrated = true;
+        }
+
+        config(['orders.max_open_unpaid_per_customer' => 1000]);
+    }
+
+    /**
+     * Run the jobs at the same moment, one process each.
+     *
+     * @param  list<array<string, mixed>>  $jobs
+     * @return list<array<string, mixed>>
+     */
+    private function together(array $jobs): array
+    {
+        $startAt = microtime(true) + 1.5;
+        $env = [
+            'APP_ENV' => 'testing',
+            'DB_CONNECTION' => config('database.default'),
+            'DB_DATABASE' => DB::connection()->getDatabaseName(),
+            'CACHE_DRIVER' => 'array',
+            'QUEUE_CONNECTION' => 'sync',
+        ];
+
+        $processes = [];
+        foreach ($jobs as $job) {
+            $process = new Process(
+                [PHP_BINARY, base_path('tests/Support/commerce_worker.php'), (string) $startAt, json_encode($job)],
+                base_path(),
+                $env,
+            );
+            $process->setTimeout(60);
+            $process->start();
+            $processes[] = $process;
+        }
+
+        $results = [];
+        foreach ($processes as $process) {
+            $process->wait();
+            $result = json_decode($process->getOutput(), true);
+            $this->assertIsArray($result, 'Worker failed: '.$process->getOutput().$process->getErrorOutput());
+            $results[] = $result;
+        }
+
+        // Nothing but a clean answer: no deadlock, no SQL error.
+        foreach ($results as $result) {
+            $this->assertNotSame('ERROR', $result['code'] ?? null, $result['error'] ?? '');
+        }
+
+        return $results;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $results
+     */
+    private function tally(array $results, ?string $code): int
+    {
+        return count(array_filter(
+            $results,
+            fn (array $result) => $code === null ? $result['ok'] : ($result['code'] ?? null) === $code,
+        ));
+    }
+
+    private function orderJob(User $customer, int $businessId, array $lines, ?string $key = null, ?int $conversationId = null): array
+    {
+        return [
+            'action' => 'order',
+            'userId' => $customer->id,
+            'businessId' => $businessId,
+            'data' => [
+                'idempotencyKey' => $key ?? 'key-'.$customer->id.'-'.bin2hex(random_bytes(6)),
+                'fulfilment' => 'pickup',
+                'lines' => $lines,
+                'conversationId' => $conversationId,
+            ],
+        ];
+    }
+
+    /** An order placed in this process, before the workers start. */
+    private function placed(User $customer, BusinessListing $shop, array $lines, ?int $conversationId = null): Order
+    {
+        return app(CommerceService::class)->placeOrder($customer, $shop, [
+            'idempotencyKey' => 'setup-'.bin2hex(random_bytes(8)),
+            'fulfilment' => 'pickup',
+            'lines' => $lines,
+            'conversationId' => $conversationId,
+        ])[0];
+    }
+
+    public function test_twelve_buyers_cannot_take_more_than_the_five_in_stock(): void
+    {
+        $shop = $this->listing(User::factory()->create());
+        $pizza = $this->product($shop, ['stock' => 5]);
+
+        $jobs = [];
+        for ($i = 0; $i < 12; $i++) {
+            $jobs[] = $this->orderJob(User::factory()->create(), $shop->id, [['itemId' => $pizza->id, 'quantity' => 1]]);
+        }
+        $results = $this->together($jobs);
+
+        $this->assertSame(5, $this->tally($results, null));
+        $this->assertSame(7, $this->tally($results, 'OUT_OF_STOCK'));
+        $this->assertSame(0, $this->stock($pizza));
+        $this->assertSame(5, (int) OrderLine::query()->where('catalog_item_id', $pizza->id)->sum('quantity'));
+    }
+
+    public function test_carts_that_share_items_in_opposite_order_do_not_deadlock_or_oversell(): void
+    {
+        $shop = $this->listing(User::factory()->create());
+        $pizza = $this->product($shop, ['stock' => 6]);
+        $cola = $this->product($shop, ['name' => 'Cola', 'stock' => 6]);
+
+        $jobs = [];
+        for ($i = 0; $i < 10; $i++) {
+            $lines = [['itemId' => $pizza->id, 'quantity' => 1], ['itemId' => $cola->id, 'quantity' => 1]];
+            $jobs[] = $this->orderJob(User::factory()->create(), $shop->id, $i % 2 ? $lines : array_reverse($lines));
+        }
+        $results = $this->together($jobs);
+
+        $this->assertSame(6, $this->tally($results, null));
+        $this->assertSame(4, $this->tally($results, 'OUT_OF_STOCK'));
+        $this->assertSame(0, $this->stock($pizza));
+        $this->assertSame(0, $this->stock($cola));
+    }
+
+    public function test_one_idempotency_key_sent_six_times_at_once_makes_one_order(): void
+    {
+        $shop = $this->listing(User::factory()->create());
+        $pizza = $this->product($shop, ['stock' => 10]);
+        $customer = User::factory()->create();
+
+        $job = $this->orderJob($customer, $shop->id, [['itemId' => $pizza->id, 'quantity' => 2]], 'same-key-0001');
+        $results = $this->together(array_fill(0, 6, $job));
+
+        $this->assertSame(6, $this->tally($results, null));
+        $this->assertCount(1, array_unique(array_column($results, 'id')));
+        $this->assertSame(1, Order::query()->where('customer_user_id', $customer->id)->count());
+        $this->assertSame(8, $this->stock($pizza));
+    }
+
+    public function test_eight_customers_cannot_book_the_same_slot_twice(): void
+    {
+        config(['orders.reservations.capacity_per_service' => 1]);
+        $salon = $this->listing(User::factory()->create());
+        $haircut = $this->service($salon);
+        $startsAt = now()->addDays(2)->setTime(10, 0);
+
+        $jobs = [];
+        for ($i = 0; $i < 8; $i++) {
+            $jobs[] = [
+                'action' => 'reservation',
+                'userId' => User::factory()->create()->id,
+                'businessId' => $salon->id,
+                'data' => [
+                    'idempotencyKey' => 'booking-'.$i.'-'.bin2hex(random_bytes(6)),
+                    'itemId' => $haircut->id,
+                    // Overlapping, not identical, start times.
+                    'startsAt' => $startsAt->copy()->addMinutes($i * 5)->toIso8601String(),
+                ],
+            ];
+        }
+        $results = $this->together($jobs);
+
+        $this->assertSame(1, $this->tally($results, null));
+        $this->assertSame(7, $this->tally($results, 'SLOT_FULL'));
+        $this->assertSame(1, Reservation::query()
+            ->where('catalog_item_id', $haircut->id)
+            ->whereIn('status', ReservationStatus::holdingSlot())
+            ->count());
+    }
+
+    public function test_expiry_racing_itself_and_a_payment_releases_stock_once(): void
+    {
+        $shop = $this->listing(User::factory()->create());
+        $pizza = $this->product($shop, ['stock' => 5]);
+        $customer = User::factory()->create();
+
+        $orderId = $this->together([
+            $this->orderJob($customer, $shop->id, [['itemId' => $pizza->id, 'quantity' => 3]]),
+        ])[0]['id'];
+        $this->assertSame(2, $this->stock($pizza));
+        Order::query()->whereKey($orderId)->update(['expires_at' => now()->subMinute()]);
+
+        $expire = ['action' => 'expire', 'orderId' => $orderId];
+        $pay = ['action' => 'pay', 'orderId' => $orderId, 'amount' => 3750];
+        $results = $this->together([$expire, $expire, $pay, $expire, $expire]);
+
+        $order = Order::query()->findOrFail($orderId);
+        $expired = count(array_filter($results, fn (array $result) => ($result['expired'] ?? false) === true));
+
+        if ($order->status === OrderStatus::PAID) {
+            // The payment got the lock first: nothing expired, the stock stays taken.
+            $this->assertSame(0, $expired);
+            $this->assertSame(2, $this->stock($pizza));
+        } else {
+            // An expiry got it first: exactly one, the stock is back once, and the late payment is owed back.
+            $this->assertSame(OrderStatus::EXPIRED, $order->status);
+            $this->assertSame(1, $expired);
+            $this->assertSame(5, $this->stock($pizza));
+            $this->assertTrue($order->needsRefund());
+        }
+        $this->assertSame(1, CommerceTransition::query()
+            ->where('subject_type', CommerceTransition::ORDER)
+            ->where('subject_id', $orderId)
+            ->whereColumn('from_status', '!=', 'to_status')
+            ->whereNotNull('from_status')
+            ->count());
+    }
+
+    public function test_one_customer_sending_eight_orders_at_once_stays_under_the_open_order_cap(): void
+    {
+        $shop = $this->listing(User::factory()->create());
+        $pizza = $this->product($shop, ['stock' => 100]);
+        $customer = User::factory()->create();
+        // The workers use the config file's cap of 5 (see the class comment).
+
+        $jobs = [];
+        for ($i = 0; $i < 8; $i++) {
+            $jobs[] = $this->orderJob($customer, $shop->id, [['itemId' => $pizza->id, 'quantity' => 1]]);
+        }
+        $results = $this->together($jobs);
+
+        $this->assertSame(5, $this->tally($results, null));
+        $this->assertSame(3, $this->tally($results, 'TOO_MANY_OPEN_ORDERS'));
+        $this->assertSame(5, Order::query()->where('customer_user_id', $customer->id)->count());
+        $this->assertSame(95, $this->stock($pizza));
+    }
+
+    public function test_one_customer_sending_eight_reservations_at_once_stays_under_the_pending_cap(): void
+    {
+        $salon = $this->listing(User::factory()->create());
+        $customer = User::factory()->create();
+        $start = now()->addDays(3)->setTime(8, 0);
+
+        $jobs = [];
+        for ($i = 0; $i < 8; $i++) {
+            // Eight services, so the slots do not decide it: only the cap does.
+            $service = $this->service($salon, ['name' => 'Service '.$i]);
+            $jobs[] = [
+                'action' => 'reservation',
+                'userId' => $customer->id,
+                'businessId' => $salon->id,
+                'data' => [
+                    'idempotencyKey' => 'cap-'.$i.'-'.bin2hex(random_bytes(6)),
+                    'itemId' => $service->id,
+                    'startsAt' => $start->toIso8601String(),
+                ],
+            ];
+        }
+        $results = $this->together($jobs);
+
+        $this->assertSame(5, $this->tally($results, null));
+        $this->assertSame(3, $this->tally($results, 'TOO_MANY_OPEN_RESERVATIONS'));
+        $this->assertSame(5, Reservation::query()->where('customer_user_id', $customer->id)->count());
+    }
+
+    public function test_cancels_new_orders_and_chat_messages_of_one_customer_do_not_deadlock(): void
+    {
+        $owner = User::factory()->create();
+        $shop = $this->listing($owner);
+        $pizza = $this->product($shop, ['stock' => 20]);
+        $cola = $this->product($shop, ['name' => 'Cola', 'stock' => 20]);
+        $customer = User::factory()->create();
+        $chat = app(BusinessChatService::class)->start($customer, $shop)['conversation'];
+        $both = [['itemId' => $pizza->id, 'quantity' => 1], ['itemId' => $cola->id, 'quantity' => 1]];
+
+        $first = $this->placed($customer, $shop, $both, $chat->id);
+        $second = $this->placed($customer, $shop, array_reverse($both), $chat->id);
+        $paid = $this->placed($customer, $shop, $both, $chat->id);
+        app(CommerceService::class)->markOrderPaid($paid->id, 'pi_'.$paid->id, 2500, 'USD');
+        $this->assertSame(17, $this->stock($pizza));
+
+        $results = $this->together([
+            ['action' => 'cancel', 'userId' => $customer->id, 'orderId' => $first->id],
+            $this->orderJob($customer, $shop->id, $both, conversationId: $chat->id),
+            ['action' => 'message', 'userId' => $customer->id, 'conversationId' => $chat->id],
+            ['action' => 'cancel', 'userId' => $customer->id, 'orderId' => $second->id],
+            $this->orderJob($customer, $shop->id, array_reverse($both), conversationId: $chat->id),
+            ['action' => 'message', 'userId' => $customer->id, 'conversationId' => $chat->id],
+            ['action' => 'business-move', 'userId' => $owner->id, 'orderId' => $paid->id, 'to' => OrderStatus::RECEIVED],
+            $this->orderJob($customer, $shop->id, $both, conversationId: $chat->id),
+        ]);
+
+        // together() already failed on any deadlock or SQL error.
+        $this->assertSame(8, $this->tally($results, null));
+        $open = Order::query()->where('customer_user_id', $customer->id)->where('status', '!=', OrderStatus::CANCELLED)->count();
+        $this->assertSame(4, $open);
+        $this->assertSame(16, $this->stock($pizza));
+        $this->assertSame(16, $this->stock($cola));
+    }
+
+    public function test_an_owner_deleting_their_account_while_orders_arrive_leaves_nothing_open(): void
+    {
+        $owner = User::factory()->create();
+        $shop = $this->listing($owner);
+        $pizza = $this->product($shop, ['stock' => 50]);
+        $line = [['itemId' => $pizza->id, 'quantity' => 1]];
+
+        $earlier = User::factory()->create();
+        $paid = $this->placed($earlier, $shop, $line);
+        app(CommerceService::class)->markOrderPaid($paid->id, 'pi_'.$paid->id, 1250, 'USD');
+        $unpaid = $this->placed($earlier, $shop, $line);
+
+        $jobs = [['action' => 'delete-account', 'userId' => $owner->id]];
+        for ($i = 0; $i < 6; $i++) {
+            $customer = User::factory()->create();
+            $chat = app(BusinessChatService::class)->start($customer, $shop)['conversation'];
+            $jobs[] = $this->orderJob($customer, $shop->id, $line, conversationId: $chat->id);
+            if ($i % 2 === 0) {
+                $jobs[] = ['action' => 'message', 'userId' => $customer->id, 'conversationId' => $chat->id];
+            }
+        }
+        $jobs[] = ['action' => 'cancel', 'userId' => $earlier->id, 'orderId' => $unpaid->id];
+        $results = $this->together($jobs);
+
+        $this->assertTrue($results[0]['ok'], json_encode($results[0]));
+        $this->assertNull(BusinessListing::query()->find($shop->id));
+        // An order either got in before the deletion (and was cancelled by it) or was refused.
+        foreach ($results as $result) {
+            $this->assertTrue($result['ok'] || in_array($result['code'], ['BUSINESS_UNAVAILABLE', 'INVALID_CONVERSATION', 'ITEM_UNAVAILABLE', 'INVALID_TRANSITION', 'ALREADY_IN_STATUS', 'FORBIDDEN'], true), json_encode($result));
+        }
+        $this->assertSame(0, Order::query()->whereNull('business_listing_id')->whereIn('status', OrderStatus::open())->count());
+        $paid->refresh();
+        $this->assertSame([OrderStatus::CANCELLED, true], [$paid->status, $paid->needsRefund()]);
+        $this->assertSame(CommerceReason::BUSINESS_DELETED, CommerceTransition::query()
+            ->where('subject_type', CommerceTransition::ORDER)->where('subject_id', $paid->id)->orderByDesc('id')->value('reason'));
+    }
+
+    public function test_a_customer_deleting_their_account_while_ordering_leaves_nothing_unpaid(): void
+    {
+        $shop = $this->listing(User::factory()->create());
+        $pizza = $this->product($shop, ['stock' => 50]);
+        $line = [['itemId' => $pizza->id, 'quantity' => 1]];
+        $customer = User::factory()->create();
+        $chat = app(BusinessChatService::class)->start($customer, $shop)['conversation'];
+        $existing = $this->placed($customer, $shop, $line, $chat->id);
+
+        $results = $this->together([
+            $this->orderJob($customer, $shop->id, $line, conversationId: $chat->id),
+            ['action' => 'message', 'userId' => $customer->id, 'conversationId' => $chat->id],
+            ['action' => 'delete-account', 'userId' => $customer->id],
+            $this->orderJob($customer, $shop->id, $line),
+            ['action' => 'cancel', 'userId' => $customer->id, 'orderId' => $existing->id],
+            $this->orderJob($customer, $shop->id, $line, conversationId: $chat->id),
+        ]);
+
+        $this->assertTrue($results[2]['ok'], json_encode($results[2]));
+        $this->assertNull(User::query()->find($customer->id));
+        $this->assertSame(0, Order::query()->whereNull('customer_user_id')->whereIn('status', OrderStatus::unpaid())->count());
+        // Every unit taken by an order that is now cancelled is back.
+        $this->assertSame(50, $this->stock($pizza));
+    }
+
+    public function test_idempotency_keys_differing_only_in_case_are_distinct(): void
+    {
+        $shop = $this->listing(User::factory()->create());
+        $pizza = $this->product($shop);
+        $haircut = $this->service($shop);
+        $customer = User::factory()->create();
+        $commerce = app(CommerceService::class);
+        $order = fn (string $key, int $quantity) => $commerce->placeOrder($customer, $shop, [
+            'idempotencyKey' => $key, 'fulfilment' => 'pickup', 'lines' => [['itemId' => $pizza->id, 'quantity' => $quantity]],
+        ]);
+
+        [$upper, $created] = $order('Case-Key-0001', 1);
+        $this->assertTrue($created);
+        [$lower, $created] = $order('case-key-0001', 2);
+        $this->assertTrue($created);
+        $this->assertNotSame($upper->id, $lower->id);
+        $this->assertSame($upper->id, $order('Case-Key-0001', 1)[0]->id);
+
+        $booking = fn (string $key, string $time) => $commerce->requestReservation($customer, $shop, [
+            'idempotencyKey' => $key, 'itemId' => $haircut->id, 'startsAt' => now()->addDays(4)->setTimeFromTimeString($time),
+        ]);
+        $this->assertNotSame($booking('Booking-Key-01', '10:00')[0]->id, $booking('booking-key-01', '12:00')[0]->id);
+
+        $collation = DB::selectOne(
+            "select collation_name as c from information_schema.columns where table_schema = database() and table_name = 'orders' and column_name = 'idempotency_key'",
+        );
+        $this->assertSame('ascii_bin', $collation->c);
+    }
+}

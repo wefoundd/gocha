@@ -3,8 +3,11 @@
 namespace App\Services\Business;
 
 use App\Models\BusinessListing;
+use App\Models\Conversation;
 use App\Models\User;
+use App\Services\Commerce\CommerceService;
 use App\Support\BusinessListingStatus;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -116,6 +119,7 @@ class BusinessListingService
     {
         // Catalog rows go with the database cascade; their photos do not.
         app(CatalogService::class)->deletePhotosFor($listing);
+        app(BusinessPhotoService::class)->deleteFilesFor($listing);
 
         foreach (['cover_photo_path', 'logo_photo_path'] as $column) {
             if ($listing->{$column}) {
@@ -123,7 +127,22 @@ class BusinessListingService
             }
         }
 
-        $listing->delete();
+        // Read before the transaction: no plain read may come before the
+        // locks inside it (CommerceService::settleBusinessDeletion).
+        $chatIds = Conversation::query()->where('business_listing_id', $listing->id)->orderBy('id')->pluck('id');
+
+        DB::transaction(function () use ($listing, $chatIds) {
+            // The business's chats first, then its open orders and
+            // reservations are cancelled by the system (refund requested where
+            // paid): nobody could move them once the business is gone
+            // (docs/design/orders.md section 9).
+            foreach ($chatIds as $id) {
+                Conversation::query()->whereKey($id)->lockForUpdate()->first(['id']);
+            }
+            app(CommerceService::class)->settleBusinessDeletion($listing);
+
+            $listing->delete();
+        });
     }
 
     public function storeCoverPhoto(BusinessListing $listing, string $contents, string $extension): BusinessListing
@@ -142,6 +161,8 @@ class BusinessListingService
         Storage::disk('public')->put($path, $contents);
 
         $listing->forceFill(['cover_photo_path' => $path])->save();
+        // The owner's latest choice shows: a new single cover replaces a gallery cover (3-07).
+        app(BusinessPhotoService::class)->clearCover($listing);
 
         return $listing->fresh();
     }

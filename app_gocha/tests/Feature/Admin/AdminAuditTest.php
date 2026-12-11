@@ -267,7 +267,7 @@ class AdminAuditTest extends TestCase
         $this->artisan('gocha:admin-create', ['email' => ' Owner@Example.com '])
             ->expectsQuestion('Password (at least 12 characters)', 'correct horse battery')
             ->expectsQuestion('Password again', 'correct horse battery')
-            ->expectsOutput('Created the admin sign-in for owner@example.com (admin account 1).')
+            ->expectsOutputToContain('Created the admin sign-in for owner@example.com (admin account ')
             ->assertSuccessful();
 
         $account = AdminAccount::query()->where('email', 'owner@example.com')->sole();
