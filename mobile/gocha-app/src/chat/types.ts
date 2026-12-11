@@ -193,7 +193,10 @@ export type ChatRecord = {
   isBroadcast?: boolean;
   createdByUserId?: number;
   members?: ConversationMember[];
-  isOrderAssistant?: boolean;
+  isGochaAi?: boolean;
+  /** Business conversations (3-02): 'customer' when the viewer messaged a business, 'owner' in the business inbox. */
+  businessRole?: 'customer' | 'owner';
+  business?: ChatBusiness;
   isSecret: boolean;
   listIds: string[];
   labelIds: string[];
@@ -202,6 +205,14 @@ export type ChatRecord = {
   otherUserId?: number;
   hasStatus?: boolean;
   statusUnseen?: boolean;
+};
+
+export type ChatBusiness = {
+  id: number | null;
+  slug: string | null;
+  name: string;
+  logoPhotoUrl: string | null;
+  acceptingMessages: boolean;
 };
 
 export type ChatList = {
@@ -222,6 +233,7 @@ export type ChatFilterId =
   | 'unread'
   | 'groups'
   | 'favorites'
+  | 'customers'
   | 'archived'
   | 'hidden';
 

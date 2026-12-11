@@ -3,6 +3,7 @@ import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { AdminReviewScreen } from '../screens/settings/AdminReviewScreen';
 import { AccountsScreen } from '../screens/settings/AccountsScreen';
 import { MyBusinessListingsScreen } from '../screens/settings/MyBusinessListingsScreen';
+import { BusinessVerificationScreen } from '../screens/settings/BusinessVerificationScreen';
 import { ProfileModeScreen } from '../screens/settings/ProfileModeScreen';
 import { ProfileSettingsScreen } from '../screens/settings/ProfileSettingsScreen';
 import { SettingsScreen } from '../screens/settings/SettingsScreen';
@@ -35,6 +36,7 @@ export function SettingsStackNavigator() {
       <Stack.Screen name="SubmitBusiness" component={SubmitBusinessScreen} />
       <Stack.Screen name="MyBusinessListings" component={MyBusinessListingsScreen} />
       <Stack.Screen name="BusinessListingForm" component={BusinessListingFormScreen} />
+      <Stack.Screen name="BusinessVerification" component={BusinessVerificationScreen} />
       <Stack.Screen name="UsernameSettings" component={UsernameSettingsScreen} />
       <Stack.Screen name="LanguageSettings" component={LanguageSettingsScreen} />
       <Stack.Screen name="BlockedChats" component={BlockedChatsScreen} />

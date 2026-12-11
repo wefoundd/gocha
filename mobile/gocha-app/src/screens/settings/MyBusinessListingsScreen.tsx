@@ -18,6 +18,7 @@ import {
   ApiError,
   deleteBusinessListing,
   fetchMyBusinessListings,
+  setBusinessChatEnabled,
   submitBusinessListingForReview,
   unpublishBusinessListing,
   type OwnerBusinessListing,
@@ -30,6 +31,7 @@ import { useGochaTheme } from '../../theme';
 import { useLanguage } from '../../i18n/LanguageContext';
 import type { StringKey } from '../../i18n/strings';
 import { useIsRtl } from '../../components/ui/internal';
+import { ListRow, Switch } from '../../components/ui';
 
 type TabId = ListingsTabId;
 
@@ -57,6 +59,25 @@ export function MyBusinessListingsScreen() {
   const [loading, setLoading] = useState(true);
   const [actionId, setActionId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [chatSaving, setChatSaving] = useState<number | null>(null);
+
+  async function toggleChat(listing: OwnerBusinessListing, enabled: boolean) {
+    setChatSaving(listing.id);
+    setError(null);
+    // Show the change at once; put it back if the save fails.
+    setListings((prev) => prev.map((item) => (item.id === listing.id ? { ...item, chatEnabled: enabled } : item)));
+    try {
+      const saved = await setBusinessChatEnabled(listing.id, enabled);
+      setListings((prev) => prev.map((item) => (item.id === saved.id ? saved : item)));
+    } catch {
+      setListings((prev) =>
+        prev.map((item) => (item.id === listing.id ? { ...item, chatEnabled: listing.chatEnabled } : item)),
+      );
+      setError(t('business.myListings.chatFailed'));
+    } finally {
+      setChatSaving(null);
+    }
+  }
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -215,6 +236,22 @@ export function MyBusinessListingsScreen() {
                   </Text>
                 ) : null}
 
+                {listing.status === 'approved' ? (
+                  <ListRow
+                    title={t('business.myListings.chat')}
+                    subtitle={t('business.myListings.chatHelp')}
+                    divider={false}
+                    right={
+                      <Switch
+                        accessibilityLabel={t('business.myListings.chat')}
+                        value={listing.chatEnabled}
+                        disabled={chatSaving === listing.id}
+                        onValueChange={(value) => void toggleChat(listing, value)}
+                      />
+                    }
+                  />
+                ) : null}
+
                 <View style={styles.actionRow}>
                   {canEdit ? (
                     <Pressable
@@ -242,6 +279,11 @@ export function MyBusinessListingsScreen() {
                       <Text style={{ color: theme.colors.primaryText }}>{t('myListings.unpublish')}</Text>
                     </Pressable>
                   ) : null}
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => navigation.navigate('BusinessVerification', { listingId: listing.id })}>
+                    <Text style={{ color: theme.colors.primaryText }}>{t('business.myListings.verify')}</Text>
+                  </Pressable>
                   {canNavigate ? (
                     <Pressable onPress={() => openMaps(listing.address!)}>
                       <Text style={{ color: theme.colors.primaryText }}>{t('myListings.navigate')}</Text>

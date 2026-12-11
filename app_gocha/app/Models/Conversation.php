@@ -6,6 +6,7 @@ use App\Services\Safety\ContentFilter;
 use App\Support\ConversationType;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
@@ -13,6 +14,8 @@ class Conversation extends Model
 {
     protected $fillable = [
         'type',
+        'is_business',
+        'business_listing_id',
         'name',
         'created_by_user_id',
         'last_message_body',
@@ -23,6 +26,7 @@ class Conversation extends Model
     protected $casts = [
         'last_message_at' => 'datetime',
         'message_sequence' => 'integer',
+        'is_business' => 'boolean',
     ];
 
     protected static function booted(): void
@@ -53,6 +57,29 @@ class Conversation extends Model
     public function messages(): HasMany
     {
         return $this->hasMany(Message::class);
+    }
+
+    public function businessListing(): BelongsTo
+    {
+        return $this->belongsTo(BusinessListing::class);
+    }
+
+    /** A customer's chat with a business (3-02): a `dm` kept apart from personal chats. */
+    public function isBusinessConversation(): bool
+    {
+        return (bool) $this->is_business;
+    }
+
+    /** The customer in a business conversation (the one who started it). */
+    public function isBusinessCustomer(User $user): bool
+    {
+        return $this->isBusinessConversation() && (int) $this->created_by_user_id === (int) $user->id;
+    }
+
+    /** Personal chats only: private chat lookups and contact lists never pick a business thread. */
+    public function scopePersonal(Builder $query): Builder
+    {
+        return $query->where('conversations.is_business', false);
     }
 
     public function isDirectMessage(): bool
@@ -108,6 +135,19 @@ class Conversation extends Model
             }
 
             return $this->isBroadcast() ? 'Broadcast' : 'Group';
+        }
+
+        if ($this->isBusinessConversation()) {
+            // The customer sees the business; the owner sees the customer by name.
+            if ($this->isBusinessCustomer($viewer)) {
+                $listingName = trim((string) ($this->businessListing?->name ?? $this->name));
+
+                return $listingName !== ''
+                    ? $listingName
+                    : ($this->otherParticipant($viewer)?->chatDisplayName() ?? 'Business');
+            }
+
+            return $this->otherParticipant($viewer)?->publicDisplayName() ?? 'Customer';
         }
 
         return $this->otherParticipant($viewer)?->chatDisplayName() ?? 'Conversation';

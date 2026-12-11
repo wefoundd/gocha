@@ -23,7 +23,7 @@ export type IncomingMessageNotice = {
 
 export type BannerChat = Pick<
   ChatRecord,
-  'name' | 'isGroup' | 'muted' | 'muteUntil' | 'hidden' | 'locked' | 'blocked' | 'isOrderAssistant'
+  'name' | 'isGroup' | 'muted' | 'muteUntil' | 'hidden' | 'locked' | 'blocked' | 'isGochaAi'
 >;
 
 export type MessageBannerDecision =
@@ -71,7 +71,7 @@ export function decideMessageBanner(input: {
   ) {
     return { kind: 'suppress' };
   }
-  if (chat && (chat.isOrderAssistant || chat.blocked || isMuted(chat, input.now) || input.mutedByList)) {
+  if (chat && (chat.isGochaAi || chat.blocked || isMuted(chat, input.now) || input.mutedByList)) {
     return { kind: 'suppress' };
   }
   // Nothing about a hidden or locked chat is shown: not its name, not the text.

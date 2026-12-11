@@ -89,7 +89,7 @@ describe('decideMessageBanner', () => {
     ['muted for another hour', { chat: { muted: true, muteUntil: NOW + 3_600_000 } }],
     ['in a muted list', { mutedByList: true }],
     ['blocked', { chat: { blocked: true } }],
-    ['the device-only assistant', { chat: { isOrderAssistant: true } }],
+    ['the device-only assistant', { chat: { isGochaAi: true } }],
     ['not a server chat id', { notice: { chatId: 'order-assistant' } }],
   ])('no banner: %s', (_label, overrides) => {
     expect(decide(overrides as Parameters<typeof decide>[0])).toEqual({ kind: 'suppress' });

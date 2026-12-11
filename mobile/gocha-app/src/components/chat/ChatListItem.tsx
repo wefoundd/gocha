@@ -121,8 +121,9 @@ export function ChatListItem({
               {chat.name}
             </Text>
             {chat.isSecret ? flagIcon('shield-checkmark-outline', colors.success) : null}
-            {chat.isOrderAssistant ? flagIcon('sparkles-outline', colors.primaryText) : null}
+            {chat.isGochaAi ? flagIcon('sparkles-outline', colors.primaryText) : null}
             {chat.isBusiness ? flagIcon('storefront-outline', colors.primaryText) : null}
+            {chat.businessRole === 'owner' ? flagIcon('bag-handle-outline', colors.primaryText) : null}
             {chat.locked ? flagIcon('lock-closed-outline') : null}
           </View>
           <Text

@@ -164,6 +164,7 @@ class BroadcastDeliveryService
     {
         $existing = Conversation::query()
             ->where('type', ConversationType::DM)
+            ->personal()
             ->whereHas('participantRows', fn ($query) => $query->where('user_id', $user->id))
             ->whereHas('participantRows', fn ($query) => $query->where('user_id', $other->id))
             ->first();
@@ -187,6 +188,8 @@ class BroadcastDeliveryService
             ->join('conversation_participants as theirs', 'theirs.conversation_id', '=', 'mine.conversation_id')
             ->join('conversations', 'conversations.id', '=', 'mine.conversation_id')
             ->where('conversations.type', ConversationType::DM)
+            // A broadcast copy goes to the personal chat, never a business thread (3-02).
+            ->where('conversations.is_business', false)
             ->where('mine.user_id', $user->id)
             ->whereIn('theirs.user_id', $otherUserIds)
             // Highest id first, so the lowest id is the one left in the map.

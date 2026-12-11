@@ -55,7 +55,7 @@ import {
 import { formatTypingLabel } from '../../chat/typingLabel';
 import { toUploadFile } from '../../chat/pickMedia';
 import { useLanguage } from '../../i18n/LanguageContext';
-import { ORDER_ASSISTANT_SUGGESTIONS } from '../../chat/orderAssistant';
+import { GOCHA_AI_SUGGESTIONS } from '../../chat/gochaAiChat';
 import type { ChatMessage } from '../../chat/types';
 import { copyText } from '../../utils/copyText';
 import { formatLongDate } from '../../utils/formatDateTime';
@@ -125,8 +125,14 @@ function chatSubtitle(chat: ChatRecord, t: (key: StringKey) => string): string {
   if (chat.isSecret) {
     return t('chat.secretChat');
   }
-  if (chat.isOrderAssistant) {
+  if (chat.isGochaAi) {
     return t('chat.aiAssistant');
+  }
+  if (chat.businessRole === 'owner') {
+    return t('business.inbox.customerOf').replace('{business}', chat.business?.name ?? '');
+  }
+  if (chat.businessRole === 'customer') {
+    return t('business.chat.subtitle');
   }
   return t('chat.contactInfo');
 }
@@ -319,7 +325,7 @@ export function ChatDetailScreen() {
     );
   }
 
-  // Only chats that exist on the server can be reported (not the local order assistant).
+  // Only chats that exist on the server can be reported (not the local Gocha AI chat).
   const serverChatId = /^\d+$/.test(chat.id) ? Number(chat.id) : null;
 
   async function submitReport(reason: ReportReason) {
@@ -401,7 +407,7 @@ export function ChatDetailScreen() {
       icon: 'trash-outline',
       onPress: () => chatApi.clearChat(route.params.chatId),
     },
-    ...(chat.isOrderAssistant
+    ...(chat.isGochaAi
       ? []
       : [
           chat.pinned
@@ -490,7 +496,7 @@ export function ChatDetailScreen() {
       onPress: () =>
         chat.blocked ? chatApi.unblockChat(chat.id) : chatApi.blockChat(chat.id),
     },
-    ...(chat.isOrderAssistant
+    ...(chat.isGochaAi
       ? []
       : [
           {
@@ -779,7 +785,7 @@ export function ChatDetailScreen() {
         }}
       />
 
-      {chat.isOrderAssistant ? (
+      {chat.isGochaAi ? (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
@@ -788,13 +794,31 @@ export function ChatDetailScreen() {
             styles.suggestionRow,
             { gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
           ]}>
-          {ORDER_ASSISTANT_SUGGESTIONS.map((suggestion) => (
+          {GOCHA_AI_SUGGESTIONS.map((suggestion) => (
             <Chip key={suggestion} label={suggestion} onPress={() => handleSend(suggestion)} />
           ))}
         </ScrollView>
       ) : null}
 
-      {chat.blocked && chat.otherUserId ? (
+      {chat.businessRole === 'customer' && chat.business && !chat.business.acceptingMessages && !chat.blocked ? (
+        <View
+          accessibilityRole="text"
+          style={[
+            styles.blockedBar,
+            {
+              gap: spacing.md,
+              paddingHorizontal: spacing.lg,
+              paddingTop: spacing.md,
+              backgroundColor: colors.surface,
+              borderTopColor: colors.border,
+              paddingBottom: insets.bottom + spacing.md,
+            },
+          ]}>
+          <Text style={[theme.text.caption, { color: colors.textSecondary, fontFamily: theme.typography.sans, flex: 1 }]}>
+            {t('business.chat.closed').replace('{name}', chat.business.name)}
+          </Text>
+        </View>
+      ) : chat.blocked && chat.otherUserId ? (
         <View
           style={[
             styles.blockedBar,

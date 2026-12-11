@@ -7,6 +7,7 @@ use App\Models\BusinessListing;
 use App\Models\VerificationSubmission;
 use App\Services\Media\PrivateMedia;
 use App\Services\Verification\VerificationService;
+use App\Support\VerificationStatus;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -58,8 +59,30 @@ class VerificationController extends Controller
             ], 403);
         }
 
+        // One review at a time (3-03): a new document only when there is none
+        // waiting and the listing is not verified yet (a rejection allows a re-upload).
+        if ($businessListing->isVerified()) {
+            return response()->json([
+                'code' => 'ALREADY_VERIFIED',
+                'message' => 'This business is already verified.',
+            ], 409);
+        }
+
+        $pending = VerificationSubmission::query()
+            ->where('business_listing_id', $businessListing->id)
+            ->where('status', VerificationStatus::PENDING)
+            ->exists();
+        if ($pending) {
+            return response()->json([
+                'code' => 'VERIFICATION_PENDING',
+                'message' => 'A document for this business is already waiting for review.',
+            ], 409);
+        }
+
+        // A photo or a PDF. `mimes` checks the file's content, not its name, and
+        // store() names it with the extension that content implies.
         $validated = $request->validate([
-            'document' => ['required', 'file', 'image', 'max:5120'],
+            'document' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,heic,heif,pdf', 'max:10240'],
         ]);
 
         $path = $validated['document']->store('verification/business', $this->media->diskName());

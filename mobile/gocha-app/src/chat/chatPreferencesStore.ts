@@ -220,7 +220,7 @@ export async function saveChatFlags(input: {
   const { userId, chatId, patch, apply } = input;
   const optimistic = { ...chatFlagsOf(input.current), ...patch };
 
-  // Chats that only exist on this device (the order assistant) have no server row.
+  // Chats that only exist on this device (the Gocha AI chat) have no server row.
   if (userId === null || !/^\d+$/.test(chatId)) {
     apply(chatId, optimistic);
     return true;

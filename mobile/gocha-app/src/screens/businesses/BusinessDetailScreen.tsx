@@ -1,113 +1,224 @@
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useState } from 'react';
+import { Image, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
+import { ApiError, fetchPublicBusiness, type PublicBusinessListing } from '../../api/client';
+import { useChat } from '../../chat/ChatContext';
 import { ScreenContainer } from '../../components/app/ScreenContainer';
-import { IconButton, ScreenHeader, type IconName } from '../../components/ui';
-import { getBusinessById } from '../../data/mock';
+import { SettingsGroup } from '../../components/app/SettingsGroup';
+import { Avatar, Banner, Button, EmptyState, ListRow, ScreenHeader, SkeletonRow } from '../../components/ui';
+import { useAuth } from '../../context/AuthContext';
+import { industryLabel } from '../../data/businessIndustries';
 import { useLanguage } from '../../i18n/LanguageContext';
+import type { StringKey } from '../../i18n/strings';
+import type { DiscoverStackParamList, RootTabParamList } from '../../navigation/types';
 import { useGochaTheme } from '../../theme';
-import type { DiscoverStackParamList } from '../../navigation/types';
 
+/** What a refused "Message" tap says (server rules in BusinessChatService, 3-02). */
+function startChatErrorKey(error: unknown): StringKey {
+  const code = error instanceof ApiError ? error.body.code : undefined;
+  switch (code) {
+    case 'BUSINESS_CHAT_DISABLED':
+    case 'NOT_FOUND':
+      return 'business.chat.disabled';
+    case 'USER_BLOCKED':
+      return 'business.chat.blocked';
+    case 'RATE_LIMITED':
+      return 'business.chat.rateLimited';
+    case 'OWN_BUSINESS':
+      return 'business.detail.ownListing';
+    default:
+      return 'business.chat.startFailed';
+  }
+}
+
+/** A public business page (3-01) with "Message" when the business takes chats (3-02). */
 export function BusinessDetailScreen() {
-  const navigation = useNavigation();
+  const navigation = useNavigation<NativeStackNavigationProp<DiscoverStackParamList>>();
   const route = useRoute<RouteProp<DiscoverStackParamList, 'BusinessDetail'>>();
   const { theme } = useGochaTheme();
   const { t } = useLanguage();
+  const { user } = useAuth();
+  const { startBusinessChat } = useChat();
   const { colors, spacing, radii, sizes } = theme;
   const font = { fontFamily: theme.typography.sans };
-  const business = getBusinessById(route.params.businessId);
+  const { slug, listing: initial } = route.params;
 
-  if (!business) {
-    return null;
+  const [listing, setListing] = useState<PublicBusinessListing | null>(initial ?? null);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'notFound' | 'error'>(
+    initial ? 'ready' : 'loading',
+  );
+  const [starting, setStarting] = useState(false);
+  const [chatError, setChatError] = useState<StringKey | null>(null);
+
+  const load = useCallback(() => {
+    setLoadState((prev) => (prev === 'ready' ? prev : 'loading'));
+    fetchPublicBusiness(slug)
+      .then((fresh) => {
+        setListing(fresh);
+        setLoadState('ready');
+      })
+      .catch((error: unknown) => {
+        if (error instanceof ApiError && error.status === 404) {
+          setListing(null);
+          setLoadState('notFound');
+          return;
+        }
+        // Keep showing the directory copy when only the refresh failed.
+        setLoadState((prev) => (prev === 'ready' ? prev : 'error'));
+      });
+  }, [slug]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  async function openChat(target: PublicBusinessListing) {
+    setStarting(true);
+    setChatError(null);
+    try {
+      const chatId = await startBusinessChat(target.id);
+      navigation
+        .getParent<NativeStackNavigationProp<RootTabParamList>>()
+        ?.navigate('ChatsTab', { screen: 'ChatDetail', params: { chatId } });
+    } catch (error) {
+      setChatError(startChatErrorKey(error));
+      // The business may have closed chat since this page loaded.
+      load();
+    } finally {
+      setStarting(false);
+    }
   }
 
-  const meta: { icon: IconName; label: string }[] = [
-    { icon: 'time-outline', label: business.etaLabel },
-    { icon: 'car-outline', label: business.feeLabel },
-    { icon: 'location-outline', label: business.address },
-  ];
-  const ratingLine = t('businesses.ratingLine')
-    .replace('{rating}', String(business.rating))
-    .replace('{count}', String(business.reviewCount));
+  const header = (
+    <ScreenHeader
+      title={listing?.name ?? t('discover.businesses')}
+      onBack={() => navigation.goBack()}
+      backLabel={t('common.back')}
+    />
+  );
+
+  if (!listing) {
+    return (
+      <ScreenContainer>
+        {header}
+        <View style={[styles.column, { padding: spacing.lg }]}>
+          {loadState === 'loading' ? (
+            <View accessibilityLabel={t('common.loading')} accessibilityState={{ busy: true }}>
+              <SkeletonRow />
+              <SkeletonRow />
+            </View>
+          ) : loadState === 'notFound' ? (
+            <EmptyState
+              icon="storefront-outline"
+              title={t('business.detail.notFoundTitle')}
+              message={t('business.detail.notFoundMessage')}
+            />
+          ) : (
+            <EmptyState
+              icon="cloud-offline-outline"
+              title={t('business.directory.loadFailedTitle')}
+              message={t('business.directory.loadFailedMessage')}
+              actionLabel={t('common.tryAgain')}
+              onAction={load}
+            />
+          )}
+        </View>
+      </ScreenContainer>
+    );
+  }
+
+  const isOwner = user?.id != null && user.id === listing.ownerUserId;
+  const category = listing.category ? industryLabel(listing.category) : null;
+  const address = listing.noPhysicalAddress ? null : listing.address;
 
   return (
     <ScreenContainer>
-      <ScreenHeader
-        title={business.name}
-        onBack={() => navigation.goBack()}
-        backLabel={t('common.back')}
-      />
+      {header}
+      <ScrollView contentContainerStyle={[styles.column, { padding: spacing.lg, gap: spacing.lg }]}>
+        {listing.coverPhotoUrl ? (
+          <Image
+            source={{ uri: listing.coverPhotoUrl }}
+            accessibilityIgnoresInvertColors
+            style={[styles.cover, { borderRadius: radii.card, backgroundColor: colors.surfaceAlt }]}
+          />
+        ) : null}
 
-      <ScrollView contentContainerStyle={[styles.column, { padding: spacing.lg, gap: spacing.md }]}>
-        {/* The listing's own colour stands in for a cover photo (mock data). */}
-        <View
-          style={[styles.hero, { backgroundColor: business.imageColor, borderRadius: radii.card }]}
-        />
-        <View style={{ gap: spacing.xs }}>
-          <Text accessibilityRole="header" style={[theme.text.largeTitle, font, { color: colors.text }]}>
-            {business.name}
-          </Text>
-          <Text style={[theme.text.caption, font, { color: colors.textSecondary }]}>
-            {ratingLine} · {business.priceLevel}
-          </Text>
-        </View>
-
-        <View style={[styles.metaRow, { gap: spacing.md }]}>
-          {meta.map((item) => (
-            <View key={item.icon} style={[styles.row, { gap: spacing.xs }]}>
-              <Ionicons name={item.icon} size={sizes.icon} color={colors.textSecondary} />
-              <Text style={[theme.text.caption, font, { color: colors.textSecondary }]}>
-                {item.label}
-              </Text>
-            </View>
-          ))}
-        </View>
-
-        <Text style={[theme.text.body, font, { color: colors.textSecondary }]}>
-          {business.description}
-        </Text>
-
-        {business.menu.map((section) => (
-          <View key={section.id} style={{ gap: spacing.sm }}>
-            <Text accessibilityRole="header" style={[theme.text.title, font, { color: colors.text }]}>
-              {section.title}
+        <View style={[styles.row, { gap: spacing.md }]}>
+          <Avatar name={listing.name} uri={listing.logoPhotoUrl} size="large" decorative />
+          <View style={[styles.flex, { gap: spacing.xs }]}>
+            <Text accessibilityRole="header" style={[theme.text.largeTitle, font, { color: colors.text }]}>
+              {listing.name}
             </Text>
-            <View
-              style={[
-                styles.group,
-                { borderColor: colors.border, borderRadius: radii.card, backgroundColor: colors.surface },
-              ]}>
-              {section.items.map((item, index) => (
-                <View
-                  key={item.id}
-                  style={[
-                    styles.row,
-                    {
-                      gap: spacing.md,
-                      padding: spacing.md,
-                      borderTopColor: colors.border,
-                    },
-                    index > 0 ? styles.divider : null,
-                  ]}>
-                  <View style={[styles.flex, { gap: spacing.xs }]}>
-                    <Text style={[theme.text.label, font, { color: colors.text }]}>{item.name}</Text>
-                    <Text style={[theme.text.caption, font, { color: colors.textSecondary }]}>
-                      {item.description}
-                    </Text>
-                    <Text style={[theme.text.label, font, { color: colors.text }]}>{item.price}</Text>
-                  </View>
-                  <IconButton
-                    icon="add"
-                    variant="secondary"
-                    accessibilityLabel={t('businesses.addItem').replace('{item}', item.name)}
-                  />
-                </View>
-              ))}
-            </View>
+            {listing.isVerified ? (
+              <View style={[styles.row, { gap: spacing.xs }]}>
+                <Ionicons name="checkmark-circle" size={sizes.icon - 4} color={colors.primaryText} />
+                <Text style={[theme.text.small, font, { color: colors.primaryText }]}>{t('business.verified')}</Text>
+              </View>
+            ) : null}
           </View>
-        ))}
+        </View>
+
+        {isOwner ? (
+          <Banner message={t('business.detail.ownListing')} />
+        ) : listing.chatEnabled ? (
+          <Button
+            fullWidth
+            icon="chatbubble-ellipses-outline"
+            label={t('business.detail.message')}
+            accessibilityLabel={t('business.detail.messageA11y').replace('{name}', listing.name)}
+            loading={starting}
+            onPress={() => void openChat(listing)}
+          />
+        ) : (
+          <Text style={[theme.text.caption, font, { color: colors.textSecondary }]}>
+            {t('business.chat.disabled')}
+          </Text>
+        )}
+
+        {chatError ? <Banner tone="error" message={t(chatError)} onDismiss={() => setChatError(null)} dismissLabel={t('common.close')} /> : null}
+
+        {listing.description ? (
+          <SettingsGroup title={t('business.detail.about')}>
+            <Text style={[theme.text.body, font, { color: colors.text, padding: spacing.lg }]}>
+              {listing.description}
+            </Text>
+          </SettingsGroup>
+        ) : null}
+
+        <SettingsGroup>
+          {category ? (
+            <ListRow icon="pricetag-outline" title={t('business.detail.category')} subtitle={category} />
+          ) : null}
+          {address ? (
+            <ListRow
+              icon="location-outline"
+              title={t('business.detail.address')}
+              subtitle={address}
+              chevron
+              onPress={() =>
+                void Linking.openURL(
+                  `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`,
+                )
+              }
+            />
+          ) : (
+            <ListRow icon="globe-outline" title={t('business.onlineOnly')} />
+          )}
+          {listing.website ? (
+            <ListRow
+              icon="open-outline"
+              title={t('business.detail.website')}
+              subtitle={listing.website.replace(/^https?:\/\//i, '')}
+              chevron
+              divider={false}
+              onPress={() => void Linking.openURL(listing.website!)}
+            />
+          ) : null}
+        </SettingsGroup>
       </ScrollView>
     </ScreenContainer>
   );
@@ -116,10 +227,7 @@ export function BusinessDetailScreen() {
 const styles = StyleSheet.create({
   // Readable width on a wide web window.
   column: { width: '100%', maxWidth: 720, alignSelf: 'center' },
-  hero: { width: '100%', aspectRatio: 3 },
-  metaRow: { flexDirection: 'row', flexWrap: 'wrap' },
+  cover: { width: '100%', aspectRatio: 3 },
   row: { flexDirection: 'row', alignItems: 'center' },
   flex: { flex: 1 },
-  group: { borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
-  divider: { borderTopWidth: StyleSheet.hairlineWidth },
 });

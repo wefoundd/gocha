@@ -757,9 +757,102 @@ export type BusinessListingInput = {
   submit?: boolean;
 };
 
-export async function fetchPublicBusinesses(): Promise<PublicBusinessListing[]> {
-  const payload = await apiRequest<{ listings: PublicBusinessListing[] }>(API_PATHS.businesses);
-  return payload.listings;
+/** A category with approved listings, for the Discover filter chips (3-01). */
+export type BusinessDirectoryCategory = {
+  id: string;
+  label: string;
+  count: number;
+};
+
+export type BusinessDirectoryPage = {
+  listings: PublicBusinessListing[];
+  paging: { page: number; limit: number; hasMore: boolean; nextPage: number | null };
+  categories: BusinessDirectoryCategory[];
+};
+
+export type BusinessDirectoryQuery = {
+  q?: string;
+  category?: string | null;
+  page?: number;
+  limit?: number;
+};
+
+/** One page of approved listings; search and category are filtered on the server. */
+export async function fetchPublicBusinesses(query: BusinessDirectoryQuery = {}): Promise<BusinessDirectoryPage> {
+  const params = new URLSearchParams();
+  if (query.q?.trim()) params.set('q', query.q.trim());
+  if (query.category) params.set('category', query.category);
+  if (query.page && query.page > 1) params.set('page', String(query.page));
+  if (query.limit) params.set('limit', String(query.limit));
+  const qs = params.toString();
+  const payload = await apiRequest<Partial<BusinessDirectoryPage>>(
+    qs ? `${API_PATHS.businesses}?${qs}` : API_PATHS.businesses,
+  );
+  const listings = payload.listings ?? [];
+  return {
+    listings,
+    paging: payload.paging ?? { page: query.page ?? 1, limit: listings.length, hasMore: false, nextPage: null },
+    categories: payload.categories ?? [],
+  };
+}
+
+export async function fetchPublicBusiness(slug: string): Promise<PublicBusinessListing> {
+  const payload = await apiRequest<{ listing: PublicBusinessListing }>(
+    `${API_PATHS.businesses}/${encodeURIComponent(slug)}`,
+  );
+  return payload.listing;
+}
+
+/** Start or reopen the caller's chat with a business (3-02). */
+export async function startBusinessConversation(listingId: number): Promise<ConversationRecord> {
+  const payload = await apiRequest<{ conversation: ConversationRecord }>(
+    API_PATHS.businessConversation(listingId),
+    { method: 'POST' },
+  );
+  return payload.conversation;
+}
+
+/** The owner turns customer messages on or off for one listing. */
+export async function setBusinessChatEnabled(listingId: number, enabled: boolean): Promise<OwnerBusinessListing> {
+  const payload = await apiRequest<{ listing: OwnerBusinessListing }>(API_PATHS.businessChatSetting(listingId), {
+    method: 'POST',
+    body: JSON.stringify({ enabled }),
+  });
+  return payload.listing;
+}
+
+export type VerificationSubmissionRecord = {
+  id: number;
+  type: 'user_identity' | 'business_listing' | string;
+  status: 'pending' | 'verified' | 'rejected' | string;
+  businessListingId: number | null;
+  /** Always null in owner responses: the document is private (1A-16). */
+  documentUrl: string | null;
+  reviewedAt: string | null;
+  rejectionReason: string | null;
+  createdAt: string | null;
+};
+
+export async function fetchMyVerifications(): Promise<VerificationSubmissionRecord[]> {
+  const payload = await apiRequest<{ submissions: VerificationSubmissionRecord[] }>(API_PATHS.verificationsMine);
+  return payload.submissions ?? [];
+}
+
+/** Upload a business verification document (photo or PDF) for admin review (3-03). */
+export async function uploadBusinessVerification(
+  listingId: number,
+  file: Blob,
+  fileName: string,
+  onProgress?: UploadProgressHandler,
+): Promise<VerificationSubmissionRecord> {
+  const form = new FormData();
+  form.append('document', file, fileName);
+  const payload = await apiUpload<{ submission: VerificationSubmissionRecord }>(
+    API_PATHS.verificationBusiness(listingId),
+    form,
+    onProgress,
+  );
+  return payload.submission;
 }
 
 export async function fetchBusinessIndustries(): Promise<BusinessIndustry[]> {
@@ -1150,6 +1243,9 @@ export type ConversationRecord = {
   lastActivityAt: string | null;
   unreadCount: number;
   isBusiness: boolean;
+  /** Business conversations (3-02): the viewer's side, or null on personal chats. Absent from older servers. */
+  businessRole?: 'customer' | 'owner' | null;
+  business?: ConversationBusinessRecord | null;
   isGroup?: boolean;
   isBroadcast?: boolean;
   createdByUserId?: number | null;
@@ -1159,6 +1255,15 @@ export type ConversationRecord = {
   statusUnseen?: boolean;
   isBlocked?: boolean;
 } & Partial<ConversationFlagsRecord>;
+
+export type ConversationBusinessRecord = {
+  id: number | null;
+  slug: string | null;
+  name: string;
+  logoPhotoUrl: string | null;
+  /** The customer may write only while this is true; the owner can always answer. */
+  acceptingMessages: boolean;
+};
 
 /** The viewer's own flags for one chat. Absent from servers older than 1A-09. */
 export type ConversationFlagsRecord = {

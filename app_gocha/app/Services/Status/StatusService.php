@@ -23,7 +23,7 @@ class StatusService
     {
         $conversationIds = ConversationParticipant::query()
             ->where('user_id', $user->id)
-            ->whereIn('conversation_id', Conversation::query()->where('type', ConversationType::DM)->select('id'))
+            ->whereIn('conversation_id', Conversation::query()->where('type', ConversationType::DM)->personal()->select('id'))
             ->pluck('conversation_id');
 
         if ($conversationIds->isEmpty()) {

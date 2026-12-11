@@ -241,7 +241,12 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/businesses/mine/{businessListing}/cover', [BusinessListingController::class, 'uploadCover']);
     Route::post('/businesses/mine/{businessListing}/logo', [BusinessListingController::class, 'uploadLogo']);
     Route::post('/businesses/mine/{businessListing}/sync-reviews', [BusinessListingController::class, 'syncReviews']);
+    Route::post('/businesses/mine/{businessListing}/chat', [BusinessListingController::class, 'setChat']);
     Route::delete('/businesses/mine/{businessListing}', [BusinessListingController::class, 'destroy']);
+    // Chat with a business (3-02). New threads have their own hourly/daily cap in BusinessChatService.
+    Route::post('/businesses/{businessListing}/conversation', [ConversationController::class, 'startBusiness'])
+        ->whereNumber('businessListing')
+        ->middleware('throttle:30,1');
 
     Route::get('/groups/mine', [CommunityGroupController::class, 'mine']);
     Route::post('/groups', [CommunityGroupController::class, 'store']);

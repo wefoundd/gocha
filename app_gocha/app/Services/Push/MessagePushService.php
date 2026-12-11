@@ -387,6 +387,10 @@ class MessagePushService
             if ($conversation->isGroup()) {
                 $title = trim((string) $conversation->name) ?: 'Group';
                 $body = $senderName !== '' ? $senderName.': '.$preview : $preview;
+            } elseif ($conversation->isBusinessConversation()) {
+                // 3-02: the customer sees the business name, the owner the customer's name.
+                $title = trim($conversation->displayNameFor($user)) ?: self::GENERIC_TITLE;
+                $body = $preview;
             } else {
                 $title = $senderName !== '' ? $senderName : self::GENERIC_TITLE;
                 $body = $preview;

@@ -44,6 +44,11 @@ export async function pickDocument(): Promise<PickedMedia | null> {
   );
 }
 
+/** A PDF, for a business verification document (3-03). Photos use `pickImage`. */
+export async function pickPdf(): Promise<PickedMedia | null> {
+  return pickFile('application/pdf,.pdf');
+}
+
 export async function pickImage(): Promise<PickedMedia | null> {
   return pickFile('image/*');
 }
