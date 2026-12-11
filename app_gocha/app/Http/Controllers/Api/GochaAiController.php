@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Services\Ai\Pipeline\AiConsent;
 use App\Http\Controllers\Controller;
 use App\Services\GochaAi\GochaAiChatService;
 use Illuminate\Http\JsonResponse;
@@ -12,8 +13,10 @@ use Throwable;
 
 class GochaAiController extends Controller
 {
-    public function __construct(private readonly GochaAiChatService $chat)
-    {
+    public function __construct(
+        private readonly GochaAiChatService $chat,
+        private readonly AiConsent $consent,
+    ) {
     }
 
     public function chat(Request $request): JsonResponse
@@ -25,7 +28,7 @@ class GochaAiController extends Controller
             'history.*.content' => ['required_with:history', 'string', 'max:4000'],
         ]);
 
-        if (! $request->user()->allowsAiProcessing()) {
+        if (! $this->consent->canTrigger($request->user(), AiConsent::ASSISTANT_CHAT)) {
             return response()->json([
                 'code' => 'AI_CONSENT_REQUIRED',
                 'message' => 'Turn on AI features in Settings to chat with Gocha AI.',

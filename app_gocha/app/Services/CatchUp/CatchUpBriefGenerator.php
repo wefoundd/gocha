@@ -176,8 +176,8 @@ class CatchUpBriefGenerator
 
         // Summaries send chat text to OpenAI, so they need the reader's opt-in
         // and only include messages from senders who opted in (guideline 5.1.2).
-        // Both rules live in AiConsent (4-02 changes them there).
-        if (! $this->consent->allows($user)) {
+        // Both rules live in AiConsent.
+        if (! $this->consent->canTrigger($user, AiConsent::CATCH_UP)) {
             return self::SKIPPED;
         }
 
@@ -188,7 +188,8 @@ class CatchUpBriefGenerator
                 ->orderByDesc('id')
                 ->limit($limit)
                 ->get()
-                ->reverse()
+                ->reverse(),
+            AiConsent::CATCH_UP,
         );
 
         if ($messages->isEmpty()) {
@@ -245,6 +246,12 @@ class CatchUpBriefGenerator
             }
 
             throw $e;
+        }
+
+        // Asked again: the reader may have turned AI off while the model was
+        // answering, and the purge has then already run. Nothing is stored.
+        if (! $this->consent->stillAllows((int) $user->id, AiConsent::CATCH_UP)) {
+            return self::SKIPPED;
         }
 
         CatchUpBrief::query()->updateOrCreate(

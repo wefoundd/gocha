@@ -215,6 +215,7 @@ Route::middleware('auth:sanctum')->group(function () {
         ->middleware('throttle:5,1');
     Route::post('/profile/accept-terms', [ProfileController::class, 'acceptTerms']);
     Route::post('/profile/ai-consent', [ProfileController::class, 'updateAiConsent']);
+    Route::post('/profile/ai-consent/later', [ProfileController::class, 'deferAiConsent']);
     Route::get('/blocks', [SafetyController::class, 'blocks']);
     Route::post('/blocks', [SafetyController::class, 'block']);
     Route::delete('/blocks/{user}', [SafetyController::class, 'unblock']);

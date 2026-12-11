@@ -2,6 +2,7 @@
 
 namespace App\Services\Locale;
 
+use App\Services\Ai\Pipeline\AiConsent;
 use App\Models\Message;
 use App\Models\User;
 use App\Services\Ai\MeteredOpenAiClient;
@@ -14,7 +15,10 @@ class MessageTranslationService
 {
     public const PER_REQUEST_REMOTE_LIMIT = 8;
 
-    public function __construct(private readonly MeteredOpenAiClient $openai) {}
+    public function __construct(
+        private readonly MeteredOpenAiClient $openai,
+        private readonly AiConsent $consent,
+    ) {}
 
     /**
      * @return array{text: string, originalText: string, isTranslated: bool, sourceLanguage: string|null}
@@ -30,6 +34,12 @@ class MessageTranslationService
         ];
 
         if ((int) $message->sender_user_id === (int) $viewer->id) {
+            return $original;
+        }
+
+        // A translation is AI output: a reader who has AI off gets the original,
+        // also when a translation was stored for someone else (4-02).
+        if (! $this->consent->canShowOutputTo($viewer, AiConsent::TRANSLATION)) {
             return $original;
         }
 
@@ -74,7 +84,7 @@ class MessageTranslationService
 
         // Message text only goes to OpenAI when both the reader and the sender
         // have opted in to AI features (App Store guideline 5.1.2).
-        if (! $viewer->allowsAiProcessing() || ! $this->senderAllowsAi($message)) {
+        if (! $this->consent->canProcessMessage($message, AiConsent::TRANSLATION)) {
             return $original;
         }
 
@@ -119,6 +129,9 @@ class MessageTranslationService
         if (trim($text) === '' || preg_match('/\p{L}/u', $text) !== 1) {
             return null;
         }
+        if (! $this->consent->canProcessMessage($message, AiConsent::TRANSCRIPTION)) {
+            return null;
+        }
 
         try {
             // Own hourly budget that never opens the shared circuit: transcripts cannot
@@ -139,13 +152,6 @@ class MessageTranslationService
         return $translated !== '' && $translated !== trim($text) ? $translated : null;
     }
 
-    private function senderAllowsAi(Message $message): bool
-    {
-        $sender = $message->relationLoaded('sender') ? $message->sender : $message->sender()->first();
-
-        return $sender instanceof User && $sender->allowsAiProcessing();
-    }
-
     /**
      * Cached translation only. Used for conversation list previews so a list
      * load never opens a new OpenAI call.
@@ -156,7 +162,9 @@ class MessageTranslationService
     {
         $body = (string) $message->body;
         $target = AppLanguage::normalize((string) ($viewer->language ?? '')) ?? AppLanguage::DEFAULT;
-        $cached = $this->cachedForTarget($message, $target);
+        $cached = $this->consent->canShowOutputTo($viewer, AiConsent::TRANSLATION)
+            ? $this->cachedForTarget($message, $target)
+            : null;
         if ($cached !== null) {
             return $cached;
         }

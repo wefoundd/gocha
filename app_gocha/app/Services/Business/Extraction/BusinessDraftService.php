@@ -2,6 +2,7 @@
 
 namespace App\Services\Business\Extraction;
 
+use App\Services\Ai\Pipeline\AiConsent;
 use App\Exceptions\BusinessPhotoException;
 use App\Jobs\Business\ExtractBusinessDraft;
 use App\Models\BusinessDraft;
@@ -50,6 +51,7 @@ class BusinessDraftService
 
     public function __construct(
         private readonly MeteredOpenAiClient $openAi,
+        private readonly AiConsent $consent,
         private readonly DraftValidator $validator,
         private readonly UploadInspector $inspector,
         private readonly PrivateMedia $media,
@@ -69,12 +71,15 @@ class BusinessDraftService
         return $this->enabled() && ! ($driver === 'sync' && ! app()->environment('local', 'testing'));
     }
 
-    /** The AI consent gate (the same one as transcription and Catch Up): the listing owner's. */
+    /**
+     * The AI consent gate. The website text and menu files are the owner's own
+     * content and the draft goes back to the owner, so the rule is the
+     * owner's consent (AiConsent::canTrigger), read fresh each time, whoever
+     * pressed the button (docs/design/ai-consent.md).
+     */
     public function ownerConsents(BusinessListing $listing): bool
     {
-        $owner = User::query()->find($listing->owner_user_id);
-
-        return $owner !== null && $owner->allowsAiProcessing();
+        return $this->consent->canTrigger(User::query()->find($listing->owner_user_id), AiConsent::BUSINESS_DRAFT);
     }
 
     // ---------------------------------------------------------------- uploads

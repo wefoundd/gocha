@@ -42,6 +42,21 @@ class UserFactory extends Factory
         return $this->state(fn (array $attributes) => [
             'ai_features_enabled' => true,
             'ai_consent_decided_at' => now(),
+            'ai_consent_version' => 1,
+            'ai_consent_version_agreed_at' => now(),
+        ]);
+    }
+
+    /**
+     * The user agreed to the always-on AI wording (consent version 2, 4-02).
+     */
+    public function aiAlwaysOn(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'ai_features_enabled' => true,
+            'ai_consent_decided_at' => now(),
+            'ai_consent_version' => 2,
+            'ai_consent_version_agreed_at' => now(),
         ]);
     }
 

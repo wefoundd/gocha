@@ -2,15 +2,13 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Services\Ai\Pipeline\AiConsent;
 use App\Http\Controllers\Controller;
-use App\Jobs\Chat\PurgeSenderTranscripts;
 use App\Models\BusinessListing;
-use App\Models\CatchUpBrief;
 use App\Models\User;
 use App\Models\UserBlock;
 use App\Rules\SniffedUpload;
 use App\Services\Business\BusinessListingService;
-use App\Services\Business\Extraction\BusinessDraftService;
 use App\Services\Profile\CharacterAvatarService;
 use App\Services\Profile\DiscoverableUserSearch;
 use App\Support\AppLanguage;
@@ -291,22 +289,37 @@ class ProfileController extends Controller
     {
         $validated = $request->validate([
             'enabled' => ['required', 'boolean'],
+            // The consent wording the app showed (4-02). An app from before
+            // 4-02 sends none and showed version 1.
+            'version' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:1000'],
         ]);
 
         $user = $request->user();
-        $user->forceFill([
-            'ai_features_enabled' => (bool) $validated['enabled'],
-            'ai_consent_decided_at' => now(),
-        ])->save();
+        $consent = app(AiConsent::class);
 
-        if (! $validated['enabled']) {
-            // Turning AI off also removes the summaries it already produced.
-            CatchUpBrief::query()->where('user_id', $user->id)->delete();
-            // ...and the transcripts of their voice notes (2-08).
-            PurgeSenderTranscripts::dispatch((int) $user->id)->afterCommit();
-            // ...and their AI business drafts and the menu files given for them (3-05).
-            app(BusinessDraftService::class)->purgeForOwner((int) $user->id);
+        if ($validated['enabled']) {
+            $consent->grant($user, isset($validated['version']) ? (int) $validated['version'] : null);
+        } else {
+            // Stops all AI work for them at once and queues the deletion of what
+            // AI made from their content: Catch Up briefs, voice-note transcripts,
+            // stored translations, AI business drafts (docs/design/ai-consent.md).
+            $consent->withdraw($user);
         }
+
+        return response()->json([
+            'user' => $user->fresh()->toAuthPayload(),
+        ]);
+    }
+
+    /**
+     * "Not now" on the sheet that asks again after the AI wording changed
+     * (4-02). Keeps everything the user agreed to before and stops the sheet
+     * from showing again for this version.
+     */
+    public function deferAiConsent(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        app(AiConsent::class)->deferReask($user);
 
         return response()->json([
             'user' => $user->fresh()->toAuthPayload(),

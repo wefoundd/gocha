@@ -99,7 +99,7 @@ class AiPipeline
 
             $conversationIds = [];
             foreach ($messages as $message) {
-                if ($consent->allowsMessage($message)) {
+                if ($consent->messageMayStartWork($message)) {
                     $conversationIds[(int) $message->conversation_id] = true;
                 }
             }
