@@ -25,7 +25,7 @@ The backend state machines for buying from a business's catalog (`docs/design/ca
 
 Business, customer and item links are nullable and become NULL when the row they point at is deleted: an order is a record of a sale. What happens to open orders on deletion: section 9.
 
-**Fee columns: NULL.** `fee_bps` and `fee_minor` are nullable and nothing in 3-10 writes them. The percentage comes from an admin setting that does not exist yet and its rounding and refund rule (Q9) belong to 3-14; a config default stamped on real orders now would be a number 3-14 has to distrust. 3-14 sets both in `CommerceService::createOrder` and `createReservation`, at the two lines marked `3-14 snapshots the fee here`.
+**Fee columns: NULL until 3-14** (now set at creation when payments are on; `docs/design/payments-stripe.md` section 15)**.** `fee_bps` and `fee_minor` are nullable and nothing in 3-10 writes them. The percentage comes from an admin setting that does not exist yet and its rounding and refund rule (Q9) belong to 3-14; a config default stamped on real orders now would be a number 3-14 has to distrust. 3-14 sets both in `CommerceService::createOrder` and `createReservation`, at the two lines marked `3-14 snapshots the fee here`.
 
 ## 3. Order states
 
@@ -106,7 +106,7 @@ Table: `App\Support\ReservationTransitions`. Extra codes: `SLOT_FULL` 409, `ITEM
 | declined | `cancelled`, refund requested if it was paid (always) |
 | cancelled by the customer before confirmation | `cancelled`, refund requested if paid |
 | cancelled by the customer after confirmation | `cancelled`, **no** refund requested: the business decides |
-| cancelled by the business | `cancelled`, refund requested unless `refund: false` |
+| cancelled by the business | `cancelled`, refund requested if paid (always since 3-14; `refund: false` on a paid booking is 422 `REFUND_REQUIRED`) |
 | completed or no-show | `completed` (the business keeps the payment) |
 | payment window passed unpaid | order `expired`, reservation `cancelled` by the system, slot free |
 | nobody answered by the start time | reservation `cancelled`, order `cancelled`, refund requested if paid |
@@ -208,7 +208,7 @@ Locking: the deletion locks the user's conversations, then the user, then the bu
 
 ## 10. Not handled here
 
-- A business cancelling a paid **reservation** may still pass `refund: false` from `confirmed` (the order rule in section 3 does not cover reservations). The client's terms should decide; the order rule is the model.
+- A business cancelling a paid **reservation** must refund it (changed in 3-14): `refund: false` on a confirmed, paid booking is refused with 422 `REFUND_REQUIRED`, like the order rule in section 3. The client's terms may still change this.
 - An admin suspending a business (3-17) does nothing to its open orders yet.
 - Account deletion racing a message send in one of the user's chats no longer deadlocks (section 5), but a message stored after the deletion committed fails on its sender reference; the app cannot get there because the user's tokens are gone.
 - A refund made outside the app on a live paid reservation marks the order `refunded` and leaves the reservation as it is.

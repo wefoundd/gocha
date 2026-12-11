@@ -250,6 +250,9 @@ class CommerceCardTest extends TestCase
         $this->assertNull($owner['subject']['paymentOrderId']);
 
         config(['orders.payments_enabled' => true]);
+        // 3-14: an order made while payments were off has no payment terms and stays unpayable.
+        $this->assertFalse($this->cardFor($this->customer)['primaryAction']['enabled']);
+        \App\Models\Order::query()->whereKey($orderId)->update(['stripe_account_id' => 'acct_card_test']);
         $this->assertTrue($this->cardFor($this->customer)['primaryAction']['enabled']);
         $this->assertSame(['enabled' => true], $this->getJson('/api/meta')->json('payments'));
     }

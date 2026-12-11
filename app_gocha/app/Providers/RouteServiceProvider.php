@@ -110,6 +110,18 @@ class RouteServiceProvider extends ServiceProvider
                 ->by('orders-create:'.($request->user()?->id ?: $request->ip()));
         });
 
+        // Starting a payment calls Stripe (3-14).
+        RateLimiter::for('payments-start', function (Request $request) {
+            return Limit::perMinute((int) config('payments.start_per_minute', 20))
+                ->by('payments-start:'.($request->user()?->id ?: $request->ip()));
+        });
+
+        // Stripe posts from its own addresses, in bursts. The signature is the
+        // real gate; this only stops a flood.
+        RateLimiter::for('stripe-webhook', function (Request $request) {
+            return Limit::perMinute(6000)->by('stripe-webhook:'.$request->ip());
+        });
+
         // The call service posts from a few addresses, several events per call.
         // The signature is the real gate; this only stops a flood.
         RateLimiter::for('calls-webhook', function (Request $request) {

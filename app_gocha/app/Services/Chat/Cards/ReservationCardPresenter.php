@@ -55,7 +55,7 @@ class ReservationCardPresenter implements CardPresenter
         $status = (string) $reservation->status;
         $payment = $reservation->order;
         $paymentDue = $payment !== null && $payment->status === OrderStatus::AWAITING_PAYMENT;
-        $paymentsOn = (bool) config('orders.payments_enabled');
+        $paymentsOn = (bool) config('orders.payments_enabled') && $payment?->stripe_account_id !== null;
         $currency = (string) $reservation->currency;
         $offset = is_array($message->metadata['commerce'] ?? null) ? ($message->metadata['commerce']['utcOffset'] ?? null) : null;
 

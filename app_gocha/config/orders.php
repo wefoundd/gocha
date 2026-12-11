@@ -8,8 +8,9 @@ return [
     // long, then `gocha:orders-expire` closes it and gives them back.
     'payment_window_minutes' => (int) env('GOCHA_ORDER_PAYMENT_WINDOW_MINUTES', 15),
 
-    // 3-11: the Pay button on order and reservation cards. Off until payments
-    // (3-14, 3-15) are built: the card shows "Payments are coming soon".
+    // The one payments switch. 3-11: the Pay button on order and reservation
+    // cards (off: "Payments are coming soon"). 3-14: the Stripe endpoints,
+    // the fee and the charges_enabled gate (config/payments.php).
     // Published in /api/meta as `payments.enabled`. Nothing on the client can
     // mark an order paid either way.
     'payments_enabled' => (bool) env('GOCHA_PAYMENTS_ENABLED', false),

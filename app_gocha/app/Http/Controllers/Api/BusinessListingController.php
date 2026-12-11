@@ -152,7 +152,11 @@ class BusinessListingController extends Controller
 
         return response()->json([
             // The gallery (3-07) only on the business page, not in directory rows.
-            'listing' => $listing->toPublicPayload() + ['photos' => $listing->publicPhotosPayload()],
+            'listing' => $listing->toPublicPayload() + [
+                'photos' => $listing->publicPhotosPayload(),
+                // 3-14: Stripe lets this business charge cards right now.
+                'acceptsPayments' => app(\App\Services\Payments\PaymentTerms::class)->accepts($listing),
+            ],
         ]);
     }
 

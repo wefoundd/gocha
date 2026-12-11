@@ -14,7 +14,9 @@ use App\Support\CommerceReason;
 use App\Support\OrderStatus;
 use App\Support\ReservationStatus;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Symfony\Component\Process\Process;
 use Tests\Support\CommerceFixtures;
 use Tests\TestCase;
@@ -68,6 +70,8 @@ class CommerceConcurrencyTest extends TestCase
             'DB_DATABASE' => DB::connection()->getDatabaseName(),
             'CACHE_DRIVER' => 'array',
             'QUEUE_CONNECTION' => 'sync',
+            // 3-14: the workers bind a fake Stripe; this only says "configured".
+            'STRIPE_SECRET_KEY' => 'sk_test_worker',
         ];
 
         $processes = [];
@@ -426,5 +430,121 @@ class CommerceConcurrencyTest extends TestCase
             "select collation_name as c from information_schema.columns where table_schema = database() and table_name = 'orders' and column_name = 'idempotency_key'",
         );
         $this->assertSame('ascii_bin', $collation->c);
+    }
+
+    // ---- Refunds (3-14, docs/design/payments-stripe.md section 4) --------
+
+    /** A card-paid order put straight into a status, as the payment webhook would have left it. */
+    private function cardPaid(BusinessListing $shop, User $customer, string $status, bool $refundRequested = false): Order
+    {
+        return Order::query()->create([
+            'kind' => 'order',
+            'business_listing_id' => $shop->id,
+            'business_name' => $shop->name,
+            'customer_user_id' => $customer->id,
+            'status' => $status,
+            'fulfilment_type' => 'pickup',
+            'currency' => 'USD',
+            'total_minor' => 1250,
+            'payment_intent_id' => 'pi_conc_'.bin2hex(random_bytes(6)),
+            'stripe_account_id' => 'acct_conc',
+            'paid_at' => now(),
+            'cancelled_at' => $status === OrderStatus::CANCELLED ? now() : null,
+            'refund_requested_at' => $refundRequested ? now() : null,
+        ]);
+    }
+
+    public function test_six_partial_refunds_at_once_cannot_exceed_the_payment(): void
+    {
+        $owner = User::factory()->create();
+        $shop = $this->listing($owner);
+        $order = $this->cardPaid($shop, User::factory()->create(), OrderStatus::PAID);
+
+        // 12.50 paid; six refunds of 5.00 arrive together. At most two fit. A
+        // tap that arrives while an identical refund is still on its way to
+        // Stripe is that refund again (same row, same key), not a new one.
+        $results = $this->together(array_fill(0, 6, [
+            'action' => 'refund', 'userId' => $owner->id, 'orderId' => $order->id, 'amount' => 500,
+        ]));
+
+        $this->assertSame(6, $this->tally($results, null) + $this->tally($results, 'REFUND_EXCEEDS_PAYMENT'));
+
+        $rows = \App\Models\OrderRefund::query()->where('order_id', $order->id)->orderBy('seq')->get();
+        $this->assertContains($rows->count(), [1, 2]);
+        $this->assertSame(range(1, $rows->count()), $rows->pluck('seq')->all());
+        $this->assertSame(500 * $rows->count(), (int) $rows->sum('amount_minor'));
+        $this->assertSame($rows->count(), $rows->pluck('stripe_refund_id')->filter()->unique()->count());
+        // Partly refunded: the order carries on.
+        $this->assertSame(OrderStatus::PAID, $order->fresh()->status);
+    }
+
+    public function test_the_refund_job_and_the_owner_refunding_in_full_at_once_refund_once(): void
+    {
+        $owner = User::factory()->create();
+        $shop = $this->listing($owner);
+        $order = $this->cardPaid($shop, User::factory()->create(), OrderStatus::CANCELLED, refundRequested: true);
+
+        // The queued job, its retry and the sweep, while the owner taps "refund" four times.
+        $jobs = [];
+        for ($i = 0; $i < 4; $i++) {
+            $jobs[] = ['action' => 'refund-job', 'orderId' => $order->id];
+            $jobs[] = ['action' => 'refund', 'userId' => $owner->id, 'orderId' => $order->id];
+        }
+        $results = $this->together($jobs);
+
+        // Every worker got a clean answer; whoever lost was told nothing is left.
+        $this->assertSame(8, $this->tally($results, null) + $this->tally($results, 'REFUND_EXCEEDS_PAYMENT'));
+
+        $rows = \App\Models\OrderRefund::query()->where('order_id', $order->id)->get();
+        $this->assertCount(1, $rows, 'One refund row, so one Stripe refund');
+        $this->assertSame([1, 1250, 'succeeded'], [$rows[0]->seq, $rows[0]->amount_minor, $rows[0]->status]);
+        $this->assertSame(OrderStatus::REFUNDED, $order->fresh()->status);
+        $this->assertSame(1, CommerceTransition::query()
+            ->where('subject_type', 'order')->where('subject_id', $order->id)
+            ->where('to_status', OrderStatus::REFUNDED)->count());
+    }
+
+    public function test_two_dashboard_partial_refunds_settling_at_once_return_the_right_total_fee(): void
+    {
+        Schema::create('fake_stripe_fees', function (Blueprint $table) {
+            $table->string('id')->primary();
+            $table->integer('amount');
+            $table->integer('amount_refunded');
+        });
+        Schema::create('fake_stripe_fee_refunds', function (Blueprint $table) {
+            $table->id();
+            $table->string('fee_id');
+            $table->integer('amount');
+            $table->string('idempotency_key')->unique();
+        });
+
+        try {
+            $owner = User::factory()->create();
+            $shop = $this->listing($owner);
+            $order = $this->cardPaid($shop, User::factory()->create(), OrderStatus::PAID);
+            $order->forceFill(['fee_bps' => 100, 'fee_minor' => 13, 'fee_refundable' => true, 'application_fee_id' => 'fee_conc'])->save();
+            DB::table('fake_stripe_fees')->insert(['id' => 'fee_conc', 'amount' => 13, 'amount_refunded' => 0]);
+
+            // The business refunds 12.50 in two halves in its Stripe Dashboard;
+            // both refund webhooks settle at the same moment. Neither returned
+            // Gocha's fee, so the true-up must return all 0.13, once.
+            $refund = fn (string $id) => [
+                'id' => $id, 'status' => 'succeeded', 'amount' => 625, 'currency' => 'usd',
+                'payment_intent' => $order->payment_intent_id, 'charge' => null, 'metadata' => [],
+                'failure_reason' => null, 'created' => time(), 'balance_transaction' => null,
+            ];
+            $this->together([
+                ['action' => 'sync-refund', 'orderId' => $order->id, 'refund' => $refund('re_dash_a')],
+                ['action' => 'sync-refund', 'orderId' => $order->id, 'refund' => $refund('re_dash_b')],
+            ]);
+
+            $this->assertSame(13, (int) DB::table('fake_stripe_fees')->where('id', 'fee_conc')->value('amount_refunded'));
+            $this->assertSame(13, (int) DB::table('fake_stripe_fee_refunds')->sum('amount'));
+            $this->assertSame(0, \App\Models\PaymentReconciliationIssue::query()->where('type', 'fee_true_up_refused')->count());
+            $this->assertSame(OrderStatus::REFUNDED, $order->fresh()->status);
+        } finally {
+            Schema::dropIfExists('fake_stripe_fee_refunds');
+            Schema::dropIfExists('fake_stripe_fees');
+        }
     }
 }

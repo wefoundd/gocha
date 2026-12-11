@@ -42,6 +42,12 @@ class BusinessListingPolicy
         return (int) $listing->owner_user_id === (int) $user->id;
     }
 
+    /** The business's Stripe account and onboarding (3-14). */
+    public function managePayments(User $user, BusinessListing $listing): bool
+    {
+        return (int) $listing->owner_user_id === (int) $user->id;
+    }
+
     public function placeOrder(User $user, BusinessListing $listing): bool
     {
         return $listing->status === BusinessListingStatus::APPROVED

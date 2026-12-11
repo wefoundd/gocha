@@ -487,16 +487,22 @@ class ReservationTest extends TestCase
         $this->actingAs($this->customer)->postJson("/api/reservations/{$id}/cancel")->assertOk();
         $this->assertSame([OrderStatus::CANCELLED, false], [$payment($orderId)->status, $payment($orderId)->needsRefund()]);
 
-        // Cancelled by the business: refunded unless it says otherwise.
+        // Cancelled by the business: always refunded.
         [$id, $orderId] = $paidBooking($times[3]);
         $this->businessMove($id, S::CONFIRMED)->assertOk();
         $this->businessMove($id, S::CANCELLED)->assertOk();
         $this->assertTrue($payment($orderId)->needsRefund());
 
+        // A business cannot cancel a paid booking and keep the money (3-14,
+        // the order rule): refused, nothing changes.
         [$id, $orderId] = $paidBooking($times[4]);
         $this->businessMove($id, S::CONFIRMED)->assertOk();
-        $this->businessMove($id, S::CANCELLED, ['refund' => false])->assertOk();
-        $this->assertFalse($payment($orderId)->needsRefund());
+        $this->businessMove($id, S::CANCELLED, ['refund' => false])
+            ->assertStatus(422)->assertJsonPath('code', 'REFUND_REQUIRED')->assertJsonPath('status', S::CONFIRMED);
+        $this->assertSame([OrderStatus::PAID, false], [$payment($orderId)->status, $payment($orderId)->needsRefund()]);
+        $this->assertSame(S::CONFIRMED, \App\Models\Reservation::query()->findOrFail($id)->status);
+        $this->businessMove($id, S::CANCELLED, ['refund' => true])->assertOk();
+        $this->assertSame([OrderStatus::CANCELLED, true], [$payment($orderId)->status, $payment($orderId)->needsRefund()]);
 
         // Cancelled before paying: the payment is cancelled, nothing to refund.
         [$id, $orderId] = $paidBooking($times[5], pay: false);
