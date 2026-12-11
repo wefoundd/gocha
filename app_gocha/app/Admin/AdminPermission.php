@@ -49,6 +49,12 @@ final class AdminPermission
     /** Create, disable, enable a web admin sign-in, or reset its 2FA. */
     public const ADMINS_MANAGE = 'admins.manage';
 
+    /** AI cost page: usage, budgets, circuit breaker, queue depth (4-01). */
+    public const AI_VIEW = 'ai.view';
+
+    /** Close the AI circuit breaker by hand. */
+    public const AI_MANAGE = 'ai.manage';
+
     public const ROLE_ADMIN = 'admin';
 
     public const ROLE_SUPPORT = 'support';
@@ -75,6 +81,8 @@ final class AdminPermission
             self::AUDIT_VIEW,
             self::ADMINS_VIEW,
             self::ADMINS_MANAGE,
+            self::AI_VIEW,
+            self::AI_MANAGE,
         ],
         // Support works on reports and looks users up. Disabling a user is admin only (3-17).
         self::ROLE_SUPPORT => [

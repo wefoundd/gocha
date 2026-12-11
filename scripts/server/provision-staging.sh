@@ -95,6 +95,7 @@ else
 fi
 supervisor_name_is_ours gocha-staging-reverb
 supervisor_name_is_ours gocha-staging-queue
+supervisor_name_is_ours gocha-staging-ai
 
 if command -v redis-cli >/dev/null 2>&1 && [[ "$(redis-cli -h 127.0.0.1 ping 2>&1 || true)" == "PONG" ]]; then
   for db in "$REDIS_DB" "$REDIS_CACHE_DB"; do
@@ -450,18 +451,25 @@ else
 fi
 
 # ---------------------------------------------------------------------------------------
-section "5. Supervisor programs: gocha-staging-queue, gocha-staging-reverb"
+section "5. Supervisor programs: gocha-staging-queue, gocha-staging-ai, gocha-staging-reverb"
 
 if [[ -f "$STAGING_PATH/artisan" && -d "$STAGING_PATH/vendor" ]]; then
   write_supervisor_program gocha-staging-queue "$STAGING_PATH" 1 75 \
     "$PHP_BIN" artisan queue:work redis --queue=default --sleep=1 --tries=3 --backoff=5 --timeout=60 --max-time=3600 --max-jobs=1000
   QUEUE_CHANGED="$LAST_CHANGED"
+  # AI pipeline (4-01, docs/design/ai-pipeline.md section 13): the same `ai` queue and worker
+  # shape as production (gocha-ai), one process. It idles until staging's .env has
+  # QUEUE_CONNECTION=redis and GOCHA_AI_PIPELINE_ENABLED=true.
+  write_supervisor_program gocha-staging-ai "$STAGING_PATH" 1 95 \
+    "$PHP_BIN" artisan queue:work redis --queue=ai --sleep=3 --tries=1 --timeout=85 --max-time=3600 --max-jobs=200
+  AI_CHANGED="$LAST_CHANGED"
   write_supervisor_program gocha-staging-reverb "$STAGING_PATH" 1 15 \
     "$PHP_BIN" artisan reverb:start --host=127.0.0.1 --port="$REVERB_PORT"
-  if [[ "$QUEUE_CHANGED" -eq 1 || "$LAST_CHANGED" -eq 1 ]]; then
-    supervisor_update gocha-staging-queue gocha-staging-reverb
+  if [[ "$QUEUE_CHANGED" -eq 1 || "$AI_CHANGED" -eq 1 || "$LAST_CHANGED" -eq 1 ]]; then
+    supervisor_update gocha-staging-queue gocha-staging-ai gocha-staging-reverb
   fi
   supervisor_wait_running gocha-staging-queue || true
+  supervisor_wait_running gocha-staging-ai || true
   supervisor_wait_running gocha-staging-reverb || true
 else
   log "The code is not deployed to $STAGING_PATH yet, so the programs would only crash."

@@ -22,6 +22,7 @@ final class AdminNav
         ['label' => 'Orders', 'route' => 'admin.orders', 'permission' => AdminPermission::ORDERS_VIEW, 'about' => 'Orders and reservations'],
         ['label' => 'Payouts', 'route' => 'admin.payouts', 'permission' => AdminPermission::PAYOUTS_VIEW, 'about' => 'Ledger and Stripe payouts'],
         ['label' => 'Admins', 'route' => 'admin.admins', 'permission' => AdminPermission::ADMINS_VIEW, 'about' => 'Admin sign-ins and their 2FA'],
+        ['label' => 'AI costs', 'route' => 'admin.ai', 'permission' => AdminPermission::AI_VIEW, 'about' => 'AI spend, budgets, breaker, queue'],
         ['label' => 'Audit log', 'route' => 'admin.audit', 'permission' => AdminPermission::AUDIT_VIEW, 'about' => 'Every admin action'],
     ];
 

@@ -3,6 +3,7 @@
 use App\Admin\AdminPermission as P;
 use App\Http\Controllers\Admin\AccountController;
 use App\Http\Controllers\Admin\AdminAccountController;
+use App\Http\Controllers\Admin\AiCostController;
 use App\Http\Controllers\Admin\AuditLogController;
 use App\Http\Controllers\Admin\BusinessController;
 use App\Http\Controllers\Admin\DashboardController;
@@ -107,4 +108,8 @@ Route::middleware('admin.panel')->group(function () {
         Route::post('admins/{adminAccount}/enable', [AdminAccountController::class, 'enable'])->name('admins.enable');
         Route::post('admins/{adminAccount}/reset-2fa', [AdminAccountController::class, 'resetTwoFactor'])->middleware('throttle:admin-reauth')->name('admins.reset-2fa');
     });
+
+    // AI cost page (4-01, docs/design/ai-pipeline.md): read-only, plus one audited action behind a password re-check.
+    Route::get('ai', [AiCostController::class, 'index'])->middleware('admin.can:'.P::AI_VIEW)->name('ai');
+    Route::post('ai/breaker/reset', [AiCostController::class, 'resetBreaker'])->middleware(['admin.can:'.P::AI_MANAGE, 'throttle:admin-reauth'])->name('ai.breaker.reset');
 });

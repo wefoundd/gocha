@@ -441,6 +441,7 @@ missing row is still audited. The API order is unchanged (none of these run ther
 | 10.6 | Fees | admin | `GET fees`, `POST fees` | `fees.changed` |
 | 10.7 | Payouts | admin | `GET payouts` | none (read only) |
 | 10.8 | Admins | admin | `GET admins`, `POST admins`, `POST admins/{id}/disable`, `.../enable`, `.../reset-2fa` | `admins.created`, `.disabled`, `.enabled`, `.2fa_reset` |
+| 4-01 | AI costs | admin | `GET ai`, `POST ai/breaker/reset` (password re-check) | `ai.breaker_reset`, `ai.breaker_reset_refused` (`docs/design/ai-pipeline.md` section 9) |
 
 ### 10.1 Businesses and suspension
 

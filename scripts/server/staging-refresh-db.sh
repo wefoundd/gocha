@@ -91,7 +91,7 @@ artisan_staging() {
 staging_programs() {
   local action="$1" name
   command -v supervisorctl >/dev/null 2>&1 || return 0
-  for name in gocha-staging-queue gocha-staging-reverb; do
+  for name in gocha-staging-queue gocha-staging-ai gocha-staging-reverb; do
     if [[ -f "$(supervisor_conf_path "$name")" ]]; then
       supervisorctl "$action" "$name:*" || true
     fi

@@ -2,6 +2,9 @@
 
 namespace App\Services\Ai;
 
+use App\Services\Ai\Pipeline\AiGate;
+use App\Services\Ai\Pipeline\AiModelTiers;
+use App\Services\Ai\Pipeline\AiReservation;
 use App\Services\Alerts\SuperAdminAlerter;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
@@ -12,8 +15,99 @@ use RuntimeException;
 
 class MeteredOpenAiClient
 {
-    public function __construct(private SuperAdminAlerter $alerts)
+    public function __construct(private SuperAdminAlerter $alerts, private AiCircuitBreaker $breaker)
     {
+    }
+
+    /**
+     * One JSON chat call for a pipeline feature (4-01, docs/design/ai-pipeline.md).
+     * It needs the reservation AiGate hands out, so it cannot be reached
+     * without the consent, breaker and budget checks. The model comes from the
+     * reservation's tier; the money was already taken from the ledger budgets,
+     * so the older hourly call budget is not used here. One HTTP attempt: the
+     * breaker and the caller decide about trying again.
+     *
+     * Logs carry the correlation id, step, tier and model only.
+     *
+     * @param  array<int, array{role: string, content: string}>  $messages
+     */
+    public function chatJsonFor(AiReservation $reservation, array $messages, string $step, ?int $maxTokens = null): OpenAiCallResult
+    {
+        if (Cache::get('openai:circuit')) {
+            throw new OpenAiCircuitOpenException('OpenAI circuit breaker is open.');
+        }
+
+        // Everything below up to the request is "not sent": the gate gives the estimate back.
+        $apiKey = config('gocha.openai.api_key');
+        if (! is_string($apiKey) || $apiKey === '') {
+            throw new OpenAiNotSentException('OPENAI_API_KEY is not configured.');
+        }
+
+        $url = rtrim((string) config('gocha.openai.base_url', 'https://api.openai.com/v1'), '/').'/chat/completions';
+        if (! str_starts_with($url, 'https://api.openai.com/')) {
+            throw new OpenAiNotSentException('OpenAI base URL is not allowlisted.');
+        }
+
+        // The estimate was taken for a prompt of this size; a bigger one could cost more than was reserved.
+        if (AiGate::promptBytes($messages) > $reservation->maxPromptBytes) {
+            throw new OpenAiNotSentException('The prompt is larger than its budget reservation.');
+        }
+
+        // Never more output than the reservation paid for.
+        $limit = $reservation->maxOutputTokens;
+        if ($maxTokens !== null && $maxTokens > 0) {
+            $limit = $limit > 0 ? min($limit, $maxTokens) : $maxTokens;
+        }
+        $body = [
+            'model' => $reservation->model,
+            'messages' => $messages,
+            'response_format' => ['type' => 'json_object'],
+            'max_completion_tokens' => $limit > 0 ? $limit : (int) config('gocha.openai.max_tokens', 400),
+            'store' => false,
+        ];
+        // Only the cheap tier is known to take a temperature; reasoning models refuse one.
+        if ($reservation->tier === AiModelTiers::CHEAP) {
+            $body['temperature'] = 0.2;
+        }
+
+        $started = microtime(true);
+        $response = $this->postWithRetry(
+            fn () => Http::timeout((int) config('gocha.openai.timeout', 20))
+                ->connectTimeout((int) config('gocha.openai.connect_timeout', 5))
+                ->withToken($apiKey)
+                ->acceptJson()
+                ->post($url, $body),
+            $reservation->correlationId,
+            $step,
+            1,
+            (int) config('gocha.ai_pipeline.breaker.slow_ms', 12_000),
+        );
+        $latencyMs = (int) round((microtime(true) - $started) * 1000);
+
+        $payload = $response->json();
+        $content = data_get($payload, 'choices.0.message.content');
+        $decoded = is_string($content) ? json_decode($content, true) : null;
+
+        Log::info('gocha.openai.call', [
+            'correlation_id' => $reservation->correlationId,
+            'step' => $step,
+            'model' => $reservation->model,
+            'tier' => $reservation->tier,
+        ]);
+
+        // Tokens are read before the content is judged: a useless answer is still billed.
+        $result = new OpenAiCallResult(
+            is_array($decoded) ? $decoded : [],
+            $reservation->model,
+            (int) data_get($payload, 'usage.prompt_tokens', 0),
+            (int) data_get($payload, 'usage.completion_tokens', 0),
+            $latencyMs,
+        );
+        if (! is_array($decoded)) {
+            throw new OpenAiUnusableAnswerException('OpenAI returned non-JSON content.', $result);
+        }
+
+        return $result;
     }
 
     /**
@@ -338,9 +432,64 @@ class MeteredOpenAiClient
     }
 
     /**
+     * Every OpenAI request goes through here. While the pipeline flag is on the
+     * circuit breaker is asked first and told how the call ended; with the flag
+     * off it is inert and this is the plain retry loop.
+     *
      * @param  \Closure(): Response  $send
+     * @param  int|null  $slowMs  a call slower than this counts as slow (null: latency is not judged)
      */
     private function postWithRetry(
+        \Closure $send,
+        string $correlationId,
+        string $step,
+        int $attempts = 3,
+        ?int $slowMs = null,
+    ): Response {
+        if (! $this->breaker->active()) {
+            return $this->sendWithRetry($send, $correlationId, $step, $attempts);
+        }
+
+        $admission = $this->breaker->admit();
+        if ($admission === AiCircuitBreaker::REFUSED) {
+            throw new OpenAiCircuitOpenException('OpenAI circuit breaker is open.');
+        }
+
+        $started = microtime(true);
+        try {
+            $response = $this->sendWithRetry($send, $correlationId, $step, $attempts);
+        } catch (OpenAiHttpException $e) {
+            // Only OpenAI's invalid_api_key opens the breaker at once. Other 401/403 answers
+            // count as ordinary failures. A request we built wrongly (400, 404, 422) says
+            // nothing about their health.
+            if ($e->isKeyRejected()) {
+                $this->breaker->recordFailure(true);
+            } elseif ($e->isAuth() || $e->isProviderFault()) {
+                $this->breaker->recordFailure();
+            }
+
+            throw $e;
+        } catch (ConnectionException $e) {
+            $this->breaker->recordFailure();
+
+            throw $e;
+        } finally {
+            // A probe whose outcome decided nothing (a 400, an error before sending) must
+            // not hold the slot until it expires: the next caller may probe.
+            if ($admission === AiCircuitBreaker::PROBE) {
+                $this->breaker->releaseProbe();
+            }
+        }
+
+        $this->breaker->recordSuccess((int) round((microtime(true) - $started) * 1000), $slowMs);
+
+        return $response;
+    }
+
+    /**
+     * @param  \Closure(): Response  $send
+     */
+    private function sendWithRetry(
         \Closure $send,
         string $correlationId,
         string $step,
@@ -365,11 +514,17 @@ class MeteredOpenAiClient
                 ]);
 
                 if (in_array($status, [401, 403], true)) {
-                    throw new RuntimeException('OpenAI rejected the API key.');
+                    // The code only (e.g. invalid_api_key); the message can echo part of the key.
+                    $code = OpenAiHttpException::codeFrom($response->json());
+                    throw new OpenAiHttpException(
+                        $code === 'invalid_api_key' ? 'OpenAI rejected the API key.' : 'OpenAI refused the request (HTTP '.$status.').',
+                        $status,
+                        $code,
+                    );
                 }
 
                 if (! in_array($status, [408, 429, 502, 503, 504], true) || $attempt === $attempts) {
-                    throw new RuntimeException('OpenAI HTTP '.$status);
+                    throw new OpenAiHttpException('OpenAI HTTP '.$status, $status, OpenAiHttpException::codeFrom($response->json()));
                 }
             } catch (ConnectionException $e) {
                 $lastError = $e;

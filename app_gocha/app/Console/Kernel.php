@@ -19,6 +19,12 @@ class Kernel extends ConsoleKernel
         $schedule->command('gocha:catch-up-watchdog')
             ->everyTenMinutes();
 
+        // AI budget reservations whose worker died before settling (docs/design/ai-pipeline.md
+        // section 5). A no-op while nothing is reserved, so it runs with the pipeline flag off too.
+        $schedule->command('gocha:ai-reservations-expire')
+            ->everyFiveMinutes()
+            ->withoutOverlapping(10);
+
         $schedule->command('gocha:status-prune')
             ->hourly()
             ->withoutOverlapping(10);

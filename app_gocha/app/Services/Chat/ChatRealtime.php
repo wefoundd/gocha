@@ -12,6 +12,7 @@ use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\User;
 use App\Models\UserBlock;
+use App\Services\Ai\Pipeline\AiPipeline;
 use App\Services\Push\MessagePushService;
 use App\Support\MessageType;
 use Closure;
@@ -246,14 +247,22 @@ class ChatRealtime
         // broadcast failure cannot lose it and it cannot stop the broadcast.
         $this->pushes->messagesCreated($messages);
 
-        $this->sendMessageEvents(
-            $messages,
-            fn (Message $message, array $userIds, array $payload) => new MessageCreated($userIds, [
-                'conversationId' => (int) $message->conversation_id,
-                'sequence' => $message->sequence,
-                'message' => $payload,
-            ]),
-        );
+        try {
+            $this->sendMessageEvents(
+                $messages,
+                fn (Message $message, array $userIds, array $payload) => new MessageCreated($userIds, [
+                    'conversationId' => (int) $message->conversation_id,
+                    'sequence' => $message->sequence,
+                    'message' => $payload,
+                ]),
+            );
+        } finally {
+            // AI pipeline (docs/design/ai-pipeline.md): off by default. After the broadcast,
+            // so it never delays it, and even when the broadcast failed. One delayed job per
+            // conversation at most, a few batched reads for the whole send; it guards itself
+            // (never throws outside tests) and never calls a model here.
+            app(AiPipeline::class)->messagesCreated($messages);
+        }
     }
 
     /**
