@@ -39,6 +39,7 @@ class AdminAccount extends Authenticatable
         'failed_attempts' => 'integer',
         'auth_version' => 'integer',
         'totp_last_step' => 'integer',
+        'password_change_required' => 'boolean',
     ];
 
     public function user(): BelongsTo
@@ -52,9 +53,21 @@ class AdminAccount extends Authenticatable
         return '';
     }
 
+    /**
+     * Off, an unknown role, or a Gocha user an admin disabled (3-17 review):
+     * not active. AuthenticateAdmin checks this on every request, so a live
+     * session ends at its next page. The user is read once per loaded model
+     * (each admin request loads the account again).
+     */
     public function isActive(): bool
     {
-        return $this->disabled_at === null && in_array($this->role, AdminPermission::ROLES, true);
+        if ($this->disabled_at !== null || ! in_array($this->role, AdminPermission::ROLES, true)) {
+            return false;
+        }
+
+        $user = $this->user;
+
+        return $user instanceof User && ! $user->isDisabled();
     }
 
     public function isLocked(): bool

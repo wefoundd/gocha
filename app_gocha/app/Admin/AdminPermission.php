@@ -20,7 +20,8 @@ final class AdminPermission
 
     public const USERS_VIEW = 'users.view';
 
-    public const USERS_HANDLE = 'users.handle';
+    /** Turn a Gocha user off and on (3-17: admin only). */
+    public const USERS_DISABLE = 'users.disable';
 
     public const BUSINESSES_VIEW = 'businesses.view';
 
@@ -42,6 +43,12 @@ final class AdminPermission
 
     public const AUDIT_VIEW = 'audit.view';
 
+    /** The list of web admin sign-ins (3-17). */
+    public const ADMINS_VIEW = 'admins.view';
+
+    /** Create, disable, enable a web admin sign-in, or reset its 2FA. */
+    public const ADMINS_MANAGE = 'admins.manage';
+
     /** AI cost page: usage, budgets, circuit breaker, queue depth (4-01). */
     public const AI_VIEW = 'ai.view';
 
@@ -62,7 +69,7 @@ final class AdminPermission
             self::REPORTS_VIEW,
             self::REPORTS_HANDLE,
             self::USERS_VIEW,
-            self::USERS_HANDLE,
+            self::USERS_DISABLE,
             self::BUSINESSES_VIEW,
             self::BUSINESSES_MANAGE,
             self::VERIFICATIONS_VIEW,
@@ -72,17 +79,18 @@ final class AdminPermission
             self::ORDERS_VIEW,
             self::PAYOUTS_VIEW,
             self::AUDIT_VIEW,
+            self::ADMINS_VIEW,
+            self::ADMINS_MANAGE,
             self::AI_VIEW,
             self::AI_MANAGE,
         ],
-        // Support works on reports and users only.
+        // Support works on reports and looks users up. Disabling a user is admin only (3-17).
         self::ROLE_SUPPORT => [
             self::DASHBOARD_VIEW,
             self::ACCOUNT_SELF,
             self::REPORTS_VIEW,
             self::REPORTS_HANDLE,
             self::USERS_VIEW,
-            self::USERS_HANDLE,
         ],
     ];
 

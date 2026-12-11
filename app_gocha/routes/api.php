@@ -6,7 +6,6 @@ use App\Http\Controllers\Api\SafetyController;
 use App\Http\Controllers\Api\AccountLinkController;
 use App\Http\Controllers\Api\AccountSettingsController;
 use App\Http\Controllers\Api\Admin\AdminBusinessListingController;
-use App\Http\Controllers\Api\Admin\AdminPaymentSettingsController;
 use App\Http\Controllers\Api\Admin\AdminVerificationController;
 use App\Http\Controllers\Api\AuthOtpController;
 use App\Http\Controllers\Api\AuthReviewLoginController;
@@ -396,8 +395,8 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/business-listings/{businessListing}/approve', [AdminBusinessListingController::class, 'approve']);
         Route::post('/business-listings/{businessListing}/reject', [AdminBusinessListingController::class, 'reject']);
 
-        Route::get('/payments/fee', [AdminPaymentSettingsController::class, 'show']);
-        Route::put('/payments/fee', [AdminPaymentSettingsController::class, 'update']);
+        // No fee route here (3-17 review): the fee changes only in the web admin
+        // (/admin/fees, 2FA and an audit row). The app never read or set it.
 
         Route::get('/verifications', [AdminVerificationController::class, 'index']);
         Route::post('/verifications/{verificationSubmission}/approve', [AdminVerificationController::class, 'approve']);

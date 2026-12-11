@@ -111,6 +111,33 @@ class RealtimeTest extends TestCase
         $this->assertSame([$alice->id, $bob->id], $this->recipients($this->dispatched(MessageCreated::class)));
     }
 
+    public function test_a_disabled_member_gets_nothing_more_on_a_socket_still_open(): void
+    {
+        [$alice, $bob, $carol, $conversationId] = $this->group();
+        $message = Message::query()->create([
+            'conversation_id' => $conversationId, 'sender_user_id' => $alice->id, 'type' => 'text', 'body' => 'Before', 'sequence' => 99,
+        ]);
+        // Disabled by an admin (3-17). Their socket may still be subscribed; only the server's audience stops it.
+        app(\App\Services\Auth\UserDisableService::class)->disable($carol, null, 'Spam');
+        $this->fakeChatEvents();
+
+        $this->actingAs($alice)->postJson("/api/conversations/{$conversationId}/messages", ['text' => 'After Carol'])
+            ->assertCreated();
+        $this->actingAs($alice)->postJson("/api/conversations/{$conversationId}/typing", ['typing' => true])->assertOk();
+        $this->actingAs($bob)->postJson("/api/conversations/{$conversationId}/read")->assertOk();
+        $realtime = app(ChatRealtime::class);
+        $realtime->messageUpdated($message);                                       // commerce card updates go through here
+        $realtime->messageDeleted(Conversation::query()->findOrFail($conversationId), $message, $alice, 'everyone');
+        $realtime->conversationChanged(Conversation::query()->findOrFail($conversationId), 'preferences', [$carol->id, $bob->id]);
+
+        foreach ([MessageCreated::class, MessageUpdated::class, MessageDeleted::class, UserTyping::class, ReceiptUpdated::class, ConversationUpdated::class] as $event) {
+            $this->assertNotEmpty($this->dispatched($event), $event);
+            $this->assertNotContains($carol->id, $this->recipients($this->dispatched($event)), $event);
+        }
+        $this->assertSame([$alice->id, $bob->id], $this->recipients($this->dispatched(MessageCreated::class)));
+        $this->assertContains($bob->id, $this->recipients($this->dispatched(ConversationUpdated::class)));
+    }
+
     public function test_someone_removed_from_a_broadcast_list_is_told_nothing(): void
     {
         $alice = User::factory()->create();

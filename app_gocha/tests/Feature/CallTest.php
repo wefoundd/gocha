@@ -132,6 +132,72 @@ class CallTest extends TestCase
         $this->assertContains('DeleteRoom', $this->roomServiceCalls());
     }
 
+    public function test_disabling_a_user_takes_them_out_of_their_calls_and_their_events(): void
+    {
+        // 1:1: the call ends and its room is deleted, whatever join token they hold.
+        [$alice, $bob, $conversationId] = $this->directChat();
+        $callId = (int) $this->startCall($alice, $conversationId)->json('call.id');
+        $this->callAction($bob, $callId, 'accept', 'device-bob-phone')->assertOk();
+        $this->fakeCallEvents();
+
+        app(\App\Services\Auth\UserDisableService::class)->disable($bob, null, 'Abuse');
+
+        $call = Call::query()->findOrFail($callId);
+        $this->assertSame(['ended', 'hangup'], [$call->state, $call->end_reason]);
+        $this->assertSame(0, CallParticipant::query()->whereNotNull('active_user_id')->count());
+        $this->assertContains('DeleteRoom', $this->roomServiceCalls());
+        // Alice hears it; disabled Bob is told nothing.
+        $this->assertSame([$alice->id], $this->callEventRecipients(CallEnded::class));
+
+        // Group: the call goes on without them, and they are removed from the room.
+        [$carl, $dina, $erin, $groupId] = $this->groupChat();
+        $groupCallId = (int) $this->startCall($carl, $groupId)->json('call.id');
+        $this->callAction($dina, $groupCallId, 'accept', 'device-dina-01')->assertOk();
+        $this->callAction($erin, $groupCallId, 'accept', 'device-erin-01')->assertOk();
+        $this->fakeCallEvents();
+
+        app(\App\Services\Auth\UserDisableService::class)->disable($erin, null, 'Abuse');
+
+        $this->assertSame('active', $this->callState($groupCallId));
+        $this->assertSame('left', $this->participantOf($groupCallId, $erin)->state);
+        $this->assertSame('accepted', $this->participantOf($groupCallId, $dina)->state);
+        $this->assertContains('RemoveParticipant', $this->roomServiceCalls());
+        $this->assertSame([$carl->id, $dina->id], $this->callEventRecipients(CallParticipantChanged::class));
+
+        // Later call events skip them too.
+        $this->callAction($dina, $groupCallId, 'leave')->assertOk();
+        $this->callAction($carl, $groupCallId, 'leave')->assertOk()->assertJsonPath('call.state', 'ended');
+        $this->assertNotContains($erin->id, $this->callEventRecipients(CallEnded::class));
+    }
+
+    public function test_a_customer_cannot_call_a_business_that_is_not_taking_messages(): void
+    {
+        $owner = User::factory()->create();
+        $customer = User::factory()->create();
+        $listing = \App\Models\BusinessListing::query()->create([
+            'owner_user_id' => $owner->id, 'submitted_by_user_id' => $owner->id, 'slug' => 'call-shop', 'name' => 'Call Shop',
+            'status' => \App\Support\BusinessListingStatus::APPROVED, 'chat_enabled' => true,
+        ]);
+        $chatId = (int) $this->asUser($customer)->postJson("/api/businesses/{$listing->id}/conversation")->assertCreated()->json('conversation.id');
+
+        // Chat off: the same answer as a message.
+        $listing->forceFill(['chat_enabled' => false])->save();
+        $this->startCall($customer, $chatId)->assertForbidden()->assertJsonPath('code', 'BUSINESS_CHAT_UNAVAILABLE');
+
+        // Suspended by an admin (3-17).
+        $listing->forceFill(['chat_enabled' => true, 'status' => \App\Support\BusinessListingStatus::SUSPENDED])->save();
+        $this->startCall($customer, $chatId)->assertForbidden()->assertJsonPath('code', 'BUSINESS_CHAT_UNAVAILABLE');
+        $this->assertSame(0, Call::query()->count());
+
+        // The owner can still call the customer back, as they can still reply.
+        $this->startCall($owner, $chatId, 'audio', 'device-owner-01')->assertCreated();
+        $this->callAction($owner, (int) Call::query()->value('id'), 'cancel')->assertOk();
+
+        // Live again: the customer can call.
+        $listing->forceFill(['status' => \App\Support\BusinessListingStatus::APPROVED])->save();
+        $this->startCall($customer, $chatId)->assertCreated();
+    }
+
     public function test_only_the_answering_device_of_someone_in_the_call_gets_a_new_token(): void
     {
         [$alice, $bob, $conversationId] = $this->directChat();

@@ -91,6 +91,7 @@ member who was added to the group after the call started.
 | stale | sweep | A call live for more than 12 h (4 h with the `null` provider) is closed (`stale`). |
 | switched off | sweep or job, while `GOCHA_CALLS_ENABLED=false` | Every live call: `active → ended`, `ringing → cancelled`, reason `disabled`. |
 | blocked | `POST /api/blocks` | A live 1:1 call between the two: `active → ended`, `ringing → cancelled`, reason `blocked`. |
+| user disabled | web admin, `UserDisableService` (3-17) | After the commit, `CallService::endForDisabledUser`: each live call the user is in, as if they hung up (reason `hangup`): a 1:1 call ends and its room is deleted, a group call goes on and they are removed from the room. Calls that only ring for them run to the ring timeout. Call events are never sent to a disabled user (`CallRealtime::send`). |
 
 When a call reaches a final state: everyone still ringing becomes `missed`, everyone in the call becomes
 `left`, both "live" columns are cleared, and the call-log message (section 9) is written, all in the same
@@ -105,6 +106,12 @@ Blocks. 1:1: a block in either direction refuses the start, the accept and a new
 `CallService::endForBlock` once, inside a `try` that reports and never fails the block. Group: members with a block between them
 and the caller are not rung, get no events and are not listed to others; they are still group members and
 can join an ongoing call.
+
+Business chats (3-02, gate added in the 3-17 review). `start` applies
+`BusinessChatService::assertCustomerCanSend`: the customer cannot call a business that is gone, not
+approved (a suspended one included) or has chat turned off (`403 BUSINESS_CHAT_UNAVAILABLE`, the same answer
+as a message). The owner can always call the customer back. The app shows its generic "call failed" for
+this code; it never signs anyone out.
 
 ### How races are settled
 
@@ -170,7 +177,7 @@ Who sees what:
 - `GET /calls`: only calls the user was rung for or took part in, in chats they are still listed in.
 
 Error codes (all with the usual error body, plus `callId`, `state`, `endReason` where they help):
-`CALLS_DISABLED` 404, `FORBIDDEN` 403, `USER_BLOCKED` 403, `CALL_NOT_SUPPORTED` 422,
+`CALLS_DISABLED` 404, `FORBIDDEN` 403, `USER_BLOCKED` 403, `BUSINESS_CHAT_UNAVAILABLE` 403 (business chat only), `CALL_NOT_SUPPORTED` 422,
 `CALL_NO_PARTICIPANTS` 422, `CALL_GROUP_TOO_LARGE` 422, `CALL_UPDATE_REQUIRED` 426 (section 12), and 409
 for `CALL_IN_PROGRESS`, `ALREADY_IN_CALL`, `CALL_ANSWERED_ELSEWHERE`, `CALL_ALREADY_ACCEPTED`, `CALL_ENDED`,
 `CALL_NOT_RINGING`, `CALL_NOT_JOINED`, `CALL_INVALID_ACTION`, `CALL_ENCRYPTION_UNAVAILABLE` (section 12).
