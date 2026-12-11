@@ -104,6 +104,11 @@ jobs:
       - name: Run AI budget concurrency tests
         run: php artisan test --filter=AiBudgetConcurrencyTest
 
+      # AI consent: translations and purges take row locks on messages and users,
+      # and the purge queries use subqueries and JSON text (docs/design/ai-consent.md).
+      - name: Run AI consent tests on MariaDB
+        run: php artisan test --filter='AiConsentTest|AiConsentArchitectureTest'
+
       # The admin audit log is append-only through database triggers
       # (docs/design/admin.md). SQLite has its own trigger syntax, so the
       # MariaDB ones are proven here, with the rest of the admin tests.

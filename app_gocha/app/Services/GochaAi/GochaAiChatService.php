@@ -2,6 +2,7 @@
 
 namespace App\Services\GochaAi;
 
+use App\Services\Ai\Pipeline\AiConsent;
 use App\Models\User;
 use App\Services\Ai\MeteredOpenAiClient;
 use App\Services\Ai\OpenAiBudgetExceededException;
@@ -11,8 +12,10 @@ use RuntimeException;
 
 class GochaAiChatService
 {
-    public function __construct(private readonly MeteredOpenAiClient $openAi)
-    {
+    public function __construct(
+        private readonly MeteredOpenAiClient $openAi,
+        private readonly AiConsent $consent,
+    ) {
     }
 
     /**
@@ -20,6 +23,11 @@ class GochaAiChatService
      */
     public function reply(User $user, string $message, array $history = []): string
     {
+        // The controller answers 403 first; this is the guard no caller can skip.
+        if (! $this->consent->canTrigger($user, AiConsent::ASSISTANT_CHAT)) {
+            throw new RuntimeException('Turn on AI features in Settings to chat with Gocha AI.');
+        }
+
         $trimmed = trim($message);
         if ($trimmed === '') {
             throw new RuntimeException('Message is empty.');

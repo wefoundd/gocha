@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Services\Ai\Pipeline\AiConsent;
 use App\Http\Controllers\Controller;
 use App\Models\CatchUpBrief;
 use Illuminate\Http\JsonResponse;
@@ -14,7 +15,7 @@ class CatchUpController extends Controller
         $user = $request->user();
 
         // Summaries are AI output; users who turned AI off get none (guideline 5.1.2).
-        if (! $user->allowsAiProcessing()) {
+        if (! app(AiConsent::class)->canShowOutputTo($user, AiConsent::CATCH_UP)) {
             return response()->json([
                 'briefing' => '',
                 'generatedAt' => null,

@@ -370,14 +370,14 @@ class AiPipelineHardeningTest extends TestCase
         $conversationId = $this->startAiConversation($alice, $bob);
         $this->sendAiText($bob, $conversationId, 'FROM-BOB');
         $this->sendAiText($alice, $conversationId, 'FROM-ALICE');
-        // A stricter rule (as 4-02 will add) applies by changing AiConsent alone.
+        // A stricter rule applies by changing AiConsent alone.
         $this->app->instance(AiConsent::class, new class($bob->id) extends AiConsent
         {
             public function __construct(private int $refusedSenderId) {}
 
-            public function allowsMessage(Message $message): bool
+            public function canProcessMessage(Message $message, string $feature): bool
             {
-                return (int) $message->sender_user_id !== $this->refusedSenderId && parent::allowsMessage($message);
+                return (int) $message->sender_user_id !== $this->refusedSenderId && parent::canProcessMessage($message, $feature);
             }
         });
         $this->fakeOpenAiBrief();

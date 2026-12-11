@@ -535,6 +535,44 @@ return [
     ],
 
     'ai' => [
+        // 4-02, docs/design/ai-consent.md. Read by App\Services\Ai\Pipeline\AiConsent only.
+        'consent' => [
+            // The consent wording the app asks for today. 1 = the shipped wording
+            // (translation, Catch Up, Gocha AI: text goes to OpenAI). 2 = the
+            // always-on wording, which is a DRAFT THAT NEEDS LAWYER REVIEW: keep
+            // this at 1 until the lawyer approved the copy. Raising it makes the
+            // app ask users on an older version again; it never takes anything
+            // away from them. Capped at latest_version.
+            'required_version' => (int) env('GOCHA_AI_CONSENT_REQUIRED_VERSION', 1),
+            // The newest wording this build ships copy for.
+            'latest_version' => 2,
+            // The lowest consent version each feature needs. A feature that is
+            // not listed needs default_version (fail closed: the newest scope).
+            'feature_versions' => [
+                'translation' => 1,
+                'catch_up' => 1,
+                'assistant_chat' => 1,
+                'transcription' => 1,
+                'business_draft' => 1,
+                'retrieval_index' => 2,
+                'attention' => 2,
+                'suggested_replies' => 2,
+            ],
+            'default_version' => 2,
+            // Classes that delete one kind of AI-derived data when a user
+            // withdraws (App\Services\Ai\Consent\AiDerivedDataPurger). 4-03 adds
+            // its embeddings purger here.
+            // gocha:ai-consent-purge-retry (every 5 minutes) runs the purge again for
+            // users whose `ai_purge_pending_at` is older than this, up to the batch per run.
+            'purge_retry_after_minutes' => 5,
+            'purge_retry_batch' => 50,
+            'purgers' => [
+                App\Services\Ai\Consent\Purgers\CatchUpBriefPurger::class,
+                App\Services\Ai\Consent\Purgers\TranscriptPurger::class,
+                App\Services\Ai\Consent\Purgers\MessageTranslationPurger::class,
+                App\Services\Ai\Consent\Purgers\BusinessDraftPurger::class,
+            ],
+        ],
         'forbidden_characters' => ['—', '–'],
         'style_rules' => [
             'Do not use em dashes or en dashes as punctuation.',

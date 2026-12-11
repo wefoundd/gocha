@@ -57,7 +57,7 @@ class AiGate
         if (! $this->enabled() || ! AiFeature::exists($feature)) {
             throw $this->refuse(AiRefusedException::DISABLED, $feature, $user, $correlationId);
         }
-        if (! $this->consent->allows($user)) {
+        if (! $this->consent->canTrigger($user, $feature)) {
             throw $this->refuse(AiRefusedException::CONSENT, $feature, $user, $correlationId);
         }
         if ($this->breaker->blocked()) {

@@ -28,6 +28,7 @@ export const API_PATHS = {
   accountDelete: '/api/account/delete',
   acceptTerms: '/api/profile/accept-terms',
   aiConsent: '/api/profile/ai-consent',
+  aiConsentLater: '/api/profile/ai-consent/later',
   blocks: '/api/blocks',
   reports: '/api/reports',
   onboarding: '/api/profile/onboarding',

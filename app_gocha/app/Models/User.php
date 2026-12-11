@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\Ai\Pipeline\AiConsent;
 use App\Services\Safety\ContentFilter;
 use App\Support\AccountChannel;
 use App\Support\BusinessListingStatus;
@@ -44,6 +45,9 @@ class User extends Authenticatable
         'terms_accepted_at',
         'ai_features_enabled',
         'ai_consent_decided_at',
+        'ai_consent_version',
+        'ai_consent_version_agreed_at',
+        'ai_consent_reask_deferred_version',
     ];
 
     protected $hidden = [
@@ -62,6 +66,10 @@ class User extends Authenticatable
         'terms_accepted_at' => 'datetime',
         'ai_features_enabled' => 'boolean',
         'ai_consent_decided_at' => 'datetime',
+        'ai_consent_version' => 'integer',
+        'ai_consent_version_agreed_at' => 'datetime',
+        'ai_consent_reask_deferred_version' => 'integer',
+        'ai_purge_pending_at' => 'datetime',
         'read_receipts_enabled' => 'boolean',
         'notify_messages' => 'boolean',
         'notify_previews' => 'boolean',
@@ -147,7 +155,12 @@ class User extends Authenticatable
         return $disabled === [] ? $userIds : array_values(array_diff($userIds, $disabled));
     }
 
-    /** Whether this user agreed to send their content to the AI provider (OpenAI). */
+    /**
+     * The raw AI switch. Do not call this to decide anything: every consent
+     * decision goes through App\Services\Ai\Pipeline\AiConsent, which also
+     * knows the consent version each feature needs (4-02,
+     * docs/design/ai-consent.md). AiConsentArchitectureTest fails on any other caller.
+     */
     public function allowsAiProcessing(): bool
     {
         return (bool) $this->ai_features_enabled;
@@ -293,6 +306,7 @@ class User extends Authenticatable
             'termsAccepted' => $this->terms_accepted_at !== null,
             'aiFeaturesEnabled' => (bool) $this->ai_features_enabled,
             'aiConsentDecided' => $this->ai_consent_decided_at !== null,
+            'aiConsent' => app(AiConsent::class)->statusPayload($this),
         ];
     }
 

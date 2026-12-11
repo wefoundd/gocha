@@ -2,6 +2,7 @@
 
 namespace App\Services\Chat;
 
+use App\Services\Ai\Pipeline\AiConsent;
 use App\Jobs\Chat\TranscribeVoiceMessage;
 use App\Jobs\Chat\TranslateVoiceTranscript;
 use App\Models\Conversation;
@@ -16,6 +17,7 @@ use App\Services\Locale\MessageTranslationService;
 use App\Services\Media\PrivateMedia;
 use App\Support\AppLanguage;
 use App\Support\MessageType;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -36,6 +38,7 @@ class VoiceTranscriptionService
 {
     public function __construct(
         private readonly MeteredOpenAiClient $openai,
+        private readonly AiConsent $consent,
         private readonly MessageTranslationService $translations,
         private readonly PrivateMedia $media,
         private readonly VoiceTranscoder $transcoder,
@@ -56,7 +59,7 @@ class VoiceTranscriptionService
             ! $this->enabled()
             || (string) $message->type !== MessageType::VOICE
             || $conversation->isBroadcast()
-            || ! $sender->allowsAiProcessing()
+            || ! $this->consent->canProcessContentOf($sender, AiConsent::TRANSCRIPTION)
         ) {
             return;
         }
@@ -114,7 +117,7 @@ class VoiceTranscriptionService
         $sender = $message->sender;
         $reason = match (true) {
             ! $this->enabled() => 'disabled',
-            ! $sender instanceof User || ! $sender->allowsAiProcessing() => 'consent',
+            ! $sender instanceof User || ! $this->consent->canProcessContentOf($sender, AiConsent::TRANSCRIPTION) => 'consent',
             default => null,
         };
         if ($reason !== null) {
@@ -153,6 +156,10 @@ class VoiceTranscriptionService
         if ($result['text'] === '') {
             return $this->finish($row, $message, MessageTranscript::FAILED, 'empty');
         }
+        // Asked again: the sender may have turned AI off while the note was being transcribed.
+        if (! $this->consent->stillAllows((int) $sender->id, AiConsent::TRANSCRIPTION)) {
+            return $this->finish($row, $message, MessageTranscript::UNAVAILABLE, 'consent');
+        }
 
         $language = self::languageCode($result['language']);
         $done = $this->finish($row, $message, MessageTranscript::DONE, null, [
@@ -187,7 +194,7 @@ class VoiceTranscriptionService
             ->where('status', MessageTranscript::DONE)
             ->first();
         $message = $row ? Message::query()->with('sender')->find($messageId) : null;
-        if (! $row || ! $message || $message->deleted_at !== null || ! $message->sender?->allowsAiProcessing()) {
+        if (! $row || ! $message || $message->deleted_at !== null || ! $this->consent->canProcessMessage($message, AiConsent::TRANSCRIPTION)) {
             return null;
         }
 
@@ -233,14 +240,16 @@ class VoiceTranscriptionService
      * The sender turned AI processing off: wipe the transcripts of their notes
      * (text and translations gone, status unavailable). Returns the ids of the
      * messages that changed, for the caller to announce. Run by the
-     * PurgeSenderTranscripts job.
+     * PurgeSenderTranscripts job. With `$before` (the withdrawal time), only
+     * transcripts queued up to then: one made after they turned AI back on stays.
      *
      * @return list<int>
      */
-    public function purgeForSender(int $userId): array
+    public function purgeForSender(int $userId, ?CarbonInterface $before = null): array
     {
         $ids = MessageTranscript::query()
             ->whereIn('message_id', Message::query()->select('id')->where('sender_user_id', $userId))
+            ->when($before !== null, fn ($query) => $query->where('created_at', '<=', $before))
             ->where(fn ($query) => $query->where('status', '!=', MessageTranscript::UNAVAILABLE)
                 ->orWhereNotNull('text')
                 ->orWhereNotNull('translations'))
@@ -286,7 +295,11 @@ class VoiceTranscriptionService
         $empty = ['status' => $row->status, 'text' => null, 'originalText' => null, 'isTranslated' => false, 'language' => null];
 
         $sender = $message->relationLoaded('sender') ? $message->sender : $message->sender()->first();
-        if (! $viewer->allowsAiProcessing() || ! $sender instanceof User || ! $sender->allowsAiProcessing()) {
+        if (
+            ! $this->consent->canShowOutputTo($viewer, AiConsent::TRANSCRIPTION)
+            || ! $sender instanceof User
+            || ! $this->consent->canProcessContentOf($sender, AiConsent::TRANSCRIPTION)
+        ) {
             return ['status' => MessageTranscript::UNAVAILABLE] + $empty;
         }
 
@@ -401,7 +414,7 @@ class VoiceTranscriptionService
         $languages = $conversation->participants()->get()
             ->reject(fn (User $user) => (int) $user->id === (int) $message->sender_user_id
                 || in_array((int) $user->id, $hidden, true)
-                || ! $user->allowsAiProcessing())
+                || ! $this->consent->canShowOutputTo($user, AiConsent::TRANSCRIPTION))
             ->map(fn (User $user) => AppLanguage::normalize((string) ($user->language ?? '')) ?? AppLanguage::DEFAULT)
             ->reject(fn (string $code) => $code === $language)
             ->unique()

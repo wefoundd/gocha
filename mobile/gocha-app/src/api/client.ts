@@ -43,6 +43,20 @@ export type AuthUser = {
   termsAccepted?: boolean;
   aiFeaturesEnabled?: boolean;
   aiConsentDecided?: boolean;
+  /** 4-02: consent version and whether to ask again. Omitted by an older API. */
+  aiConsent?: AiConsentStatus;
+};
+
+export type AiConsentStatus = {
+  enabled: boolean;
+  /** The wording the user agreed to; null when AI is off. */
+  version: number | null;
+  agreedAt: string | null;
+  /** The wording the app should show and ask for now. */
+  requiredVersion: number;
+  upToDate: boolean;
+  /** Show the one-time "what changed" sheet. */
+  reask: boolean;
 };
 
 export type AccountSwitcherEntry = {
@@ -640,10 +654,23 @@ export async function acceptTerms(): Promise<AuthUser> {
   return payload.user;
 }
 
-export async function updateAiConsent(enabled: boolean): Promise<AuthUser> {
+/**
+ * @param version the consent wording the app showed when turning AI on
+ *   (4-02). The server records it, never more than it asks for.
+ */
+export async function updateAiConsent(enabled: boolean, version?: number): Promise<AuthUser> {
   const payload = await apiRequest<{ user: AuthUser }>(API_PATHS.aiConsent, {
     method: 'POST',
-    body: JSON.stringify({ enabled }),
+    body: JSON.stringify(enabled && version !== undefined ? { enabled, version } : { enabled }),
+  });
+  return payload.user;
+}
+
+/** "Not now" on the sheet that asks again: nothing changes, the sheet is not shown again. */
+export async function deferAiConsent(): Promise<AuthUser> {
+  const payload = await apiRequest<{ user: AuthUser }>(API_PATHS.aiConsentLater, {
+    method: 'POST',
+    body: JSON.stringify({}),
   });
   return payload.user;
 }

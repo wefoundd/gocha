@@ -6,6 +6,7 @@ import { formatApiError } from '../../api/formatApiError';
 import { AuthLayout } from '../../components/auth/AuthLayout';
 import { Banner, Button, ListRow, Switch } from '../../components/ui';
 import { LEGAL_URLS } from '../../config/api';
+import { AI_CONSENT_ALWAYS_ON_VERSION, aiConsentWordingVersion } from '../../auth/aiConsent';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
@@ -19,6 +20,10 @@ import { useGochaTheme } from '../../theme';
  *
  * The legal wording lives in `consent.*` keys and stays English in every
  * language until the owner approves translations.
+ *
+ * When the server asks for consent version 2 (4-02) the AI card shows the
+ * always-on wording, `aiConsent.bodyV2`: a draft that needs lawyer review and
+ * is not shown while the server asks for version 1 (the default).
  */
 export function ConsentScreen() {
   const { theme } = useGochaTheme();
@@ -28,6 +33,7 @@ export function ConsentScreen() {
   const { user, completeConsent, signOut } = useAuth();
   const needsTerms = user?.termsAccepted === false;
   const needsAiChoice = user?.aiConsentDecided === false;
+  const alwaysOnWording = aiConsentWordingVersion(user) >= AI_CONSENT_ALWAYS_ON_VERSION;
   const [agreed, setAgreed] = useState(!needsTerms);
   const [aiEnabled, setAiEnabled] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -111,7 +117,7 @@ export function ConsentScreen() {
           <Text accessibilityRole="header" style={heading}>
             {t('consent.aiTitle')}
           </Text>
-          <Text style={body}>{t('consent.aiBody')}</Text>
+          <Text style={body}>{t(alwaysOnWording ? 'aiConsent.bodyV2' : 'consent.aiBody')}</Text>
           <View style={{ marginHorizontal: -spacing.lg }}>
             <ListRow
               title={t('consent.allowAi')}

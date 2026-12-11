@@ -2,6 +2,7 @@
 
 namespace App\Services\Business\Extraction;
 
+use App\Services\Ai\Pipeline\AiConsent;
 use App\Exceptions\BusinessPhotoException;
 use App\Jobs\Business\ExtractBusinessDraft;
 use App\Models\BusinessDraft;
@@ -17,6 +18,7 @@ use App\Services\Business\BusinessPhotoProcessor;
 use App\Services\Media\PrivateMedia;
 use App\Support\BusinessDraftStatus;
 use App\Support\WebsiteReadStatus;
+use Carbon\CarbonInterface;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
@@ -50,6 +52,7 @@ class BusinessDraftService
 
     public function __construct(
         private readonly MeteredOpenAiClient $openAi,
+        private readonly AiConsent $consent,
         private readonly DraftValidator $validator,
         private readonly UploadInspector $inspector,
         private readonly PrivateMedia $media,
@@ -69,12 +72,15 @@ class BusinessDraftService
         return $this->enabled() && ! ($driver === 'sync' && ! app()->environment('local', 'testing'));
     }
 
-    /** The AI consent gate (the same one as transcription and Catch Up): the listing owner's. */
+    /**
+     * The AI consent gate. The website text and menu files are the owner's own
+     * content and the draft goes back to the owner, so the rule is the
+     * owner's consent (AiConsent::canTrigger), read fresh each time, whoever
+     * pressed the button (docs/design/ai-consent.md).
+     */
     public function ownerConsents(BusinessListing $listing): bool
     {
-        $owner = User::query()->find($listing->owner_user_id);
-
-        return $owner !== null && $owner->allowsAiProcessing();
+        return $this->consent->canTrigger(User::query()->find($listing->owner_user_id), AiConsent::BUSINESS_DRAFT);
     }
 
     // ---------------------------------------------------------------- uploads
@@ -209,17 +215,27 @@ class BusinessDraftService
 
     /**
      * The owner turned AI processing off: every draft and every upload of
-     * their listings goes. A job still running finds no row and stops.
+     * their listings goes. A job still running finds no row and stops. With
+     * `$before` (the withdrawal time), only those made up to then: drafts and
+     * uploads from after they turned AI back on stay. Files go before rows.
      */
-    public function purgeForOwner(int $userId): void
+    public function purgeForOwner(int $userId, ?CarbonInterface $before = null): void
     {
         $listingIds = BusinessListing::query()->where('owner_user_id', $userId)->pluck('id');
         if ($listingIds->isEmpty()) {
             return;
         }
-        $this->deleteUploadFilesFor($listingIds);
-        BusinessDraftUpload::query()->whereIn('business_listing_id', $listingIds)->delete();
-        BusinessDraft::query()->whereIn('business_listing_id', $listingIds)->delete();
+        $made = fn ($query) => $query->whereIn('business_listing_id', $listingIds)
+            ->when($before !== null, fn ($inner) => $inner->where('created_at', '<=', $before));
+
+        BusinessDraftUpload::query()->where($made)->orderBy('id')->chunkById(200, function ($uploads) {
+            $paths = $uploads->pluck('path')->filter(fn ($path) => is_string($path) && BusinessDraftUpload::isUploadPath($path))->values()->all();
+            if ($paths !== []) {
+                $this->media->disk()->delete($paths);
+            }
+            BusinessDraftUpload::query()->whereIn('id', $uploads->pluck('id'))->delete();
+        });
+        BusinessDraft::query()->where($made)->delete();
     }
 
     /**

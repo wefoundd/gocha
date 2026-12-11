@@ -258,6 +258,8 @@ class StoreScreenshotSeeder extends Seeder
             'terms_accepted_at' => $now,
             'ai_features_enabled' => true,
             'ai_consent_decided_at' => $now,
+            'ai_consent_version' => 1,
+            'ai_consent_version_agreed_at' => $now,
         ]);
         $user->forceFill(['email_verified_at' => $now])->save();
 

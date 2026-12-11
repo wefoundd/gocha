@@ -13,6 +13,7 @@ import {
 import { hydrateAccountState } from './src/chat/accountScopedKv';
 import { hydrateStoredThemeMode } from './src/theme/themeStore';
 import { hydrateDeviceId } from './src/push/deviceId';
+import { AiConsentReask } from './src/components/app/AiConsentUpdateSheet';
 import { BootstrapErrorBoundary } from './src/components/app/BootstrapErrorBoundary';
 import { AccountsProvider, useAccounts } from './src/context/AccountsContext';
 import { AccountSettingsProvider } from './src/context/AccountSettingsContext';
@@ -111,7 +112,13 @@ function MainSwitch() {
   if (appPhase === 'consent') {
     return <ConsentScreen />;
   }
-  return <RootNavigator />;
+  return (
+    <>
+      <RootNavigator />
+      {/* Asks again when the AI consent wording changed (4-02). */}
+      <AiConsentReask />
+    </>
+  );
 }
 
 function AppShell() {
