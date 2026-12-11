@@ -5,6 +5,7 @@ namespace App\Services\Chat;
 use App\Models\Message;
 use App\Models\User;
 use App\Services\Calls\CallLog;
+use App\Services\Chat\Cards\StructuredCardFactory;
 use App\Services\Locale\MessageTranslationService;
 use App\Services\Locale\TranslationBudget;
 use App\Support\MessagePreview;
@@ -20,6 +21,7 @@ class MessagePayloadFactory
         private readonly MessageTranslationService $translations,
         private readonly GroupPostService $groupPosts,
         private readonly ChatMediaStorage $media,
+        private readonly StructuredCardFactory $cards,
         private readonly VoiceTranscriptionService $transcripts,
     ) {}
 
@@ -37,6 +39,7 @@ class MessagePayloadFactory
         $translated = $this->translate($message, $viewer, $budget, $cachedTranslationOnly);
         $sender = $message->relationLoaded('sender') ? $message->sender : $message->sender()->first();
         $senderName = $sender?->chatDisplayName() ?? 'Gocha user';
+        $post = $this->groupPosts->payload($message, $viewer);
 
         return [
             'id' => (string) $message->id,
@@ -52,11 +55,27 @@ class MessagePayloadFactory
             'senderAvatarLabel' => self::avatarLabel($senderName),
             'isOutgoing' => $senderUserId === (int) $viewer->id,
             'status' => $this->receiptStatus($message, $viewer),
-            'post' => $this->groupPosts->payload($message, $viewer),
+            'post' => $post,
+            ...$this->cardPayload($message, $viewer, $post),
             ...$this->mediaPayload($message),
             ...$this->transcriptPayload($message, $viewer),
             ...$this->callPayload($message),
         ];
+    }
+
+    /**
+     * The structured card (2-02, docs/design/structured-card.md), resolved for
+     * this viewer. Additive: `post` keeps every field shipped builds read, and
+     * types without a presenter get no `card` key at all.
+     *
+     * @param  array<string, mixed>  $post
+     * @return array<string, mixed>
+     */
+    private function cardPayload(Message $message, User $viewer, array $post): array
+    {
+        $card = $this->cards->make($message, $viewer, $post);
+
+        return $card !== null ? ['card' => $card] : [];
     }
 
     /**

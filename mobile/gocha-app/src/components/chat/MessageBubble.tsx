@@ -11,14 +11,17 @@ import { OfferCard, PollCard, RsvpCard } from './GroupPostCards';
 import { VoiceMessagePlayer } from './VoiceMessagePlayer';
 import { VoiceTranscriptView } from './VoiceTranscriptView';
 import { CallLogRow } from '../calls/CallLogRow';
+import { StructuredCard } from '../ui/StructuredCard';
 import { useGochaTheme } from '../../theme';
+
+type GroupPostAction = 'claim' | 'unclaim' | 'taken' | 'release' | 'vote' | 'close';
 
 type Props = {
   message: ChatMessage;
   replyPreview?: string;
   onLongPress?: () => void;
   showSender?: boolean;
-  onAct?: (action: 'claim' | 'unclaim' | 'taken' | 'release' | 'vote' | 'close', choice?: string) => void;
+  onAct?: (action: GroupPostAction, choice?: string) => void;
   /** Sends again a photo, voice note or file whose upload failed. */
   onRetry?: () => void;
   /** A photo, video, voice note or offer image failed to load (its signed link may have expired). */
@@ -169,6 +172,18 @@ function ChatBubble({ message, replyPreview, onLongPress, showSender, onAct, onR
       case 'rsvp':
         return <RsvpCard message={message} onAct={onAct} />;
       default:
+        // A post type this build has no bubble for (a newer server's type):
+        // the structured card draws it, or its read-only fallback.
+        if (message.card) {
+          return (
+            <StructuredCard
+              card={message.card}
+              // The server validates the action; this build's union is only the shipped ones.
+              onAct={(actionId, choice) => onAct?.(actionId as GroupPostAction, choice)}
+              onMediaError={onMediaError}
+            />
+          );
+        }
         return (
           <Text
             style={{
@@ -187,7 +202,8 @@ function ChatBubble({ message, replyPreview, onLongPress, showSender, onAct, onR
 
   const isMediaPreview =
     (message.type === 'image' || message.type === 'video') && Boolean(message.mediaUrl);
-  const isPost = message.type === 'offer' || message.type === 'poll' || message.type === 'rsvp';
+  const isPost =
+    message.type === 'offer' || message.type === 'poll' || message.type === 'rsvp' || Boolean(message.card);
 
   return (
     <View style={[styles.row, outgoing ? styles.rowOutgoing : styles.rowIncoming]}>

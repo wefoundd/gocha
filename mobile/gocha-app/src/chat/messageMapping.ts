@@ -2,6 +2,7 @@ import type { ConversationMessageRecord } from '../api/client';
 import type { ChatMessage } from './types';
 import { formatIsoClockTime } from '../utils/formatDateTime';
 import { formatVoiceDuration } from './attachments';
+import { parseStructuredCard } from '../components/ui/structuredCardModel';
 import { mapTranscript } from './voiceTranscript';
 
 function formatTimeLabel(iso: string | null | undefined): string {
@@ -58,6 +59,7 @@ export function mapMessageRecord(
   record: ConversationMessageRecord,
   viewerUserId?: number | null,
 ): ChatMessage {
+  const card = parseStructuredCard(record.card);
   return {
     id: String(record.id),
     ...(typeof record.sequence === 'number' ? { sequence: record.sequence } : {}),
@@ -80,6 +82,7 @@ export function mapMessageRecord(
     durationSec: record.durationSec ?? undefined,
     ...(record.transcript ? { transcript: mapTranscript(record.transcript) } : {}),
     post: record.post,
+    ...(card ? { card } : {}),
     ...(record.call ? { call: record.call } : {}),
   };
 }
@@ -167,7 +170,8 @@ export function sameMessageList(previous: ChatMessage[], next: ChatMessage[]): b
       message.status === other.status &&
       message.mediaUrl === other.mediaUrl &&
       JSON.stringify(message.transcript ?? null) === JSON.stringify(other.transcript ?? null) &&
-      JSON.stringify(message.post ?? null) === JSON.stringify(other.post ?? null)
+      JSON.stringify(message.post ?? null) === JSON.stringify(other.post ?? null) &&
+      JSON.stringify(message.card ?? null) === JSON.stringify(other.card ?? null)
     );
   });
 }

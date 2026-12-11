@@ -151,8 +151,9 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - Every change must go through `GroupPostService::act`, which takes a row lock and runs `syncOfferStatus`.
   - Offer status (`available|taken`) and quantity live in `metadata.offer`.
   - Polls support `vote|multi` and an anonymous option. RSVP choices are `going|maybe|cant`.
-  - The payload exposes `message.post` with viewer flags (`canClaim`, `canClose`, `canUnclaim`).
-- **Message payload** (`toMessagePayload`): id (string), type, text, originalText, isTranslated, sourceLanguage, sentAt, senderUserId, senderName, isOutgoing, status (`sent|delivered|read`), post, plus mediaUrl, fileName and mimeType for image, voice and file. Voice and file add `fileSize` (bytes) and voice adds `durationSec` and `transcript` (2-08: `{status, text, originalText, isTranslated, language}` or null; text only for viewers allowed to see it). Built in `MessagePayloadFactory`.
+  - The payload exposes `message.post` with viewer flags (`canClaim`, `canClose`, `canUnclaim`). These fields are pinned for shipped builds (`StructuredCardTest`).
+  - **Structured card (2-02, `docs/design/structured-card.md`):** offer, poll and rsvp messages also carry `message.card`, slots resolved per viewer (`media`, `title`, `body`, `rows`, `choices`, `primaryAction`/`secondaryAction` with `labelKey` + English `label`, `statusBadge`, `footnote`, `compact`, `version`). One presenter per type in `app/Services/Chat/Cards/`, registered in `StructuredCardFactory`, reading the same `post` flags. Additive; actions still go only through `act`.
+- **Message payload** (`toMessagePayload`): id (string), type, text, originalText, isTranslated, sourceLanguage, sentAt, senderUserId, senderName, isOutgoing, status (`sent|delivered|read`), post, card (interactive types only), plus mediaUrl, fileName and mimeType for image, voice and file. Voice and file add `fileSize` (bytes) and voice adds `durationSec` and `transcript` (2-08: `{status, text, originalText, isTranslated, language}` or null; text only for viewers allowed to see it). Built in `MessagePayloadFactory`.
 - **Receipts:**
   - `delivered_at` is set when messages are fetched; `POST /read` sets `read_at` and resets unread to zero.
   - There are no per-reader receipts in groups.
@@ -356,6 +357,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 - **Message types:** `src/chat/types.ts` (`text|image|video|voice|sticker|emoji|file|offer|poll|rsvp|call`). `call` is mapped only when the payload has `call{}`; otherwise it falls back to a text bubble.
 - **Rendering:** `components/chat/MessageBubble.tsx` switches on the type.
 - **Group posts:** `GroupPostCards.tsx` (OfferCard, PollCard, RsvpCard calling `onAct`) and `GroupPostComposer.tsx`.
+- **Structured card (2-02):** `components/ui/StructuredCard.tsx` draws only from `message.card` (parsed in `structuredCardModel.ts`, words in `i18n/cardStrings.ts`); unknown `card.type` or a newer `card.version` shows title + rows + "Update Gocha to respond". Today it only draws messages whose type this build maps to text but that carry a card (newer server types); offer/poll/rsvp move onto it in 2-05.
 - **Composer:** `ChatComposer.tsx` (529 lines) hides attach and mic based on the flags.
 - **Adding a message type:**
   1. Add it to the backend `MessageType` and to `sendMessage` validation and handling.

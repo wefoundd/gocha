@@ -165,7 +165,7 @@ Call service such as LiveKit Cloud (usage-based, check provider pricing). APNs V
 
 Design (order matters: system first, screens after)
 - [ ] 2-01 `[Opus]` Design system foundation (6.1): final tokens for light and dark, light default, type scale, the remaining base components, accessibility and RTL rules, a component gallery screen for visual QA.
-- [ ] 2-02 `[Opus]` The reusable structured card (6.2) and its server contract: one `message.post` shape with slots, used by every interactive type. Existing `offer`/`poll`/`rsvp` payloads keep working for shipped app versions.
+- [x] 2-02 `[Opus]` The reusable structured card (6.2) and its server contract: one `message.post` shape with slots, used by every interactive type. Existing `offer`/`poll`/`rsvp` payloads keep working for shipped app versions. **Done (2026-12-11):** additive `message.card` (per-viewer slots, `version` 1) from one `CardPresenter` per type (`app/Services/Chat/Cards/`), `StructuredCard` + `structuredCardModel` in the app, old `post` fields pinned by tests, contract in `docs/design/structured-card.md`. Adds `body` and `choices` slots (description, poll/RSVP answers). Existing cards untouched until 2-05.
 - [ ] 2-03 `[Opus]` Restyle screens onto the system, in batches: chats + chat detail, Catch Up, Discover, settings, auth/onboarding/consent, statuses, profile cards. Replace hard-coded spacing/fonts and hand-made back buttons. Replace hard-coded English with `t()` keys as each screen is touched (`src/i18n/strings.ts`, all 31 language maps).
 - [ ] 2-04 `[Opus]` Store screenshots and listing art refreshed after the restyle.
 
