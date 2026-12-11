@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\StatusItem;
 use App\Models\User;
+use App\Rules\SniffedUpload;
 use App\Services\Status\StatusService;
 use App\Support\StatusType;
 use Illuminate\Http\JsonResponse;
@@ -58,12 +59,9 @@ class StatusController extends Controller
             'type' => ['required', 'string', Rule::in([StatusType::IMAGE, StatusType::VIDEO])],
             'text' => ['sometimes', 'nullable', 'string', 'max:700'],
             'durationMs' => ['sometimes', 'nullable', 'integer', 'min:1000', 'max:'.StatusType::VIDEO_MAX_MS],
-            'media' => [
-                'required',
-                'file',
-                $isVideo ? 'mimetypes:video/mp4,video/quicktime,video/webm' : 'image',
-                $isVideo ? 'max:20480' : 'max:8192',
-            ],
+            'media' => $isVideo
+                ? ['required', 'file', 'mimetypes:video/mp4,video/quicktime,video/webm', 'max:20480']
+                : SniffedUpload::image(8192),
         ]);
 
         $item = $this->statuses->createMedia(
@@ -103,12 +101,9 @@ class StatusController extends Controller
             'backgroundColor' => ['sometimes', 'nullable', 'string', Rule::in(StatusType::backgrounds())],
             'durationMs' => ['sometimes', 'nullable', 'integer', 'min:1000', 'max:'.StatusType::VIDEO_MAX_MS],
             'media' => $hasFile
-                ? [
-                    'required',
-                    'file',
-                    $isVideo ? 'mimetypes:video/mp4,video/quicktime,video/webm' : 'image',
-                    $isVideo ? 'max:20480' : 'max:8192',
-                ]
+                ? ($isVideo
+                    ? ['required', 'file', 'mimetypes:video/mp4,video/quicktime,video/webm', 'max:20480']
+                    : SniffedUpload::image(8192))
                 : ['sometimes'],
         ]);
 

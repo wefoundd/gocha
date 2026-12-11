@@ -8,6 +8,7 @@ use App\Models\ConversationParticipant;
 use App\Models\Message;
 use App\Models\User;
 use App\Models\UserBlock;
+use App\Rules\SniffedUpload;
 use App\Services\Chat\BroadcastDeliveryService;
 use App\Services\Chat\ChatMediaMessageService;
 use App\Services\Chat\ChatTypingService;
@@ -357,7 +358,7 @@ class ConversationController extends Controller
         $validated = $request->validate([
             'type' => ['sometimes', 'string', Rule::in([MessageType::IMAGE])],
             'text' => ['sometimes', 'nullable', 'string', 'max:4000'],
-            'image' => ['required', 'file', 'image', 'max:8192'],
+            'image' => SniffedUpload::image(8192),
         ]);
 
         $message = $this->mediaMessages->createImage(
@@ -392,7 +393,7 @@ class ConversationController extends Controller
             'options.*' => ['nullable'],
             'when' => ['sometimes', 'nullable', 'string', 'max:80'],
             'where' => ['sometimes', 'nullable', 'string', 'max:120'],
-            'image' => ['sometimes', 'file', 'image', 'max:8192'],
+            'image' => SniffedUpload::image(8192, SniffedUpload::PHOTO_OR_GIF, 'sometimes'),
         ]);
 
         $message = $this->groupPosts->create(
