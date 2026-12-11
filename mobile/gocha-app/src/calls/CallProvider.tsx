@@ -10,11 +10,12 @@ import {
 } from 'react';
 import { AppState } from 'react-native';
 
+import { readActiveAccountId } from '../accounts/accountStore';
 import { fetchAppMeta } from '../api/client';
 import { useChat } from '../chat/ChatContext';
 import { useAuth } from '../context/AuthContext';
 import { getDeviceId } from '../push/deviceId';
-import { createCallApi } from './callApi';
+import { accountBoundRequest, createCallApi } from './callApi';
 import { CallEngine, type CallSnapshot } from './callEngine';
 import { isCallSocketLive, onCallEvent, onCallSocketLive, registerCallTeardown } from './callEvents';
 import { initialCallState } from './callState';
@@ -80,13 +81,15 @@ export function CallProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (userId === null) return;
     const next = new CallEngine({
-      api: createCallApi(),
+      // Bound to this account: after a switch, a late request is dropped, never sent as the next account.
+      api: createCallApi(accountBoundRequest(userId, readActiveAccountId)),
       loadMedia: loadCallMedia,
       userId,
       deviceId: getDeviceId,
       ringer: createRinger(),
       isSocketLive: isCallSocketLive,
       peerNameFor: (conversationId) => getChatRef.current(String(conversationId))?.name ?? null,
+      foreground: AppState.currentState === 'active',
     });
     let active = true;
     fetchAppMeta()

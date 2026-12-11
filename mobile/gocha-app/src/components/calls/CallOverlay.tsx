@@ -141,6 +141,22 @@ export function CallOverlay() {
           style={[theme.text.label, { color: subColor, fontFamily: theme.typography.sans, fontWeight: '400' }]}>
           {status}
         </Text>
+        {!ended && notice?.kind === 'micUnavailable' ? (
+          <View
+            style={[
+              styles.pill,
+              {
+                backgroundColor: theme.colors.card,
+                borderRadius: theme.radii.pill,
+                paddingHorizontal: theme.spacing.md,
+                paddingVertical: theme.spacing.xs,
+              },
+            ]}>
+            <Text style={[theme.text.caption, { color: theme.colors.cardForeground, fontFamily: theme.typography.sans }]}>
+              {t('calls.micUnavailable')}
+            </Text>
+          </View>
+        ) : null}
         {inCall && quality === 'poor' ? (
           <View
             style={[
@@ -190,10 +206,10 @@ export function CallOverlay() {
               size="large"
               icon="close"
               variant="destructive"
-              accessibilityLabel={t('calls.decline')}
-              caption={t('calls.decline')}
-              onPress={calls.decline}
-              disabled={session.phase === 'accepting'}
+              accessibilityLabel={t(session.phase === 'accepting' ? 'calls.hangUp' : 'calls.decline')}
+              caption={t(session.phase === 'accepting' ? 'calls.hangUp' : 'calls.decline')}
+              // While the accept is out this hangs up (leave), so the user is never stuck.
+              onPress={session.phase === 'accepting' ? calls.hangUp : calls.decline}
               testID="call-decline"
             />
             <IconButton

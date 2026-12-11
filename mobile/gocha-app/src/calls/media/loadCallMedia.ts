@@ -16,10 +16,8 @@ async function androidPermissions(kind: 'audio' | 'video'): Promise<{ microphone
   const { PERMISSIONS, RESULTS } = PermissionsAndroid;
   const wanted: Permission[] = [PERMISSIONS.RECORD_AUDIO];
   if (kind === 'video') wanted.push(PERMISSIONS.CAMERA);
-  // Android 12+: route audio to a Bluetooth headset. Optional.
-  if (typeof Platform.Version === 'number' && Platform.Version >= 31 && PERMISSIONS.BLUETOOTH_CONNECT) {
-    wanted.push(PERMISSIONS.BLUETOOTH_CONNECT);
-  }
+  // BLUETOOTH_CONNECT (Android 12+ headset routing) is not asked here: no prompt
+  // for users without a headset. 1B-04 asks for it with the call audio routing.
   const result = await PermissionsAndroid.requestMultiple(wanted);
   return {
     microphone: result[PERMISSIONS.RECORD_AUDIO] === RESULTS.GRANTED,

@@ -66,7 +66,9 @@ export type CallSession = {
 /** Something to tell the user outside the call screen. */
 export type CallNotice =
   | { kind: 'alreadyInCall'; callId: number | null; conversationId: number | null }
-  | { kind: 'message'; outcome: CallOutcome };
+  | { kind: 'message'; outcome: CallOutcome }
+  /** Microphone refused or failed: the call goes on muted. */
+  | { kind: 'micUnavailable' };
 
 export type CallControls = {
   muted: boolean;
@@ -435,7 +437,12 @@ export function callReducer(state: CallStoreState, action: CallAction): CallStor
       if (!state.session || state.session.key !== action.key || state.session.phase !== 'ended') {
         return state;
       }
-      return { ...state, session: null, quality: 'good' };
+      return {
+        ...state,
+        session: null,
+        quality: 'good',
+        notice: state.notice?.kind === 'micUnavailable' ? null : state.notice,
+      };
     case 'notice':
       return { ...state, notice: action.notice };
     case 'controls':

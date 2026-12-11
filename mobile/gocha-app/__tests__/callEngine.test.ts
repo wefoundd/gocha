@@ -1,8 +1,8 @@
 import { ApiError } from '../src/api/client';
-import { createCallApi, type CallApi } from '../src/calls/callApi';
-import { CallEngine, POLL_RINGING_MS } from '../src/calls/callEngine';
+import { accountBoundRequest, createCallApi, type CallApi } from '../src/calls/callApi';
+import { CallEngine, POLL_RINGING_MS, RING_CAP_MS } from '../src/calls/callEngine';
 import type { CallMedia, CallMediaSession, MediaConnectOptions } from '../src/calls/media/types';
-import { parseCallRecord, type CallJoin, type CallRecord } from '../src/calls/types';
+import { parseCallJoin, parseCallRecord, type CallJoin, type CallRecord } from '../src/calls/types';
 import { DEVICE_ID_HEADER, getDeviceId } from '../src/push/deviceId';
 
 /**
@@ -110,7 +110,17 @@ const flush = async () => {
   for (let i = 0; i < 10; i += 1) await Promise.resolve();
 };
 
-function ring(engine: CallEngine) {
+const INCOMING = {
+  isOutgoing: false,
+  initiatorUserId: PEER,
+  myState: 'ringing',
+  participants: [{ userId: PEER, name: 'Sam', state: 'accepted' }],
+};
+
+/** A `call.ringing` event; the engine reads the call (still ringing) before it rings. */
+async function ring(engine: CallEngine, record: CallRecord = call(INCOMING)) {
+  const api = (engine as unknown as { deps: { api: jest.Mocked<CallApi> } }).deps.api;
+  api.get.mockImplementationOnce(async () => record);
   engine.handleSocketEvent('call.ringing', {
     callId: 10,
     conversationId: 5,
@@ -118,6 +128,7 @@ function ring(engine: CallEngine) {
     state: 'ringing',
     initiatorUserId: PEER,
   });
+  await flush();
 }
 
 afterEach(() => {
@@ -157,7 +168,7 @@ describe('error codes', () => {
       accept: jest.fn(async () => Promise.reject(apiError(409, { code: 'CALL_ANSWERED_ELSEWHERE', callId: 10 }))),
     });
     const { engine, ringer } = makeEngine(api, fakeMedia());
-    ring(engine);
+    await ring(engine);
     expect(ringer.start).toHaveBeenCalled();
     await engine.accept();
     expect(engine.getSnapshot().session).toMatchObject({ phase: 'ended', outcome: 'answeredElsewhere' });
@@ -171,7 +182,7 @@ describe('error codes', () => {
       ),
     });
     const { engine } = makeEngine(api, fakeMedia());
-    ring(engine);
+    await ring(engine);
     await engine.accept();
     expect(engine.getSnapshot().session).toMatchObject({ phase: 'ended', outcome: 'missed' });
   });
@@ -197,7 +208,7 @@ describe('error codes', () => {
   test('a network failure on accept keeps ringing so the user can try again', async () => {
     const api = fakeApi({ accept: jest.fn(async () => Promise.reject(new TypeError('Network request failed'))) });
     const { engine } = makeEngine(api, fakeMedia());
-    ring(engine);
+    await ring(engine);
     await engine.accept();
     expect(engine.getSnapshot().session?.phase).toBe('ringing');
   });
@@ -239,7 +250,7 @@ describe('hanging up', () => {
     let finishConnect!: () => void;
     const media = fakeMedia(new Promise<void>((resolve) => (finishConnect = resolve)));
     const { engine } = makeEngine(fakeApi(), media);
-    ring(engine);
+    await ring(engine);
     const accepting = engine.accept();
     await flush();
     engine.handleSocketEvent('call.ended', { callId: 10, conversationId: 5, state: 'ended', byUserId: PEER });
@@ -263,7 +274,7 @@ describe('hanging up', () => {
     const api = fakeApi();
     const media = fakeMedia();
     const { engine } = makeEngine(api, media);
-    ring(engine);
+    await ring(engine);
     await engine.accept();
     media.options[0].onEvent({ type: 'disconnected', reason: 'duplicate' });
     expect(engine.getSnapshot().session?.outcome).toBe('answeredElsewhere');
@@ -275,7 +286,7 @@ describe('hanging up', () => {
     const api = fakeApi();
     const media = fakeMedia();
     const { engine } = makeEngine(api, media);
-    ring(engine);
+    await ring(engine);
     await engine.accept();
     media.options[0].onEvent({ type: 'disconnected', reason: 'lost' });
     expect(engine.getSnapshot().session?.media).toBe('reconnecting');
@@ -290,7 +301,7 @@ describe('hanging up', () => {
     const api = fakeApi();
     const media = fakeMedia();
     const { engine } = makeEngine(api, media);
-    ring(engine);
+    await ring(engine);
     await engine.accept();
     await engine.shutdown();
     expect(api.leave).toHaveBeenCalledWith(10);
@@ -305,7 +316,7 @@ describe('hanging up', () => {
       })),
     });
     const { engine } = makeEngine(api, fakeMedia());
-    ring(engine);
+    await ring(engine);
     await engine.accept();
     expect(engine.getSnapshot().session?.outcome).toBe('updateRequired');
     expect(api.leave).toHaveBeenCalledWith(10);
@@ -336,6 +347,84 @@ describe('polling', () => {
     expect(engine.getSnapshot().session).toMatchObject({ direction: 'incoming', phase: 'ringing', peerName: 'Sam' });
     expect(ringer.start).toHaveBeenCalled();
     engine.dispose();
+  });
+});
+
+describe('review fixes', () => {
+  test('a room that connects after dispose is disconnected at once', async () => {
+    let finishConnect!: () => void;
+    const media = fakeMedia(new Promise<void>((resolve) => (finishConnect = resolve)));
+    const { engine } = makeEngine(fakeApi(), media);
+    await ring(engine);
+    const accepting = engine.accept();
+    await flush();
+    engine.dispose();
+    finishConnect();
+    await accepting;
+    expect(media.sessions).toHaveLength(1);
+    expect(media.sessions[0].disconnect).toHaveBeenCalled();
+  });
+
+  test('ring cap: an incoming ring nobody ends locally stops as missed', async () => {
+    jest.useFakeTimers();
+    const { engine, ringer } = makeEngine(fakeApi(), fakeMedia());
+    await ring(engine);
+    expect(engine.getSnapshot().session?.phase).toBe('ringing');
+    jest.advanceTimersByTime(RING_CAP_MS);
+    expect(engine.getSnapshot().session).toMatchObject({ phase: 'ended', outcome: 'missed' });
+    expect(ringer.stop).toHaveBeenCalled();
+  });
+
+  test('ring cap: an outgoing call nobody answers ends as no answer and is cancelled', async () => {
+    jest.useFakeTimers();
+    const api = fakeApi();
+    const { engine } = makeEngine(api, fakeMedia());
+    await engine.start(5, 'audio', 'Sam');
+    jest.advanceTimersByTime(RING_CAP_MS);
+    await flush();
+    expect(engine.getSnapshot().session).toMatchObject({ phase: 'ended', outcome: 'noAnswer' });
+    expect(api.cancel).toHaveBeenCalledWith(10);
+  });
+
+  test('a late call.ringing for a call that is over never rings', async () => {
+    const { engine, ringer } = makeEngine(fakeApi(), fakeMedia());
+    await ring(engine, call({ ...INCOMING, state: 'cancelled', endReason: 'cancelled', myState: 'missed' }));
+    expect(engine.getSnapshot().session).toBeNull();
+    expect(ringer.start).not.toHaveBeenCalled();
+  });
+
+  test('a call.ringing the server will not show this user (403) never rings', async () => {
+    const api = fakeApi({ get: jest.fn(async () => Promise.reject(apiError(403, { code: 'FORBIDDEN' }))) });
+    const { engine, ringer } = makeEngine(api, fakeMedia());
+    engine.handleSocketEvent('call.ringing', { callId: 10, conversationId: 5, kind: 'audio', state: 'ringing', initiatorUserId: PEER });
+    await flush();
+    expect(engine.getSnapshot().session).toBeNull();
+    expect(ringer.start).not.toHaveBeenCalled();
+  });
+
+  test('microphone denied: the call starts muted with a notice', async () => {
+    const media = { ...fakeMedia(), ensurePermissions: async () => ({ microphone: false, camera: false }) };
+    const { engine } = makeEngine(fakeApi(), media);
+    await engine.start(5, 'audio', 'Sam');
+    expect(engine.getSnapshot().controls.muted).toBe(true);
+    expect(engine.getSnapshot().notice).toEqual({ kind: 'micUnavailable' });
+  });
+
+  test('a call request after an account switch is refused, never sent with the new account', async () => {
+    let active: number | null = ME;
+    const request = jest.fn(async () => ({}));
+    const bound = accountBoundRequest(ME, () => active, request as never);
+    await bound('/api/calls/10/cancel', { method: 'POST' });
+    active = PEER;
+    await expect(bound('/api/calls/10/cancel', { method: 'POST' })).rejects.toMatchObject({ body: { code: 'ACCOUNT_CHANGED' } });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  test('e2ee fails closed: any e2ee value that does not parse still asks for encryption', () => {
+    const base = { url: 'wss://lk.test', token: 'jwt', room: 'gc_room' };
+    expect(parseCallJoin({ ...base, e2ee: null })?.e2ee).toBeNull();
+    expect(parseCallJoin({ ...base, e2ee: 'yes' })?.e2ee).not.toBeNull();
+    expect(parseCallJoin({ ...base, e2ee: { mode: 'sframe' } })?.e2ee).not.toBeNull();
   });
 });
 

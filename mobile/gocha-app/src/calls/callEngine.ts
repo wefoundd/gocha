@@ -11,7 +11,14 @@ import {
 } from './callState';
 import { E2eeUnsupportedError, type CallMedia, type CallMediaSession, type CallVideoRef, type MediaEvent } from './media/types';
 import type { Ringer } from './ringer';
-import { parseCallEvent, type CallJoin, type CallKind, type CallRecord, type CallServerState } from './types';
+import {
+  parseCallEvent,
+  type CallEvent,
+  type CallJoin,
+  type CallKind,
+  type CallRecord,
+  type CallServerState,
+} from './types';
 
 /**
  * Drives one account's calls: the REST signalling (calls-backend.md), the
@@ -32,6 +39,8 @@ export type CallEngineDeps = {
   /** Chat name for the conversation, when the chat list has it. */
   peerNameFor?: (conversationId: number) => string | null;
   now?: () => number;
+  /** Whether the app starts in front (`AppState.currentState === 'active'`). Default true. */
+  foreground?: boolean;
 };
 
 export type CallSnapshot = CallStoreState & {
@@ -50,6 +59,11 @@ export const POLL_INCOMING_MS = 5_000;
 export const ENDED_VISIBLE_MS = 1_800;
 /** Token refresh attempts after the room was lost (the server grace is 15 s). */
 const RECOVER_DELAYS_MS = [500, 2_000, 4_000];
+/**
+ * Local ring cap: the server ring timeout (45 s, calls-backend.md section 2) plus 10 s.
+ * Past it a ring ends here even if the network is down and no event or poll arrives.
+ */
+export const RING_CAP_MS = 55_000;
 
 export class CallEngine {
   private state: CallStoreState = initialCallState;
@@ -65,12 +79,15 @@ export class CallEngine {
   private pollTimer: ReturnType<typeof setTimeout> | null = null;
   private clearTimer: ReturnType<typeof setTimeout> | null = null;
   private recoverTimer: ReturnType<typeof setTimeout> | null = null;
-  private foreground = true;
+  private ringCapTimer: ReturnType<typeof setTimeout> | null = null;
+  private ringCapKey: number | null = null;
+  private foreground: boolean;
   private disposed = false;
   private readonly now: () => number;
 
   constructor(private readonly deps: CallEngineDeps) {
     this.now = deps.now ?? Date.now;
+    this.foreground = deps.foreground ?? true;
     this.snapshot = this.buildSnapshot();
   }
 
@@ -107,6 +124,8 @@ export class CallEngine {
   }
 
   private current(key: number): CallSession | null {
+    // A disposed engine has no current call: late connects and retries must stop.
+    if (this.disposed) return null;
     const session = this.state.session;
     return session && session.key === key && session.phase !== 'ended' ? session : null;
   }
@@ -129,6 +148,38 @@ export class CallEngine {
     if (before?.key !== after?.key || before?.callId !== after?.callId || before?.phase !== after?.phase) {
       this.schedulePoll();
     }
+    this.updateRingCap(after);
+  }
+
+  /** Starts the local ring cap when a ring starts, stops it once answered or over. */
+  private updateRingCap(session: CallSession | null): void {
+    const ringing =
+      session !== null &&
+      (session.phase === 'ringing' || (session.phase === 'starting' && session.direction === 'outgoing'));
+    if (!ringing) {
+      this.clearRingCap();
+      return;
+    }
+    if (this.ringCapKey === session.key) return;
+    this.clearRingCap();
+    const key = session.key;
+    this.ringCapKey = key;
+    this.ringCapTimer = setTimeout(() => {
+      this.ringCapTimer = null;
+      const current = this.current(key);
+      if (!current || (current.phase !== 'ringing' && current.phase !== 'starting')) return;
+      if (current.direction === 'incoming') {
+        this.dispatch({ type: 'end', outcome: 'missed' });
+      } else {
+        void this.hangUp('noAnswer');
+      }
+    }, RING_CAP_MS);
+  }
+
+  private clearRingCap(): void {
+    if (this.ringCapTimer) clearTimeout(this.ringCapTimer);
+    this.ringCapTimer = null;
+    this.ringCapKey = null;
   }
 
   // ---- inputs from the app ------------------------------------------------
@@ -156,12 +207,7 @@ export class CallEngine {
     if (!event || this.disposed) return;
     if (event.name === 'call.ringing' && event.initiatorUserId !== this.deps.userId) {
       if (!isSessionLive(this.state.session) && this.enabled) {
-        const key = ++this.keySeq;
-        this.dispatch({ type: 'incoming', key, event, peerName: this.deps.peerNameFor?.(event.conversationId) ?? null });
-        if (this.current(key)) {
-          this.warmMedia();
-          this.fillPeerName(key, event.callId);
-        }
+        void this.ringFromServer(event);
         return;
       }
     }
@@ -294,6 +340,7 @@ export class CallEngine {
     this.deps.ringer.stop();
     this.dropMedia();
     this.clearRecover();
+    this.clearRingCap();
     if (this.pollTimer) clearTimeout(this.pollTimer);
     if (this.clearTimer) clearTimeout(this.clearTimer);
     this.pollTimer = null;
@@ -417,6 +464,12 @@ export class CallEngine {
 
   // ---- media --------------------------------------------------------------
 
+  /** The microphone was refused or failed: show the call as muted and say why. */
+  private micUnavailable(): void {
+    this.dispatch({ type: 'controls', patch: { muted: true } });
+    this.dispatch({ type: 'notice', notice: { kind: 'micUnavailable' } });
+  }
+
   private warmMedia(): void {
     void this.deps.loadMedia().catch(() => undefined);
   }
@@ -429,6 +482,9 @@ export class CallEngine {
       this.permissions = await media.ensurePermissions(kind).catch(() => ({ microphone: true, camera: kind === 'video' }));
       if (!this.permissions.camera && this.state.controls.cameraOn) {
         this.dispatch({ type: 'controls', patch: { cameraOn: false } });
+      }
+      if (!this.permissions.microphone) {
+        this.micUnavailable();
       }
       this.notify();
       return media;
@@ -486,6 +542,9 @@ export class CallEngine {
       case 'reconnected':
         this.dispatch({ type: 'media', status: 'connected', nowMs: this.now() });
         return;
+      case 'micFailed':
+        this.micUnavailable();
+        return;
       case 'quality':
         this.dispatch({ type: 'quality', quality: event.poor ? 'poor' : 'good' });
         return;
@@ -526,6 +585,7 @@ export class CallEngine {
 
   /** The room was lost or could not connect: a fresh token, then join again. */
   private recover(key: number, attempt: number): void {
+    if (this.disposed) return;
     const session = this.current(key);
     if (!session || session.callId === null) return;
     if (attempt >= RECOVER_DELAYS_MS.length) {
@@ -537,7 +597,7 @@ export class CallEngine {
     this.clearRecover();
     this.recoverTimer = setTimeout(async () => {
       this.recoverTimer = null;
-      if (!this.current(key)) return;
+      if (this.disposed || !this.current(key)) return;
       let result;
       try {
         result = await this.deps.api.token(callId);
@@ -651,14 +711,27 @@ export class CallEngine {
     return call.participants.find((row) => row.userId !== this.deps.userId)?.name || null;
   }
 
-  private fillPeerName(key: number, callId: number): void {
-    if (this.state.session?.peerName) return;
-    void this.deps.api
-      .get(callId)
-      .then((call) => {
-        const name = call ? this.peerFromRecord(call) : null;
-        if (name) this.dispatch({ type: 'peerName', key, peerName: name });
-      })
-      .catch(() => undefined);
+  /**
+   * A `call.ringing` event only rings after `GET /calls/{id}` says the call still
+   * rings for this user, so a late or replayed event for a dead call stays silent.
+   * If the read fails for a network reason the event alone is trusted (the ring
+   * cap and the next poll still end it); a 403/404 means no ring.
+   */
+  private async ringFromServer(event: CallEvent): Promise<void> {
+    let call: CallRecord | null = null;
+    try {
+      call = await this.deps.api.get(event.callId);
+    } catch (error) {
+      if (readCallError(error) !== null || this.disposed) return;
+    }
+    if (this.disposed || isSessionLive(this.state.session) || !this.enabled) return;
+    const key = ++this.keySeq;
+    const knownName = this.deps.peerNameFor?.(event.conversationId) ?? null;
+    if (call) {
+      this.dispatch({ type: 'incomingRecord', key, call, peerName: knownName ?? this.peerFromRecord(call) });
+    } else {
+      this.dispatch({ type: 'incoming', key, event, peerName: knownName });
+    }
+    if (this.current(key)) this.warmMedia();
   }
 }

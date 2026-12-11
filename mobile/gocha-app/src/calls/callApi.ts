@@ -38,6 +38,31 @@ export const CALL_PATHS = {
   list: (limit: number) => `/api/calls?limit=${limit}`,
 };
 
+/**
+ * Requests go out with whichever device token is active when they are sent.
+ * This pins them to the engine's account
+ * (the account id, so a silent token rotation does not matter): once the user
+ * switches account, a late cancel, leave or token refresh from the old engine
+ * is refused locally (`ACCOUNT_CHANGED`) instead of acting as the new account.
+ * The server's ring timeout and reconnect grace then end the old call.
+ */
+export function accountBoundRequest(
+  userId: number,
+  getActiveAccountId: () => number | null,
+  request: RequestFn = apiRequest,
+): RequestFn {
+  return <T>(path: string, options?: RequestInit) => {
+    // Null: no saved account recorded (web cookie session); nothing to compare.
+    const active = getActiveAccountId();
+    if (active !== null && active !== userId) {
+      return Promise.reject(
+        new ApiError({ code: 'ACCOUNT_CHANGED', message: 'The account changed during the call.' }, 0),
+      );
+    }
+    return request<T>(path, options);
+  };
+}
+
 function asResult(payload: unknown): CallActionResult {
   const body = (payload ?? {}) as Record<string, unknown>;
   const call = parseCallRecord(body.call);

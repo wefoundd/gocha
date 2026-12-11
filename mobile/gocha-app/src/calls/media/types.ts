@@ -29,6 +29,8 @@ export type MediaEvent =
   | { type: 'reconnected' }
   | { type: 'disconnected'; reason: MediaDisconnectReason }
   | { type: 'quality'; poor: boolean }
+  /** The microphone could not be turned on (refused or missing). */
+  | { type: 'micFailed' }
   | { type: 'video'; local: CallVideoRef | null; remote: CallVideoRef | null };
 
 export type MediaConnectOptions = {

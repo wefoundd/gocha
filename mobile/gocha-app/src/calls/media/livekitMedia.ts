@@ -134,7 +134,9 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
 
       // A missing or refused device does not fail the call: the user still hears the other side.
       if (options.microphone) {
-        await room.localParticipant.setMicrophoneEnabled(true).catch(() => undefined);
+        await room.localParticipant
+          .setMicrophoneEnabled(true)
+          .catch(() => !closed && emit({ type: 'micFailed' }));
       }
       if (options.camera) {
         await room.localParticipant.setCameraEnabled(true).catch(() => undefined);

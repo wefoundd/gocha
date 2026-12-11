@@ -164,13 +164,15 @@ export function parseCallJoin(raw: unknown): CallJoin | null {
     // The `null` provider: signalling works but there is no media to join.
     return null;
   }
+  // Fails closed: anything other than null/absent counts as "encryption asked for",
+  // even when it does not parse, so the join is refused rather than made in the clear.
   let e2ee: CallE2ee | null = null;
-  if (value.e2ee && typeof value.e2ee === 'object') {
-    const raw2 = value.e2ee as Record<string, unknown>;
-    const key = asString(raw2.key);
-    if (key) {
-      e2ee = { key, keyIndex: typeof raw2.keyIndex === 'number' ? raw2.keyIndex : 0 };
-    }
+  if (value.e2ee !== null && value.e2ee !== undefined) {
+    const raw2 = typeof value.e2ee === 'object' ? (value.e2ee as Record<string, unknown>) : {};
+    e2ee = {
+      key: asString(raw2.key) ?? '',
+      keyIndex: typeof raw2.keyIndex === 'number' ? raw2.keyIndex : 0,
+    };
   }
   return { url, token, room, e2ee };
 }

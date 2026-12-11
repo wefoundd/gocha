@@ -114,7 +114,8 @@ export type StringKey =
   | 'calls.alreadyInCallBody'
   | 'calls.leaveOtherCall'
   | 'calls.close'
-  | 'calls.unknownPeer';
+  | 'calls.unknownPeer'
+  | 'calls.micUnavailable';
 
 type Dictionary = Record<StringKey, string>;
 
@@ -233,6 +234,7 @@ const en: Dictionary = {
   'calls.leaveOtherCall': 'Leave that call',
   'calls.close': 'Close',
   'calls.unknownPeer': 'Gocha user',
+  'calls.micUnavailable': 'Microphone is off: allow it in Settings to be heard',
 };
 
 const he: Dictionary = {
@@ -344,6 +346,7 @@ const he: Dictionary = {
   'calls.leaveOtherCall': 'צא מהשיחה ההיא',
   'calls.close': 'סגור',
   'calls.unknownPeer': 'משתמש Gocha',
+  'calls.micUnavailable': 'המיקרופון כבוי: אפשר אותו בהגדרות כדי שישמעו אותך',
 };
 
 const es: Dictionary = {
@@ -423,6 +426,7 @@ const es: Dictionary = {
   'calls.leaveOtherCall': 'Salir de esa llamada',
   'calls.close': 'Cerrar',
   'calls.unknownPeer': 'Usuario de Gocha',
+  'calls.micUnavailable': 'Micrófono desactivado: permítelo en Ajustes para que te oigan',
 };
 
 const fr: Dictionary = {
@@ -502,6 +506,7 @@ const fr: Dictionary = {
   'calls.leaveOtherCall': 'Quitter cet appel',
   'calls.close': 'Fermer',
   'calls.unknownPeer': 'Utilisateur Gocha',
+  'calls.micUnavailable': 'Micro désactivé : autorisez-le dans Réglages pour être entendu',
 };
 
 const ar: Dictionary = {
@@ -581,6 +586,7 @@ const ar: Dictionary = {
   'calls.leaveOtherCall': 'مغادرة تلك المكالمة',
   'calls.close': 'إغلاق',
   'calls.unknownPeer': 'مستخدم Gocha',
+  'calls.micUnavailable': 'الميكروفون متوقف: اسمح به في الإعدادات ليسمعك الآخرون',
 };
 
 const ru: Dictionary = {
@@ -660,6 +666,7 @@ const ru: Dictionary = {
   'calls.leaveOtherCall': 'Завершить тот звонок',
   'calls.close': 'Закрыть',
   'calls.unknownPeer': 'Пользователь Gocha',
+  'calls.micUnavailable': 'Микрофон выключен: разрешите его в настройках, чтобы вас слышали',
 };
 
 const de: Dictionary = {
@@ -739,6 +746,7 @@ const de: Dictionary = {
   'calls.leaveOtherCall': 'Diesen Anruf verlassen',
   'calls.close': 'Schließen',
   'calls.unknownPeer': 'Gocha-Nutzer',
+  'calls.micUnavailable': 'Mikrofon aus: erlaube es in den Einstellungen, damit man dich hört',
 };
 
 const pt: Dictionary = {
@@ -818,6 +826,7 @@ const pt: Dictionary = {
   'calls.leaveOtherCall': 'Sair dessa chamada',
   'calls.close': 'Fechar',
   'calls.unknownPeer': 'Usuário do Gocha',
+  'calls.micUnavailable': 'Microfone desligado: permita nos Ajustes para ser ouvido',
 };
 
 const DICTIONARIES: Partial<Record<AppLanguageCode, Dictionary>> = {
