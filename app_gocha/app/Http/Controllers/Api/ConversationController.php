@@ -3,11 +3,13 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\BusinessListing;
 use App\Models\Conversation;
 use App\Models\ConversationParticipant;
 use App\Models\Message;
 use App\Models\User;
 use App\Models\UserBlock;
+use App\Services\Business\BusinessChatService;
 use App\Services\Chat\BroadcastDeliveryService;
 use App\Services\Chat\ChatMediaMessageService;
 use App\Services\Chat\ChatRealtime;
@@ -45,6 +47,7 @@ class ConversationController extends Controller
         private readonly MessagePayloadFactory $messagePayloads,
         private readonly ChatRealtime $realtime,
         private readonly VoiceTranscriptionService $voiceTranscripts,
+        private readonly BusinessChatService $businessChats,
     ) {}
 
     private const MESSAGES_LEGACY_LIMIT = 200;
@@ -82,7 +85,7 @@ class ConversationController extends Controller
 
         $query = Conversation::query()
             ->listedFor($user)
-            ->with(['participants', 'participantRows']);
+            ->with(['participants', 'participantRows', 'businessListing']);
 
         $hasMore = false;
         if ($paginated) {
@@ -257,6 +260,25 @@ class ConversationController extends Controller
         ], 201);
     }
 
+    /**
+     * Start or reopen the caller's chat with a business (3-02). 201 when a new
+     * thread was made, 200 when the existing one is returned.
+     */
+    public function startBusiness(Request $request, BusinessListing $businessListing): JsonResponse
+    {
+        $user = $request->user();
+        ['conversation' => $conversation, 'created' => $created] = $this->businessChats->start($user, $businessListing);
+
+        $conversation->load(['participants', 'participantRows', 'businessListing']);
+        if ($created) {
+            $this->realtime->conversationChanged($conversation, 'created');
+        }
+
+        return response()->json([
+            'conversation' => $this->toConversationPayload($conversation, $user),
+        ], $created ? 201 : 200);
+    }
+
     public function messages(Request $request, Conversation $conversation): JsonResponse
     {
         $user = $request->user();
@@ -353,6 +375,9 @@ class ConversationController extends Controller
         if ($this->isBlockedDirectConversation($conversation, $user)) {
             return $this->blockedResponse();
         }
+
+        // A customer cannot write to a business that is closed for messages (3-02).
+        $this->businessChats->assertCustomerCanSend($conversation, $user);
 
         $type = (string) $request->input('type', MessageType::TEXT);
         if (MessageType::isInteractive($type)) {
@@ -852,6 +877,7 @@ class ConversationController extends Controller
     {
         return Conversation::query()
             ->where('type', ConversationType::DM)
+            ->personal()
             ->whereHas('participantRows', fn ($query) => $query->where('user_id', $userId))
             ->whereHas('participantRows', fn ($query) => $query->where('user_id', $otherUserId))
             ->first();
@@ -999,12 +1025,15 @@ class ConversationController extends Controller
             $preview = 'You: '.$preview;
         }
         $lastActivityAt = ($conversation->last_message_at ?? $conversation->updated_at)?->toIso8601String();
+        $business = $this->businessContext($conversation, $viewer);
 
         return [
             'id' => $conversation->id,
             'type' => $conversation->type,
             'name' => $displayName,
-            'avatarUrl' => $other?->avatarUrl(),
+            'avatarUrl' => $business['role'] === 'customer'
+                ? ($conversation->businessListing?->logoPhotoUrl() ?? $other?->avatarUrl())
+                : $other?->avatarUrl(),
             'avatarLabel' => $this->avatarLabel($displayName),
             'avatarColor' => $this->avatarColor($other?->id ?? $conversation->id),
             'otherUserId' => $other?->id,
@@ -1015,7 +1044,11 @@ class ConversationController extends Controller
             'unreadCount' => (int) ($participantRow?->unread_count ?? 0),
             // The viewer's own flags (1A-09). Shipped builds ignore these keys.
             ...($participantRow?->chatFlags() ?? ConversationParticipant::defaultChatFlags()),
-            'isBusiness' => $other?->isBusinessProfileMode() ?? false,
+            // The other side is a business: a business thread for its customer, or a person in business mode.
+            'isBusiness' => $business['role'] === 'customer' || ($business['role'] === null && ($other?->isBusinessProfileMode() ?? false)),
+            // Business conversations (3-02). Null on personal chats.
+            'businessRole' => $business['role'],
+            'business' => $business['listing'],
             'isGroup' => $isGroup,
             'isBroadcast' => $isBroadcast,
             'createdByUserId' => $conversation->created_by_user_id ? (int) $conversation->created_by_user_id : null,
@@ -1031,6 +1064,32 @@ class ConversationController extends Controller
                 : [],
             'hasStatus' => (bool) ($statusFlags[$other?->id ?? 0]['hasStatus'] ?? false),
             'statusUnseen' => (bool) ($statusFlags[$other?->id ?? 0]['unseen'] ?? false),
+        ];
+    }
+
+    /**
+     * The viewer's side of a business conversation and the listing it is about.
+     *
+     * @return array{role: 'customer'|'owner'|null, listing: array<string, mixed>|null}
+     */
+    private function businessContext(Conversation $conversation, User $viewer): array
+    {
+        if (! $conversation->isBusinessConversation()) {
+            return ['role' => null, 'listing' => null];
+        }
+
+        $listing = $conversation->businessListing;
+
+        return [
+            'role' => $conversation->isBusinessCustomer($viewer) ? 'customer' : 'owner',
+            'listing' => [
+                'id' => $listing?->id,
+                'slug' => $listing?->slug,
+                'name' => $listing?->name ?? $conversation->name,
+                'logoPhotoUrl' => $listing?->logoPhotoUrl(),
+                // The customer may write only while this is true; the owner can always answer.
+                'acceptingMessages' => $listing !== null && $listing->isApproved() && (bool) $listing->chat_enabled,
+            ],
         ];
     }
 

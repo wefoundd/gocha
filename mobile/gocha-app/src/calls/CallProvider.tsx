@@ -196,7 +196,7 @@ type CallableChat = {
   isGroup?: boolean;
   isBroadcast?: boolean;
   blocked?: boolean;
-  isOrderAssistant?: boolean;
+  isGochaAi?: boolean;
   otherUserId?: number;
 };
 
@@ -207,12 +207,12 @@ export function isCallableChat(chat: CallableChat): boolean {
     !chat.isGroup &&
     !chat.isBroadcast &&
     !chat.blocked &&
-    !chat.isOrderAssistant &&
+    !chat.isGochaAi &&
     typeof chat.otherUserId === 'number'
   );
 }
 
 /** A group chat that can be called (1B-06): numeric server id, a group, not a broadcast list. */
 export function isCallableGroup(chat: CallableChat): boolean {
-  return /^\d+$/.test(chat.id) && Boolean(chat.isGroup) && !chat.isBroadcast && !chat.isOrderAssistant;
+  return /^\d+$/.test(chat.id) && Boolean(chat.isGroup) && !chat.isBroadcast && !chat.isGochaAi;
 }

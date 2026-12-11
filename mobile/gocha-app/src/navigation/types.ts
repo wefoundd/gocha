@@ -1,6 +1,6 @@
 import type { NavigatorScreenParams } from '@react-navigation/native';
 
-import type { ProfileCardType } from '../api/client';
+import type { ProfileCardType, PublicBusinessListing } from '../api/client';
 
 export type AppStackParamList = {
   Main: NavigatorScreenParams<RootTabParamList> | undefined;
@@ -34,7 +34,8 @@ export type ChatsStackParamList = {
 
 export type DiscoverStackParamList = {
   DiscoverHub: undefined;
-  BusinessDetail: { businessId: string };
+  /** `listing` is the row from the directory, shown while the page refreshes it. */
+  BusinessDetail: { slug: string; listing?: PublicBusinessListing };
   BusinessListingForm: { listingId?: number } | undefined;
 };
 
@@ -46,6 +47,7 @@ export type SettingsStackParamList = {
   SubmitBusiness: undefined;
   MyBusinessListings: { tab?: 'live' | 'drafts' | 'pending' } | undefined;
   BusinessListingForm: { listingId?: number } | undefined;
+  BusinessVerification: { listingId: number };
   /** Owner's catalog editor (3-09). */
   BusinessCatalog: { listingId: number };
   AdminReview: undefined;

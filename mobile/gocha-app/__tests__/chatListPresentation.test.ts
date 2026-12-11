@@ -26,7 +26,7 @@ describe('chatListDateLabel', () => {
   const now = new Date(2026, 11, 11, 16, 20).getTime();
   const today = new Date(2026, 11, 11, 15, 59).getTime();
   const yesterday = new Date(2026, 11, 10, 18, 40).getTime();
-  const row = (lastActivityAt: number) => ({ lastActivityAt, dateLabel: 'mapped', isOrderAssistant: false });
+  const row = (lastActivityAt: number) => ({ lastActivityAt, dateLabel: 'mapped', isGochaAi: false });
 
   it('shows the clock time for activity today', () => {
     expect(chatListDateLabel(row(today), null, now)).toMatch(/^\d{1,2}:\d{2}\s?(AM|PM)$/);
@@ -52,6 +52,6 @@ describe('chatListDateLabel', () => {
   });
 
   it('keeps the fixed Gocha AI label', () => {
-    expect(chatListDateLabel({ lastActivityAt: now, dateLabel: 'Today', isOrderAssistant: true }, null, now)).toBe('Today');
+    expect(chatListDateLabel({ lastActivityAt: now, dateLabel: 'Today', isGochaAi: true }, null, now)).toBe('Today');
   });
 });

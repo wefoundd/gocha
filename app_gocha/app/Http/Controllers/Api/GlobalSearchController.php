@@ -53,6 +53,8 @@ class GlobalSearchController extends Controller
     {
         return Conversation::query()
             ->where('type', ConversationType::DM)
+            // Business threads (3-02) are not contacts; they show in the chat list.
+            ->personal()
             ->whereHas('participantRows', fn ($query) => $query->where('user_id', $user->id))
             ->with(['participants', 'participantRows'])
             ->get()

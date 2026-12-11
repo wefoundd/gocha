@@ -215,9 +215,9 @@ Store review for Gocha and Rydit apps. Logo answer (Q10). Rydit production data 
 ### Tasks
 
 Business basics
-- [ ] 3-01 `[Opus]` Discover → Businesses on real data: use `fetchPublicBusinesses` (exists, unused), remove `data/mock.ts` usage and the mock "Order assistant" (`chat/orderAssistant.ts`, `seedData.ts`). Search and category filter.
-- [ ] 3-02 `[Opus]` Chat with a business (`chat_enabled`, today unused): start from the business page, business inbox for the owner in business mode. Staff accounts are out; owner only.
-- [ ] 3-03 `[Opus]` Verification document upload UI in the app (API exists), on the private disk from 1A-16.
+- [x] 3-01 `[Opus]` Discover → Businesses on real data: use `fetchPublicBusinesses` (exists, unused), remove `data/mock.ts` usage and the mock "Order assistant" (`chat/orderAssistant.ts`, `seedData.ts`). Search and category filter. **Done:** directory and business page on `GET /businesses` (server search, category filter, paging); `data/mock.ts` removed; the "Order assistant" was the real Gocha AI chat, renamed `gochaAiChat.ts`.
+- [x] 3-02 `[Opus]` Chat with a business (`chat_enabled`, today unused): start from the business page, business inbox for the owner in business mode. Staff accounts are out; owner only. **Done:** `POST /businesses/{id}/conversation` with `BusinessChatService` rules (approved, not own, chat on, blocks, 10/h and 30/day new threads), business threads kept apart from personal DMs, "Customers" filter and owner chat switch.
+- [x] 3-03 `[Opus]` Verification document upload UI in the app (API exists), on the private disk from 1A-16. **Done:** photo or PDF picker on web and native, status and re-upload after rejection, one pending upload at a time, files private (owner responses carry no URL).
 
 AI onboarding
 - [ ] 3-04 `[Fable]` Safe website reader: queued fetch with SSRF protection (resolve and block private/internal addresses, re-check on redirects, size/time/page limits, HTML only, obey robots.txt), text + image candidates extracted. Treated as untrusted input everywhere.

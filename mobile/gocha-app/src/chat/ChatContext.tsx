@@ -47,12 +47,7 @@ import {
   writeStoredChatDrafts,
   type ChatDraft,
 } from './chatDraftsStore';
-import {
-  EMOJI_GRID,
-  STICKER_EMOJI,
-  createOrderAssistantChat,
-  createOrderAssistantMessages,
-} from './seedData';
+import { EMOJI_GRID, STICKER_EMOJI } from './seedData';
 import { toUploadFile } from './pickMedia';
 import { releaseVoiceRecording } from './voiceRecording';
 import {
@@ -84,6 +79,7 @@ import {
   actOnGroupPost,
   deleteChatMessage,
   openDirectConversation,
+  openBusinessConversation,
   openGroupConversation,
   openBroadcastConversation,
   addBroadcastMember as addBroadcastMemberOnServer,
@@ -111,7 +107,12 @@ import { UserSocket } from '../realtime/userSocket';
 import { emitCallEvent, setCallSocketLive } from '../calls/callEvents';
 import { formatActivityLabel, formatClockTime } from '../utils/formatDateTime';
 import { sendGochaAiMessage } from './gochaAiApi';
-import { isOrderAssistantChat, ORDER_ASSISTANT_DEFAULT_NAME } from './orderAssistant';
+import {
+  createGochaAiChat,
+  createGochaAiWelcomeMessages,
+  isGochaAiChat,
+  GOCHA_AI_NAME,
+} from './gochaAiChat';
 import { useAuth } from '../context/AuthContext';
 import { newestIncomingRow, type IncomingMessageNotice } from '../notifications/messageBanner';
 import type {
@@ -193,6 +194,8 @@ type ChatContextValue = {
   openChat: (chatId: string) => void;
   refreshConversations: () => Promise<void>;
   startDirectMessage: (userId: number) => Promise<string>;
+  /** Start or reopen the chat with a business listing (3-02); resolves to the chat id. */
+  startBusinessChat: (listingId: number) => Promise<string>;
   startGroupConversation: (name: string, participantUserIds: number[]) => Promise<string>;
   createBroadcast: (name: string, participantUserIds: number[]) => Promise<string>;
   addBroadcastMember: (chatId: string, userId: number) => Promise<void>;
@@ -330,7 +333,7 @@ const MARK_READ_MIN_GAP_MS = 5_000;
 /** A socket that keeps reconnecting gets one catch-up per gap, not one per reconnect. */
 const CATCH_UP_MIN_GAP_MS = 10_000;
 const DELIVERY_ACK_MIN_GAP_MS = 4_000;
-/** The order assistant's entry in the typing store. */
+/** The Gocha AI chat's entry in the typing store. */
 const ASSISTANT_TYPING_ID = 0;
 
 /**
@@ -413,14 +416,14 @@ function assertUploadSize(file: Blob, maxBytes: number, message: string): void {
 
 export function ChatProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
-  const orderAssistantChat = useMemo(() => createOrderAssistantChat(), []);
-  const orderAssistantMessages = useMemo(() => createOrderAssistantMessages(), []);
-  const [chats, setChats] = useState<ChatRecord[]>([orderAssistantChat]);
+  const gochaAiChat = useMemo(() => createGochaAiChat(), []);
+  const gochaAiMessages = useMemo(() => createGochaAiWelcomeMessages(), []);
+  const [chats, setChats] = useState<ChatRecord[]>([gochaAiChat]);
   const stores = useMemo<ChatStores>(() => {
     const messages = new MessageStore();
-    messages.reset({ [orderAssistantChat.id]: orderAssistantMessages });
+    messages.reset({ [gochaAiChat.id]: gochaAiMessages });
     return { messages, typing: new TypingStore(), live: new LiveFlag(), incoming: new IncomingFeed() };
-  }, [orderAssistantChat, orderAssistantMessages]);
+  }, [gochaAiChat, gochaAiMessages]);
   const store = stores.messages;
   // Lists, labels, chat settings (with the lock PINs), disappearing overrides
   // and drafts belong to one account and are saved per account on the device. `stateAccountId` is whose they are.
@@ -554,20 +557,20 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const runListRefresh = useCallback(async () => {
     if (userIdRef.current === null) {
-      setChats([orderAssistantChat]);
-      store.reset({ [orderAssistantChat.id]: orderAssistantMessages });
+      setChats([gochaAiChat]);
+      store.reset({ [gochaAiChat.id]: gochaAiMessages });
       sync.reset();
       return;
     }
 
-    const isFirstLoad = chatsRef.current.filter((chat) => !isOrderAssistantChat(chat.id)).length === 0;
+    const isFirstLoad = chatsRef.current.filter((chat) => !isGochaAiChat(chat.id)).length === 0;
     if (isFirstLoad) {
       setConversationsLoading(true);
     }
     try {
       // Row changes that arrive by socket during the fetch wait until it is applied.
       await sync.trackListRefresh(async () => {
-        const existing = chatsRef.current.filter((chat) => !isOrderAssistantChat(chat.id));
+        const existing = chatsRef.current.filter((chat) => !isGochaAiChat(chat.id));
         const idsAtFetchStart = new Set(chatsRef.current.map((chat) => chat.id));
         const listUserId = userIdRef.current;
         // While the socket is live, events keep the rows current, so the slow
@@ -619,7 +622,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         );
         setChats((prev) => {
           const next = result.complete
-            ? mergeConversationLists(orderAssistantChat, apiChats, prev, idsAtFetchStart)
+            ? mergeConversationLists(gochaAiChat, apiChats, prev, idsAtFetchStart)
             : upsertConversationRows(prev, apiChats);
           chatsRef.current = next;
           return next;
@@ -641,7 +644,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         setConversationsLoading(false);
       }
     }
-  }, [orderAssistantChat, orderAssistantMessages, store, stores, sync]);
+  }, [gochaAiChat, gochaAiMessages, store, stores, sync]);
 
   /**
    * One list fetch at a time per account: a caller that arrives while one is
@@ -690,41 +693,53 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     // Chats and messages are viewer-relative (isOutgoing, "You:" previews,
     // unread counts). When the signed-in user changes, the previous account's
     // cache must be dropped entirely, not refreshed in place.
-    const freshChats = [orderAssistantChat];
+    const freshChats = [gochaAiChat];
     chatsRef.current = freshChats;
     listSyncRef.current = { fullAt: 0, newestActivityAt: null };
     listBaselineRef.current = null;
     blockedUserIdsRef.current = new Set();
     markReadThrottle.clear();
     deliveryAckThrottle.clear();
-    store.reset({ [orderAssistantChat.id]: orderAssistantMessages });
+    store.reset({ [gochaAiChat.id]: gochaAiMessages });
     sync.reset();
     stores.incoming.listRefreshedAt = 0;
     setChats(freshChats);
     setChatsAccountId(user?.id ?? null);
     void refreshConversations();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [user?.id, refreshConversations, orderAssistantChat, orderAssistantMessages]);
+  }, [user?.id, refreshConversations, gochaAiChat, gochaAiMessages]);
 
   const insertChat = useCallback(
     (chat: ChatRecord) => {
       const prev = chatsRef.current;
-      const assistant = prev.find((item) => isOrderAssistantChat(item.id)) ?? orderAssistantChat;
+      const assistant = prev.find((item) => isGochaAiChat(item.id)) ?? gochaAiChat;
       const rest = prev.filter(
-        (item) => !isOrderAssistantChat(item.id) && item.id !== chat.id,
+        (item) => !isGochaAiChat(item.id) && item.id !== chat.id,
       );
       const next = [assistant, chat, ...rest];
       chatsRef.current = next;
       setChats(next);
       store.ensure(chat.id);
     },
-    [orderAssistantChat, store],
+    [gochaAiChat, store],
   );
 
   const startDirectMessage = useCallback(
     async (userId: number) => {
       const chat = await openDirectConversation(userId);
       insertChat(chat);
+      return chat.id;
+    },
+    [insertChat],
+  );
+
+  const startBusinessChat = useCallback(
+    async (listingId: number) => {
+      const chat = await openBusinessConversation(listingId);
+      // Reopening keeps the row (and its local pins, lists, labels) as it is.
+      if (!chatsRef.current.some((item) => item.id === chat.id)) {
+        insertChat(chat);
+      }
       return chat.id;
     },
     [insertChat],
@@ -769,7 +784,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       if (chatsRef.current.some((chat) => chat.id === chatId)) {
         return true;
       }
-      if (isOrderAssistantChat(chatId) || !/^\d+$/.test(chatId)) {
+      if (isGochaAiChat(chatId) || !/^\d+$/.test(chatId)) {
         return false;
       }
       try {
@@ -959,7 +974,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const ensureMessagesLoaded = useCallback(
     async (chatId: string) => {
-      if (isOrderAssistantChat(chatId)) return;
+      if (isGochaAiChat(chatId)) return;
       if (!/^\d+$/.test(chatId)) return;
       // Live and fetched under this subscription: events keep it current.
       if (sync.isFresh(chatId)) return;
@@ -972,7 +987,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const refreshMessagesForChat = useCallback(
     async (chatId: string) => {
-      if (isOrderAssistantChat(chatId)) return;
+      if (isGochaAiChat(chatId)) return;
       if (!/^\d+$/.test(chatId)) return;
       await sync.syncChat(chatId);
     },
@@ -986,7 +1001,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const refreshedMediaRef = useRef(new Set<string>());
   const refreshExpiredMedia = useCallback(
     (chatId: string, mediaUrl?: string | null) => {
-      if (isOrderAssistantChat(chatId) || !/^\d+$/.test(chatId)) return;
+      if (isGochaAiChat(chatId) || !/^\d+$/.test(chatId)) return;
       if (!mediaUrl || !/^https?:/i.test(mediaUrl)) return;
       if (refreshedMediaRef.current.has(mediaUrl)) return;
       refreshedMediaRef.current.add(mediaUrl);
@@ -1005,7 +1020,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         markReadThrottle.flush(chatId);
         openChats.delete(chatId);
         // The assistant's "typing…" belongs to its pending reply, not to the socket.
-        if (!isOrderAssistantChat(chatId)) {
+        if (!isGochaAiChat(chatId)) {
           stores.typing.clearChat(chatId);
         }
       }
@@ -1015,7 +1030,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const refreshTypingForChat = useCallback(
     async (chatId: string) => {
-      if (isOrderAssistantChat(chatId) || !/^\d+$/.test(chatId)) {
+      if (isGochaAiChat(chatId) || !/^\d+$/.test(chatId)) {
         return;
       }
       // The socket delivers typing; the poll is only the fallback.
@@ -1048,7 +1063,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const signalComposerTyping = useCallback(
     (chatId: string, active: boolean) => {
-      if (isOrderAssistantChat(chatId) || !/^\d+$/.test(chatId)) {
+      if (isGochaAiChat(chatId) || !/^\d+$/.test(chatId)) {
         return;
       }
 
@@ -1080,7 +1095,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const setAssistantTypingForChat = useCallback(
     (chatId: string, typing: boolean) => {
-      stores.typing.set(chatId, ASSISTANT_TYPING_ID, ORDER_ASSISTANT_DEFAULT_NAME, typing, null);
+      stores.typing.set(chatId, ASSISTANT_TYPING_ID, GOCHA_AI_NAME, typing, null);
     },
     [stores],
   );
@@ -1134,8 +1149,8 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const sortedChats = useMemo(() => {
     return [...resolvedChats].sort((a, b) => {
-      if (isOrderAssistantChat(a.id)) return -1;
-      if (isOrderAssistantChat(b.id)) return 1;
+      if (isGochaAiChat(a.id)) return -1;
+      if (isGochaAiChat(b.id)) return 1;
       if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
 
       const aDraft = drafts[a.id]?.text.trim();
@@ -1159,6 +1174,9 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       pool = pool.filter((chat) => chat.isGroup);
     } else if (activeFilter === 'favorites') {
       pool = pool.filter((chat) => chat.favorite);
+    } else if (activeFilter === 'customers') {
+      // Business inbox (3-02): chats customers started with the owner's business.
+      pool = pool.filter((chat) => chat.businessRole === 'owner');
     } else if (activeFilter.startsWith('list:')) {
       const listId = activeFilter.replace('list:', '');
       pool = pool.filter((chat) => chat.listIds.includes(listId));
@@ -1187,14 +1205,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const pinChat = useCallback(
     (chatId: string) => {
-      if (isOrderAssistantChat(chatId)) return;
+      if (isGochaAiChat(chatId)) return;
       updateChat(chatId, { pinned: true });
     },
     [updateChat],
   );
   const unpinChat = useCallback(
     (chatId: string) => {
-      if (isOrderAssistantChat(chatId)) return;
+      if (isGochaAiChat(chatId)) return;
       updateChat(chatId, { pinned: false });
     },
     [updateChat],
@@ -1204,7 +1222,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   const markChatRead = useCallback(
     (chatId: string) => {
       updateChat(chatId, { unreadCount: 0, markedUnread: false });
-      if (!isOrderAssistantChat(chatId) && /^\d+$/.test(chatId)) {
+      if (!isGochaAiChat(chatId) && /^\d+$/.test(chatId)) {
         void markChatReadOnServer(chatId).catch(() => undefined);
       }
     },
@@ -1300,7 +1318,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
   );
 
   const deleteChat = useCallback((chatId: string) => {
-    if (isOrderAssistantChat(chatId)) return;
+    if (isGochaAiChat(chatId)) return;
     setChats((prev) => prev.filter((chat) => chat.id !== chatId));
     store.deleteChat(chatId);
     setLists((prev) =>
@@ -1714,7 +1732,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       const trimmed = text.trim();
       if (!trimmed) return;
 
-      if (isOrderAssistantChat(chatId)) {
+      if (isGochaAiChat(chatId)) {
         const optimisticId = `m-${Date.now()}`;
         appendMessage(chatId, {
           id: optimisticId,
@@ -1810,7 +1828,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
 
   const sendEmojiMessage = useCallback(
     (chatId: string, emoji: string) => {
-      if (isOrderAssistantChat(chatId) || !/^\d+$/.test(chatId)) {
+      if (isGochaAiChat(chatId) || !/^\d+$/.test(chatId)) {
         appendMessage(chatId, {
           id: `m-${Date.now()}`,
           type: 'emoji',
@@ -1844,7 +1862,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     (chatId: string, stickerKey: string) => {
       const stickerGlyph = STICKER_EMOJI[stickerKey] ?? '⭐';
 
-      if (isOrderAssistantChat(chatId) || !/^\d+$/.test(chatId)) {
+      if (isGochaAiChat(chatId) || !/^\d+$/.test(chatId)) {
         appendMessage(chatId, {
           id: `m-${Date.now()}`,
           type: 'sticker',
@@ -2044,7 +2062,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       store.endSend(chatId, messageId);
       updateChat(chatId, { preview: previewFromMessages(store.get(chatId)) });
 
-      if (isOrderAssistantChat(chatId) || !/^\d+$/.test(chatId) || !/^\d+$/.test(messageId)) {
+      if (isGochaAiChat(chatId) || !/^\d+$/.test(chatId) || !/^\d+$/.test(messageId)) {
         return;
       }
 
@@ -2274,6 +2292,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       openChat,
       refreshConversations,
       startDirectMessage,
+      startBusinessChat,
       startGroupConversation,
       ensureConversationLoaded,
       ensureMessagesLoaded,
@@ -2374,6 +2393,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       openChat,
       refreshConversations,
       startDirectMessage,
+      startBusinessChat,
       startGroupConversation,
       ensureConversationLoaded,
       ensureMessagesLoaded,

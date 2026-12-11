@@ -135,9 +135,18 @@ function documentTypes(): string[] {
 }
 
 export async function pickDocument(): Promise<PickedMedia | null> {
+  return pickFromFiles(documentTypes());
+}
+
+/** A PDF from Files, for a business verification document (3-03). Photos use `pickImage`. */
+export async function pickPdf(): Promise<PickedMedia | null> {
+  return pickFromFiles([documentPicker().types.pdf]);
+}
+
+async function pickFromFiles(type: string[]): Promise<PickedMedia | null> {
   const picker = documentPicker();
   try {
-    const [file] = await picker.pick({ type: documentTypes(), mode: 'import' });
+    const [file] = await picker.pick({ type, mode: 'import' });
     const mimeType = file.type || 'application/octet-stream';
     const fileName = file.name || fallbackName('file', mimeType);
 

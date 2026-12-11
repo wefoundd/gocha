@@ -4,6 +4,7 @@ namespace App\Exceptions;
 
 use App\Support\CorrelationId;
 use App\Exceptions\GroupPostException;
+use App\Exceptions\BusinessChatException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -28,6 +29,7 @@ class Handler extends ExceptionHandler
         OtpVerificationException::class,
         // A refused call action (lost race, call over) is an answer, not a fault.
         CallException::class,
+        BusinessChatException::class,
     ];
 
     protected $dontFlash = [
@@ -64,6 +66,17 @@ class Handler extends ExceptionHandler
                 'message' => $e->getMessage(),
                 'correlationId' => CorrelationId::current(),
                 'retryable' => false,
+                'timestamp' => now()->toIso8601String(),
+            ], $e->status);
+        }
+
+        if ($e instanceof BusinessChatException) {
+            return response()->json([
+                'code' => $e->errorCode,
+                'message' => $e->getMessage(),
+                ...$e->extra,
+                'correlationId' => CorrelationId::current(),
+                'retryable' => $e->status === 429,
                 'timestamp' => now()->toIso8601String(),
             ], $e->status);
         }
@@ -170,7 +183,9 @@ class Handler extends ExceptionHandler
 
         $message = match ($status) {
             401 => 'Sign in required.',
-            404 => 'The requested API route was not found.',
+            404 => $e->getPrevious() instanceof ModelNotFoundException
+                ? 'That item could not be found.'
+                : 'The requested API route was not found.',
             429 => 'Too many requests. Wait and try again.',
             default => $status >= 500
                 ? 'The server could not complete the request. Retry or contact support with the correlation id.'

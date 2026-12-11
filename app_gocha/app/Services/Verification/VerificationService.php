@@ -21,12 +21,17 @@ class VerificationService
 
     public function submitBusinessListing(BusinessListing $listing, string $documentPath): VerificationSubmission
     {
-        return VerificationSubmission::query()->create([
+        $submission = VerificationSubmission::query()->create([
             'business_listing_id' => $listing->id,
             'type' => 'business_listing',
             'document_path' => $documentPath,
             'status' => VerificationStatus::PENDING,
         ]);
+
+        // The listing shows "in review" until an admin decides (3-03).
+        $listing->forceFill(['verification_status' => VerificationStatus::PENDING])->save();
+
+        return $submission;
     }
 
     public function approve(VerificationSubmission $submission, User $admin): VerificationSubmission
