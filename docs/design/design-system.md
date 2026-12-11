@@ -1,63 +1,86 @@
-# Gocha design system (slice 0)
+# Gocha design system
 
-Plan task 1A-03, plan section 6.1. Tokens live in `mobile/gocha-app/src/theme/`, base components in `mobile/gocha-app/src/components/ui/`. New 1A/1B screens are built on these. No existing screen is restyled in Phase 1, and the default theme is unchanged (light becomes the default later, per the plan).
+Plan section 6.1. Slice 0 came in 1A-03; tokens and the remaining base components in 2-01. Tokens live in `mobile/gocha-app/src/theme/`, components in `mobile/gocha-app/src/components/ui/`. Screens move onto them in 2-03; until then, older screens use the legacy colour names, which now map onto the new palette.
 
-Direction: iOS and Material conventions, compact, few components with many uses. No gradients, glow, oversized rounding or decoration in new screens.
+Direction: iOS and Material conventions, compact, few components with many uses. No gradients, glow, neon, glass or invented controls. Mockups are ideas only.
 
-## Tokens
+## Theme
 
-Read them from the theme: `const { theme } = useGochaTheme();`
+- **Light is the default.** The choice is saved per device under `gocha.theme.mode.v1` and written only by Settings → Appearance. No saved value means the person never chose, so they get light. A saved `dark` or `light` is kept as it is. Logic: `themeModeFromStored` in `theme/themeStore.ts`, tested in `__tests__/themePalette.test.ts`.
+- Web paints the saved theme before the app loads (inline script in `web/index.html`).
+- Read tokens with `const { theme } = useGochaTheme();`. Never branch on `theme.mode` in a screen; pick the right token.
+- `<ThemeProvider initialMode="dark">` is a scoped preview (gallery, tests): it never saves or repaints the page.
 
-| Group | Tokens | Use |
-|---|---|---|
-| `theme.spacing` | `xs` 4, `sm` 8, `md` 12, `lg` 16, `xl` 24 | All padding, margin and gap. `lg` is the screen side padding. |
-| `theme.text` | `title` 17/22 semibold, `body` 16/22, `label` 15/20 semibold, `caption` 13/18 | Spread into a `Text` style: `[theme.text.body, { color }]`. |
-| `theme.radii` | `control` 10 (buttons, inputs), `card` 14, `sheet` 16, `pill` 999 | Corner radius. |
-| `theme.sizes` | `touch` 44, `controlSm` 36, `header` 56, `icon` 20, `iconLg` 24 | Control heights and icon sizes. |
-| `theme.colors` | existing 24 tokens, plus `primaryText` and `scrim` | See below. |
+## Colours (`theme.colors`)
 
-Colours to use in new code:
+| Token | Use | Light | Dark |
+|---|---|---|---|
+| `background` | screen | `#f4f4f7` | `#0f0f12` |
+| `surface` | cards, sheets, rows, inputs, headers | `#ffffff` | `#1b1b20` |
+| `surfaceAlt` | pressed rows, secondary buttons, segmented track, skeletons | `#ebebf0` | `#29292f` |
+| `text` / `textSecondary` | main / secondary text and icons | `#16151c` / `#5b5a66` | `#f2f2f5` / `#a9a8b3` |
+| `border` | hairlines (`StyleSheet.hairlineWidth`) | `#d6d5de` | `#3a3a43` |
+| `primary` + `onPrimary` | brand fill and the text on it | `#1B00D8` + white | same |
+| `primaryText` | brand text, icons, links, focus | `#1B00D8` | `#aaa0ff` |
+| `primarySoft` | selected chip, info banner, initials avatar | `#ebe8fd` | `#26214f` |
+| `danger` + `onDanger` | destructive fill | `#c62828` + white | same |
+| `dangerText`, `dangerSoft` | error text and icons, error banner | `#c62828`, `#fdecec` | `#ff8a80`, `#3b1c1e` |
+| `success`, `successSoft` / `warning`, `warningSoft` | status text and icons, banners | `#1d7a34` / `#8a5300` | `#6fcf87` / `#f0b44a` |
+| `badge` + `onBadge` | unread count | `#d32f2f` + white | same |
+| `scrim` | behind sheets | 45% black | 60% black |
 
-- Text: `cardForeground` (main), `mutedForeground` (secondary). Not `foreground`, which is the legacy neon green.
-- Surfaces: `background` (screen), `card` (grouped content, sheets), `muted` (pressed state, secondary button), `input`.
-- Lines: `border`, drawn at `StyleSheet.hairlineWidth`.
-- Brand: `primary` (`#1B00D8`) as a fill with `primaryForeground` on top. For brand-coloured text, icons and focus borders use `primaryText`: it equals `primary` in light and is lightened (`#8f80ff`) in dark, where `#1B00D8` on a dark surface is unreadable.
-- `destructive` / `destructiveForeground` for delete and leave actions. `scrim` behind sheets.
+Fill and text are separate tokens on purpose: in dark mode `#1B00D8` or a red that carries white text is unreadable as text on a dark surface.
 
-The older tokens (`spacing.screen/section/stack`, `typography.title/body/caption/label`, `radius`, `shadow`) stay for existing screens. Do not use them in new code.
+**Contrast (WCAG AA, checked by the test).** All text pairs are at least 4.5:1, in both modes. Lowest: `onBadge`/`badge` 4.98, `dangerText`/`dangerSoft` 4.92 (light), `textSecondary`/`surfaceAlt` 5.70 (light). `text` on any surface is 12.9 to 18.1. `onPrimary`/`primary` 10.3. The one known exception is the `#1B00D8` fill against the dark background (1.9:1); dark primary buttons are identified by their white label, and brand text uses `primaryText`.
+
+**Legacy names.** `foreground`, `card`, `cardForeground`, `muted`, `mutedForeground`, `primaryForeground`, `destructive`, `destructiveForeground`, `secondary`, `accent`, `input`, `ring`, `popover*`, `chart1-5` are marked `@deprecated` and point at the tokens above (`foreground` is no longer neon green; `destructive` is `dangerText` because old screens use it as text; `accent` is `badge`; `secondary` is a calm blue fill). `neonShadowStyle` now gives a plain drop shadow. Do not use any of them in new code.
+
+## Other tokens
+
+| Group | Tokens |
+|---|---|
+| `theme.spacing` | `xs` 4, `sm` 8, `md` 12, `lg` 16 (screen side padding), `xl` 24 |
+| `theme.text` | `largeTitle` 28/34 bold, `title` 17/22 semibold, `body` 16/22, `label` 15/20 semibold, `caption` 13/18, `small` 12/16 semibold. System fonts (SF, Roboto, system-ui). Spread into a `Text` style. |
+| `theme.radii` | `control` 10, `card` 14, `sheet` 16, `pill` 999 |
+| `theme.sizes` | `touch` 44, `controlSm` 36, `header` 56, `icon` 20, `iconLg` 24, `avatarSm/Md/Lg` 32/40/56 |
+| `theme.elevation` | `none`, `low` (raised card, selected segment), `high` (menus, popovers). `boxShadow`, so it works on iOS, Android and web. On dark, pair with `border`. |
+
+The older `spacing.screen/section/stack`, `typography.*` sizes, `radius` and `shadow` stay for existing screens only.
 
 ## Components
 
-`import { Button, ListRow, ScreenHeader, Sheet, TextField } from '../components/ui';` (adjust the relative path). Props are documented in each file.
+`import { Avatar, Badge, Banner, Button, Chip, … } from '../components/ui';` Props are documented in each file.
 
-- **Button** `label`, `onPress`, `variant` (`primary` | `secondary` | `ghost` | `destructive`), `size` (`medium` 44 | `small` 36), `loading`, `disabled`, `icon`, `fullWidth`. One `primary` per screen or sheet. `ghost` for low-emphasis and header actions. `destructive` only for the confirming action.
-- **ListRow** `title`, `subtitle`, `icon` or `left`, `value`, `right`, `chevron`, `onPress`, `destructive`, `disabled`, `divider`. For settings, pickers and simple lists. A row with a `Switch` in `right` gets no `onPress`. Set `divider={false}` on the last row of a group.
-- **ScreenHeader** `title`, `subtitle`, `onBack` + `backLabel`, `right`, `border`. Put it first inside `ScreenContainer`, which supplies the top safe area. iOS centres the title; Android and web align it to the start.
-- **Sheet** `visible`, `onClose`, `closeLabel`, `title`, `children`, `padded`, `footer`, `onDismiss`. Bottom sheet for a short task or choice. Content scrolls; `footer` holds one or two `fullWidth` buttons. Use `padded={false}` when the content is `ListRow`s.
-- **TextField** all `TextInput` props, plus `label`, `helperText`, `error`, `icon`, `right`, `disabled`, `ref`. Always give a `label` (or an `accessibilityLabel`). `error` replaces `helperText`.
+| Component | Use |
+|---|---|
+| `Button` | `primary` (one per screen), `secondary`, `ghost`, `destructive`; `medium` 44 or `small` 36 + hit slop. |
+| `IconButton` | Icon-only, 44 header action or 56 round call control. Always an `accessibilityLabel`. |
+| `ListRow` | Settings, pickers, simple lists. `left` takes an `Avatar`. No `onPress` when `right` is a `Switch`. |
+| `ScreenHeader` | Top bar inside `ScreenContainer`. iOS centres the title. |
+| `Sheet` | Bottom sheet for a short task or choice. |
+| `TextField` | Labelled input with helper or error text. |
+| `Avatar` | `name` (initials + spoken label), `uri`, `size` small/medium/large. Falls back to initials when the photo is missing, SVG or broken. `decorative` when the row already says the name. |
+| `Badge` | `count` (`max` 99 → `99+`) or `dot`; tone `alert` (unread), `primary`, `neutral` (muted). Hidden at 0. Give `accessibilityLabel` or it is silent. |
+| `Chip` | Filter / choice (`selected`, announces it) or input chip (`onRemove` + `removeLabel`). 32 high, 44 touch. |
+| `SegmentedControl` | Two to four equal options for views of the same content. Announced as a radio group. More options: chips or a picker row. |
+| `Banner` | Inline `info` / `warning` / `error` / `success` message with one optional action and a close button. Errors and warnings are announced. Not a toast. |
+| `EmptyState` | Icon, title, one line, one optional primary action. Empty lists, no search results. |
+| `Skeleton`, `SkeletonRow` | Loading placeholders (`line`, `circle`, `block`; a `ListRow`-shaped row). Pulse, still under Reduce Motion. Mark the container busy with a spoken "Loading". |
 
-```tsx
-<ScreenContainer>
-  <ScreenHeader title={t('x.title')} onBack={navigation.goBack} backLabel={t('x.back')} />
-  <ListRow title={t('x.language')} value="English" chevron onPress={openPicker} />
-  <TextField label={t('x.name')} value={name} onChangeText={setName} error={nameError} />
-  <Button label={t('x.save')} onPress={save} loading={saving} fullWidth />
-</ScreenContainer>
-```
+`StructuredCard` is plan 6.2 (task 2-02).
+
+**Gallery.** Dev builds only: Settings → "Component gallery (dev)" (`src/screens/dev/ComponentGalleryScreen.tsx`). It shows every token and component in light, dark or both side by side, LTR or RTL. It is registered behind `__DEV__`, so release apps and the production web bundle have no route to it. Use it for visual QA after changing a token or component.
 
 ## Rules
 
-1. No hard-coded colours, spacing, font sizes or radii in new code. Use the tokens above.
-2. Use a base component before writing a `Pressable` or `TextInput` by hand. If a variant is missing, add it to the component, not to the screen.
-3. Every visible or spoken string goes through `t()`. The components take labels as props (`label`, `backLabel`, `closeLabel`) and contain no text of their own.
-4. Touch targets are at least 44 pt. Icon-only buttons need an `accessibilityLabel`.
-5. Do not set fixed heights on anything that contains text; use `minHeight` so large system font sizes still fit.
-6. RTL: use `paddingStart` / `paddingEnd` / `marginStart` / `marginEnd`, never left/right. Rows mirror on their own.
-7. Light and dark: check both. Never branch on `theme.mode` in a screen; pick the right colour token.
-8. Web and native are one implementation. Add a `.web.tsx` twin only for DOM mechanics, and then change both files together.
-9. Icons are Ionicons by name (`IconName` type). Use the outline style for rows and inputs.
-10. No tests for these components (owner's testing rule). Check new screens by hand on iOS, Android and web.
-
-## Not in slice 0
-
-`Avatar`, `Badge`, `Chip`, `EmptyState`, `Banner`, `SegmentedControl`, `Skeleton` and `StructuredCard` come in Phase 2 (plan 6.1, 6.2). Elevation tokens are not added yet because nothing uses them. `Sheet` has no drag-to-dismiss and fades in rather than slides.
+1. No hard-coded colours, spacing, font sizes or radii in new code. Use the semantic tokens.
+2. Use a base component before writing a `Pressable` or `TextInput` by hand. A missing variant goes into the component, not the screen.
+3. Every visible or spoken string goes through `t()`. Components contain no text of their own; they take labels as props. (The dev-only gallery is the one exception.)
+4. Touch targets are at least 44 pt / 48 dp, using `hitSlop` when the visual is smaller. Icon-only controls need an `accessibilityLabel`.
+5. Set roles and states: `button`, `header`, `radio` + `selected`, `alert` for errors, `busy` while loading. Decorative images and skeletons are hidden from screen readers.
+6. Dynamic type: no fixed heights on anything with text (`minHeight`), let rows wrap. Cap scaling (`maxFontSizeMultiplier`) only on tiny fixed pills like badge counts.
+7. RTL: `paddingStart/End`, `marginStart/End`, never left/right. Flex rows mirror on their own; directional glyphs (back, chevron) use `useIsRtl()`. Check a screen in Arabic or Hebrew.
+8. Light and dark: check both. Text colours come from `text`, `textSecondary`, `primaryText`, `dangerText`, `success`, `warning`; fills from `primary`, `danger`, `badge`, `surface*`.
+9. Web and native are one implementation. A `.web.tsx` twin only for DOM mechanics, changed together with the native file.
+10. Icons are Ionicons by name (`IconName`), outline style in rows and inputs.
+11. Tests: only the palette contrast and theme-default logic are tested (owner's rule: no UI tests). Check screens by hand on iOS, Android and web.

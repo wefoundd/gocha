@@ -59,4 +59,6 @@ export type SettingsStackParamList = {
   ProfileCardRequests: undefined;
   StatusSettings: undefined;
   DisappearingMessagesSettings: undefined;
+  /** Dev builds only (`__DEV__`): design-system gallery. */
+  ComponentGallery: undefined;
 };

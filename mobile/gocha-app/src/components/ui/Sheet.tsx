@@ -79,7 +79,7 @@ export function Sheet({
           style={[
             styles.sheet,
             {
-              backgroundColor: colors.card,
+              backgroundColor: colors.surface,
               borderTopLeftRadius: radii.sheet,
               borderTopRightRadius: radii.sheet,
               paddingBottom: Math.max(insets.bottom, spacing.lg),
@@ -96,7 +96,7 @@ export function Sheet({
               style={[
                 theme.text.title,
                 styles.title,
-                { color: colors.cardForeground, fontFamily: theme.typography.sans },
+                { color: colors.text, fontFamily: theme.typography.sans },
               ]}>
               {title ?? ''}
             </Text>
@@ -108,7 +108,7 @@ export function Sheet({
                 styles.close,
                 { width: sizes.touch, height: sizes.touch, opacity: pressed ? 0.6 : 1 },
               ]}>
-              <Ionicons name="close" size={sizes.iconLg} color={colors.mutedForeground} />
+              <Ionicons name="close" size={sizes.iconLg} color={colors.textSecondary} />
             </Pressable>
           </View>
           <ScrollView

@@ -20,7 +20,7 @@ export function BrandBadge({ label, tone = 'primary' }: Props) {
       case 'accent':
         return { bg: colors.accent, fg: colors.accentForeground };
       case 'destructive':
-        return { bg: colors.destructive, fg: colors.destructiveForeground };
+        return { bg: colors.danger, fg: colors.onDanger };
       default:
         return { bg: colors.primary, fg: colors.primaryForeground };
     }

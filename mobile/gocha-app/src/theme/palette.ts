@@ -1,38 +1,104 @@
 /**
- * Shared Neon Cyber palette (no platform-specific font family names).
+ * Gocha palette and tokens (design system, plan 6.1 / task 2-01).
+ * Shared by native and web; platform font names live in tokens(.web).ts.
  */
 export type ThemeMode = 'light' | 'dark';
 
-export interface ThemeColors {
+/**
+ * Semantic colours (design system, plan task 2-01). Use these names in new
+ * code. Every text/background pair is checked for WCAG AA in
+ * `__tests__/themePalette.test.ts`.
+ */
+export interface SemanticColors {
+  /** Screen background. */
   background: string;
-  foreground: string;
-  card: string;
-  cardForeground: string;
-  primary: string;
-  primaryForeground: string;
-  secondary: string;
-  secondaryForeground: string;
-  muted: string;
-  mutedForeground: string;
-  accent: string;
-  accentForeground: string;
-  destructive: string;
-  destructiveForeground: string;
+  /** Cards, sheets, rows, inputs, headers. */
+  surface: string;
+  /** Pressed rows, secondary buttons, chips, skeletons, grouped fills. */
+  surfaceAlt: string;
+  /** Main text and icons. */
+  text: string;
+  /** Subtitles, captions, placeholders, inactive icons. */
+  textSecondary: string;
+  /** Hairlines and control outlines. */
   border: string;
-  input: string;
-  ring: string;
-  popover: string;
-  popoverForeground: string;
-  chart1: string;
-  chart2: string;
-  chart3: string;
-  chart4: string;
-  chart5: string;
-  /** Primary as text/icon/focus colour; lightened in dark mode for contrast. */
+  /** Brand fill (`#1B00D8`), with `onPrimary` on top. */
+  primary: string;
+  onPrimary: string;
+  /** Brand as text, icon or focus ring. Equals `primary` in light, lightened in dark. */
   primaryText: string;
+  /** Tinted fill for selected chips and info banners; put `primaryText` or `text` on it. */
+  primarySoft: string;
+  /** Destructive fill (Delete button), with `onDanger` on top. */
+  danger: string;
+  onDanger: string;
+  /** Destructive or error text and icons. */
+  dangerText: string;
+  dangerSoft: string;
+  /** Success text and icons. */
+  success: string;
+  successSoft: string;
+  /** Warning text and icons. */
+  warning: string;
+  warningSoft: string;
+  /** Badge count fill (unread), with `onBadge` on top. */
+  badge: string;
+  onBadge: string;
   /** Backdrop behind sheets and dialogs. */
   scrim: string;
 }
+
+/**
+ * Names from the old Neon Cyber palette. They stay so existing screens
+ * compile; each now points at a semantic colour. Do not use them in new code;
+ * 2-03 moves screens off them.
+ */
+export interface LegacyColors {
+  /** @deprecated Was neon green text. Now `text`. */
+  foreground: string;
+  /** @deprecated Use `surface`. */
+  card: string;
+  /** @deprecated Use `text`. */
+  cardForeground: string;
+  /** @deprecated Use `onPrimary`. */
+  primaryForeground: string;
+  /** @deprecated Was neon blue. Now a calm blue fill with white text. */
+  secondary: string;
+  /** @deprecated */
+  secondaryForeground: string;
+  /** @deprecated Use `surfaceAlt`. */
+  muted: string;
+  /** @deprecated Use `textSecondary`. */
+  mutedForeground: string;
+  /** @deprecated Was neon pink. Now `badge`. */
+  accent: string;
+  /** @deprecated Now `onBadge`. */
+  accentForeground: string;
+  /** @deprecated Now `dangerText`. Use `danger` (fill) or `dangerText` (text). */
+  destructive: string;
+  /** @deprecated Use `onDanger`. */
+  destructiveForeground: string;
+  /** @deprecated Use `surface`. */
+  input: string;
+  /** @deprecated Use `primaryText`. */
+  ring: string;
+  /** @deprecated Use `surface`. */
+  popover: string;
+  /** @deprecated Use `text`. */
+  popoverForeground: string;
+  /** @deprecated */
+  chart1: string;
+  /** @deprecated */
+  chart2: string;
+  /** @deprecated */
+  chart3: string;
+  /** @deprecated */
+  chart4: string;
+  /** @deprecated */
+  chart5: string;
+}
+
+export type ThemeColors = SemanticColors & LegacyColors;
 
 export interface ThemeShadow {
   color: string;
@@ -58,10 +124,12 @@ export interface ThemeTypography {
 export interface ThemeTextStyle {
   fontSize: number;
   lineHeight: number;
-  fontWeight: '400' | '600';
+  fontWeight: '400' | '600' | '700';
 }
 
 export interface ThemeText {
+  /** Large screen title (top of a tab, empty-state headline). */
+  largeTitle: ThemeTextStyle;
   /** Screen and sheet titles. */
   title: ThemeTextStyle;
   /** Row titles, input text, paragraphs. */
@@ -70,6 +138,8 @@ export interface ThemeText {
   label: ThemeTextStyle;
   /** Subtitles, helper and error text, field labels. */
   caption: ThemeTextStyle;
+  /** Badge counts, chip-sized metadata. Use sparingly. */
+  small: ThemeTextStyle;
 }
 
 export interface ThemeSpacing {
@@ -107,6 +177,24 @@ export interface ThemeSizes {
   icon: number;
   /** Navigation icon in a header. */
   iconLg: number;
+  /** Avatar diameters. */
+  avatarSm: number;
+  avatarMd: number;
+  avatarLg: number;
+}
+
+/** Cross-platform shadow (RN `boxShadow`, works on iOS, Android and web). */
+export interface ThemeElevationStyle {
+  boxShadow: string;
+}
+
+export interface ThemeElevation {
+  /** Flat. */
+  none: ThemeElevationStyle;
+  /** Raised card or floating button. */
+  low: ThemeElevationStyle;
+  /** Menus, popovers, sheets. */
+  high: ThemeElevationStyle;
 }
 
 /** Dropdown / header overflow menus (not bottom sheets). */
@@ -129,68 +217,93 @@ export interface GochaTheme {
   text: ThemeText;
   spacing: ThemeSpacing;
   sizes: ThemeSizes;
+  elevation: ThemeElevation;
   overlayMenu: ThemeOverlayMenu;
 }
 
 export const PRIMARY = '#1B00D8';
 
-export const lightColors: ThemeColors = {
-  background: '#f6f4fb',
-  foreground: '#00734a',
-  card: '#ffffff',
-  cardForeground: '#16121f',
+/** Light: the default for everyone who has not chosen a theme. */
+export const lightSemantic: SemanticColors = {
+  background: '#f4f4f7',
+  surface: '#ffffff',
+  surfaceAlt: '#ebebf0',
+  text: '#16151c',
+  textSecondary: '#5b5a66',
+  border: '#d6d5de',
   primary: PRIMARY,
-  primaryForeground: '#ffffff',
-  secondary: '#00669c',
-  secondaryForeground: '#ffffff',
-  muted: '#ece8f4',
-  mutedForeground: '#5c5670',
-  accent: '#c4003f',
-  accentForeground: '#ffffff',
-  destructive: '#c4002e',
-  destructiveForeground: '#ffffff',
-  border: '#d8d2e6',
-  input: '#ffffff',
-  ring: PRIMARY,
-  popover: '#ffffff',
-  popoverForeground: '#00734a',
-  chart1: PRIMARY,
-  chart2: '#00734a',
-  chart3: '#00669c',
-  chart4: '#c4003f',
-  chart5: '#7a7f00',
+  onPrimary: '#ffffff',
   primaryText: PRIMARY,
+  primarySoft: '#ebe8fd',
+  danger: '#c62828',
+  onDanger: '#ffffff',
+  dangerText: '#c62828',
+  dangerSoft: '#fdecec',
+  success: '#1d7a34',
+  successSoft: '#e6f4ea',
+  warning: '#8a5300',
+  warningSoft: '#fdf1d8',
+  badge: '#d32f2f',
+  onBadge: '#ffffff',
   scrim: 'rgba(0,0,0,0.45)',
 };
 
-export const darkColors: ThemeColors = {
-  background: '#0d0221',
-  foreground: '#00ff9f',
-  card: '#1a1b2e',
-  cardForeground: '#f0f0f0',
+export const darkSemantic: SemanticColors = {
+  background: '#0f0f12',
+  surface: '#1b1b20',
+  surfaceAlt: '#29292f',
+  text: '#f2f2f5',
+  textSecondary: '#a9a8b3',
+  border: '#3a3a43',
   primary: PRIMARY,
-  primaryForeground: '#ffffff',
-  secondary: '#00b8ff',
-  secondaryForeground: '#04121c',
-  muted: '#262635',
-  mutedForeground: '#888899',
-  accent: '#ff0055',
-  accentForeground: '#ffffff',
-  destructive: '#ff003c',
-  destructiveForeground: '#ffffff',
-  border: '#3d3d5c',
-  input: '#1a1b2e',
-  ring: PRIMARY,
-  popover: '#1a1b2e',
-  popoverForeground: '#00ff9f',
-  chart1: PRIMARY,
-  chart2: '#00ff9f',
-  chart3: '#00b8ff',
-  chart4: '#ff0055',
-  chart5: '#f7ff00',
-  primaryText: '#8f80ff',
+  onPrimary: '#ffffff',
+  primaryText: '#aaa0ff',
+  primarySoft: '#26214f',
+  danger: '#c62828',
+  onDanger: '#ffffff',
+  dangerText: '#ff8a80',
+  dangerSoft: '#3b1c1e',
+  success: '#6fcf87',
+  successSoft: '#17301f',
+  warning: '#f0b44a',
+  warningSoft: '#3a2c12',
+  badge: '#d32f2f',
+  onBadge: '#ffffff',
   scrim: 'rgba(0,0,0,0.6)',
 };
+
+/** Maps the old Neon Cyber names onto the semantic colours. */
+export function withLegacyAliases(c: SemanticColors, secondary: string): ThemeColors {
+  return {
+    ...c,
+    foreground: c.text,
+    card: c.surface,
+    cardForeground: c.text,
+    primaryForeground: c.onPrimary,
+    secondary,
+    secondaryForeground: '#ffffff',
+    muted: c.surfaceAlt,
+    mutedForeground: c.textSecondary,
+    accent: c.badge,
+    accentForeground: c.onBadge,
+    // Old screens use `destructive` almost only as text, so it maps to the
+    // readable text red; the two fills (BrandButton, BrandBadge) use `danger`.
+    destructive: c.dangerText,
+    destructiveForeground: c.onDanger,
+    input: c.surface,
+    ring: c.primaryText,
+    popover: c.surface,
+    popoverForeground: c.text,
+    chart1: c.primary,
+    chart2: c.success,
+    chart3: secondary,
+    chart4: c.dangerText,
+    chart5: c.warning,
+  };
+}
+
+export const lightColors: ThemeColors = withLegacyAliases(lightSemantic, '#0b5cad');
+export const darkColors: ThemeColors = withLegacyAliases(darkSemantic, '#1c5a99');
 
 export const spacing: ThemeSpacing = {
   unit: 4,
@@ -214,10 +327,12 @@ export const radii: ThemeRadii = {
 };
 
 export const text: ThemeText = {
+  largeTitle: { fontSize: 28, lineHeight: 34, fontWeight: '700' },
   title: { fontSize: 17, lineHeight: 22, fontWeight: '600' },
   body: { fontSize: 16, lineHeight: 22, fontWeight: '400' },
   label: { fontSize: 15, lineHeight: 20, fontWeight: '600' },
   caption: { fontSize: 13, lineHeight: 18, fontWeight: '400' },
+  small: { fontSize: 12, lineHeight: 16, fontWeight: '600' },
 };
 
 export const sizes: ThemeSizes = {
@@ -226,6 +341,22 @@ export const sizes: ThemeSizes = {
   header: 56,
   icon: 20,
   iconLg: 24,
+  avatarSm: 32,
+  avatarMd: 40,
+  avatarLg: 56,
+};
+
+export const lightElevation: ThemeElevation = {
+  none: { boxShadow: 'none' },
+  low: { boxShadow: '0px 1px 3px rgba(0, 0, 0, 0.12)' },
+  high: { boxShadow: '0px 6px 20px rgba(0, 0, 0, 0.16)' },
+};
+
+// Shadows barely show on dark surfaces; pair them with `border` there.
+export const darkElevation: ThemeElevation = {
+  none: { boxShadow: 'none' },
+  low: { boxShadow: '0px 1px 3px rgba(0, 0, 0, 0.5)' },
+  high: { boxShadow: '0px 6px 20px rgba(0, 0, 0, 0.6)' },
 };
 
 export const overlayMenu: ThemeOverlayMenu = {
@@ -244,6 +375,10 @@ export {
   webUiSansFamily,
 } from './typographyFamilies';
 
+/**
+ * @deprecated Old neon glow. Now a plain, subtle drop shadow (no glow) so
+ * existing callers look sane. New code uses `theme.elevation.low`.
+ */
 export function neonShadowStyle(theme: GochaTheme) {
   const { shadow } = theme;
   return {
@@ -251,6 +386,6 @@ export function neonShadowStyle(theme: GochaTheme) {
     shadowOffset: { width: shadow.offsetX, height: shadow.offsetY },
     shadowOpacity: shadow.opacity,
     shadowRadius: shadow.blur,
-    elevation: Math.max(4, shadow.spread),
+    elevation: shadow.spread,
   };
 }

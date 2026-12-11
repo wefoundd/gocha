@@ -51,7 +51,7 @@ export function ListRow({
   const { theme } = useGochaTheme();
   const { colors, spacing, sizes } = theme;
   const rtl = useIsRtl();
-  const titleColor = destructive ? colors.destructive : colors.cardForeground;
+  const titleColor = destructive ? colors.dangerText : colors.text;
   const font = { fontFamily: theme.typography.sans };
 
   const rowStyle = [
@@ -74,7 +74,7 @@ export function ListRow({
           <Ionicons
             name={icon}
             size={sizes.icon}
-            color={destructive ? colors.destructive : colors.mutedForeground}
+            color={destructive ? colors.dangerText : colors.textSecondary}
           />
         ) : null)}
       <View style={styles.text}>
@@ -84,7 +84,7 @@ export function ListRow({
         {subtitle ? (
           <Text
             numberOfLines={numberOfLines}
-            style={[theme.text.caption, font, { color: colors.mutedForeground }]}>
+            style={[theme.text.caption, font, { color: colors.textSecondary }]}>
             {subtitle}
           </Text>
         ) : null}
@@ -92,7 +92,7 @@ export function ListRow({
       {value ? (
         <Text
           numberOfLines={1}
-          style={[theme.text.body, font, styles.value, { color: colors.mutedForeground }]}>
+          style={[theme.text.body, font, styles.value, { color: colors.textSecondary }]}>
           {value}
         </Text>
       ) : null}
@@ -101,7 +101,7 @@ export function ListRow({
         <Ionicons
           name={rtl ? 'chevron-back' : 'chevron-forward'}
           size={sizes.icon}
-          color={colors.mutedForeground}
+          color={colors.textSecondary}
         />
       ) : null}
     </>
@@ -128,7 +128,7 @@ export function ListRow({
       testID={testID}
       style={({ pressed }) => [
         rowStyle,
-        pressed ? { backgroundColor: colors.muted } : null,
+        pressed ? { backgroundColor: colors.surfaceAlt } : null,
       ]}>
       {content}
     </Pressable>

@@ -58,7 +58,7 @@ export function TextField({
   const font = { fontFamily: theme.typography.sans };
   const message = error || helperText;
   const borderColor = error
-    ? colors.destructive
+    ? colors.dangerText
     : focused
       ? colors.primaryText
       : colors.border;
@@ -66,7 +66,7 @@ export function TextField({
   return (
     <View style={[{ gap: spacing.xs, opacity: disabled ? 0.5 : 1 }, style]}>
       {label ? (
-        <Text style={[theme.text.caption, font, { color: colors.mutedForeground }]}>
+        <Text style={[theme.text.caption, font, { color: colors.textSecondary }]}>
           {label}
         </Text>
       ) : null}
@@ -79,18 +79,18 @@ export function TextField({
             gap: spacing.sm,
             borderRadius: radii.control,
             borderColor,
-            backgroundColor: colors.input,
+            backgroundColor: colors.surface,
             alignItems: multiline ? 'flex-start' : 'center',
           },
         ]}>
         {icon ? (
-          <Ionicons name={icon} size={sizes.icon} color={colors.mutedForeground} />
+          <Ionicons name={icon} size={sizes.icon} color={colors.textSecondary} />
         ) : null}
         <TextInput
           ref={ref}
           editable={!disabled}
           multiline={multiline}
-          placeholderTextColor={colors.mutedForeground}
+          placeholderTextColor={colors.textSecondary}
           selectionColor={colors.primaryText}
           accessibilityLabel={accessibilityLabel ?? label}
           accessibilityHint={accessibilityHint ?? message}
@@ -107,7 +107,7 @@ export function TextField({
             theme.text.body,
             font,
             styles.input,
-            { color: colors.cardForeground, paddingVertical: spacing.sm },
+            { color: colors.text, paddingVertical: spacing.sm },
             multiline ? styles.multiline : null,
             webNoOutline,
           ]}
@@ -120,7 +120,7 @@ export function TextField({
           style={[
             theme.text.caption,
             font,
-            { color: error ? colors.destructive : colors.mutedForeground },
+            { color: error ? colors.dangerText : colors.textSecondary },
           ]}>
           {message}
         </Text>

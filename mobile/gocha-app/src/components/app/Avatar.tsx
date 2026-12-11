@@ -26,7 +26,9 @@ export function Avatar({ label, color, size = 48, badge }: Props) {
         ]}>
         <Text
           style={{
-            color: theme.colors.primaryForeground,
+            // White only on a caller's coloured fill; on the default grey fill
+            // white text is unreadable in light mode.
+            color: color ? theme.colors.onPrimary : theme.colors.text,
             fontFamily: theme.typography.sans,
             fontSize: size * 0.32,
           }}>
