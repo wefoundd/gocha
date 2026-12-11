@@ -1,4 +1,4 @@
-import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Keyboard, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { formatFileSize } from '../../chat/attachments';
@@ -50,6 +50,8 @@ export function FileAttachment({ fileName, mimeType, fileSize, mediaUrl, caption
   function open() {
     if (openable && mediaUrl) {
       // The browser or the system viewer shows it, or downloads what it cannot show.
+      // Drop the composer focus first so the keyboard does not pop back on return.
+      Keyboard.dismiss();
       void Linking.openURL(mediaUrl).catch(() => undefined);
     }
   }

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Image, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
@@ -45,6 +46,7 @@ export function BusinessDetailScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<DiscoverStackParamList>>();
   const route = useRoute<RouteProp<DiscoverStackParamList, 'BusinessDetail'>>();
   const { theme } = useGochaTheme();
+  const insets = useSafeAreaInsets();
   const { t, rtl } = useLanguage();
   const { user } = useAuth();
   const { startBusinessChat } = useChat();
@@ -160,7 +162,12 @@ export function BusinessDetailScreen() {
   return (
     <ScreenContainer>
       {header}
-      <ScrollView contentContainerStyle={[styles.column, { padding: spacing.lg, gap: spacing.lg }]}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.column,
+          // The tab bar is hidden here: keep the last rows clear of the system bar.
+          { padding: spacing.lg, gap: spacing.lg, paddingBottom: spacing.lg + insets.bottom },
+        ]}>
         {listing.coverPhotoUrl ? (
           <Image
             source={{ uri: listing.coverPhotoUrl }}

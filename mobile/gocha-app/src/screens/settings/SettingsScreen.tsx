@@ -7,7 +7,7 @@ import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 import { ConfirmDialog, ProfileAvatar, SettingsGroup, SettingsPage } from '../../components/app';
-import { Banner, ListRow, Switch } from '../../components/ui';
+import { Banner, ListRow, SegmentedControl, Switch } from '../../components/ui';
 import { formatApiError } from '../../api/formatApiError';
 import { LEGAL_URLS } from '../../config/api';
 import type { RootTabParamList, SettingsStackParamList } from '../../navigation/types';
@@ -26,7 +26,7 @@ type SettingsNavigationProp = CompositeNavigationProp<
 
 export function SettingsScreen() {
   const navigation = useNavigation<SettingsNavigationProp>();
-  const { theme, mode, setMode } = useGochaTheme();
+  const { theme, preference, setPreference } = useGochaTheme();
   const { accounts } = useAccounts();
   const { user, signOut, deleteAccount, setAiFeaturesEnabled } = useAuth();
   const { t } = useLanguage();
@@ -339,15 +339,20 @@ export function SettingsScreen() {
         </SettingsGroup>
       ) : null}
 
+      {/* System (the default) follows the device; Light and Dark are fixed. */}
       <SettingsGroup title={t('settings.appearance')}>
-        <ListRow
-          icon={mode === 'light' ? 'sunny-outline' : 'moon-outline'}
-          title={t('settings.lightMode')}
-          divider={false}
-          right={toggle(t('settings.lightMode'), mode === 'light', (enabled) =>
-            setMode(enabled ? 'light' : 'dark'),
-          )}
-        />
+        <View style={{ padding: theme.spacing.md }}>
+          <SegmentedControl
+            accessibilityLabel={t('settings.theme')}
+            value={preference}
+            onChange={setPreference}
+            options={[
+              { value: 'system', label: t('settings.theme.system') },
+              { value: 'light', label: t('settings.theme.light') },
+              { value: 'dark', label: t('settings.theme.dark') },
+            ]}
+          />
+        </View>
       </SettingsGroup>
 
       {__DEV__ ? (

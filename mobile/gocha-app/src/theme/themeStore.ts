@@ -1,3 +1,5 @@
+import { Appearance } from 'react-native';
+
 import { hydrateMemoryKv, memoryKvGet, memoryKvSet } from '../accounts/memoryKv';
 import { darkColors, lightColors, type ThemeMode } from './palette';
 
@@ -5,17 +7,38 @@ import { darkColors, lightColors, type ThemeMode } from './palette';
 // where no account is active yet.
 // Only Settings → Appearance writes this key, so a missing key means the
 // person never chose. Keep the key name: saved choices from older versions
-// ('dark' or 'light') must keep working.
+// ('dark' or 'light') must keep working; 'system' is new.
 export const THEME_STORAGE_KEY = 'gocha.theme.mode.v1';
 const STORAGE_KEY = THEME_STORAGE_KEY;
 
 /**
- * Theme for a stored value. Light is the default (plan 6.1, task 2-01); only
- * an explicit saved 'dark' gives dark. Before 2.0 the default was dark, and
- * people who never touched the switch now get light.
+ * What the person chose in Settings → Appearance (device test fixes):
+ * follow the device, or always light, or always dark.
  */
-export function themeModeFromStored(value: string | null | undefined): ThemeMode {
-  return value === 'dark' ? 'dark' : 'light';
+export type ThemePreference = 'system' | 'light' | 'dark';
+
+/**
+ * Preference for a stored value. Saved 'dark' and 'light' (every version
+ * since 1.0 wrote one of these) are kept; nothing saved, or anything else,
+ * follows the device. Before this, nothing saved meant light (2-01), and the
+ * Settings switch was labelled "Light mode".
+ */
+export function themePreferenceFromStored(value: string | null | undefined): ThemePreference {
+  if (value === 'dark' || value === 'light' || value === 'system') {
+    return value;
+  }
+  return 'system';
+}
+
+/** The theme to draw: the preference, or the device's scheme for 'system' (light when unknown). */
+export function resolveThemeMode(
+  preference: ThemePreference,
+  systemScheme: string | null | undefined,
+): ThemeMode {
+  if (preference === 'system') {
+    return systemScheme === 'dark' ? 'dark' : 'light';
+  }
+  return preference;
 }
 
 /** Loads the saved theme from disk on native; call before ThemeProvider mounts. */
@@ -23,12 +46,17 @@ export function hydrateStoredThemeMode(): Promise<void> {
   return hydrateMemoryKv([STORAGE_KEY]);
 }
 
-export function readStoredThemeMode(): ThemeMode {
-  return themeModeFromStored(memoryKvGet(STORAGE_KEY));
+export function readStoredThemePreference(): ThemePreference {
+  return themePreferenceFromStored(memoryKvGet(STORAGE_KEY));
 }
 
-export function writeStoredThemeMode(mode: ThemeMode): void {
-  memoryKvSet(STORAGE_KEY, mode);
+/** The theme to draw right now, for code above ThemeProvider. */
+export function readStoredThemeMode(): ThemeMode {
+  return resolveThemeMode(readStoredThemePreference(), Appearance.getColorScheme());
+}
+
+export function writeStoredThemePreference(preference: ThemePreference): void {
+  memoryKvSet(STORAGE_KEY, preference);
 }
 
 export function applyWebThemeShell(mode: ThemeMode): void {

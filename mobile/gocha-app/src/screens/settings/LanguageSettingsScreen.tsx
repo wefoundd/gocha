@@ -10,6 +10,7 @@ import { Banner, ListRow } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { LANGUAGE_OPTIONS, type AppLanguageCode } from '../../i18n/languages';
+import { translate } from '../../i18n/strings';
 import type { SettingsStackParamList } from '../../navigation/types';
 import { useGochaTheme } from '../../theme';
 
@@ -17,7 +18,7 @@ export function LanguageSettingsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<SettingsStackParamList>>();
   const { theme } = useGochaTheme();
   const { user, updateLanguage } = useAuth();
-  const { language, t, setLanguage } = useLanguage();
+  const { language, t, setLanguage, restartForDirection } = useLanguage();
   const [saving, setSaving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -34,7 +35,8 @@ export function LanguageSettingsScreen() {
     try {
       await updateLanguage(code);
       setLanguage(code);
-      setMessage(t('language.saved'));
+      // In the new language: `t` still belongs to the old one here.
+      setMessage(translate(code, 'language.saved'));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : t('language.couldNotSave'));
     } finally {
@@ -44,10 +46,11 @@ export function LanguageSettingsScreen() {
 
   return (
     <SettingsPage title={t('language.title')} intro={t('language.subtitle')} onBack={() => navigation.goBack()}>
-      {error || message ? (
-        <View style={{ marginBottom: theme.spacing.lg }}>
+      {error || message || restartForDirection ? (
+        <View style={{ marginBottom: theme.spacing.lg, gap: theme.spacing.sm }}>
           {error ? <Banner tone="error" message={error} /> : null}
           {message ? <Banner tone="success" message={message} /> : null}
+          {restartForDirection ? <Banner tone="info" message={t('language.restartForDirection')} /> : null}
         </View>
       ) : null}
       <SettingsGroup>

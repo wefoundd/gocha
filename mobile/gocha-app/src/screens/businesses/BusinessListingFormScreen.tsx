@@ -30,6 +30,8 @@ import { useLanguage } from '../../i18n/LanguageContext';
 import type { StringKey } from '../../i18n/strings';
 import type { DiscoverStackParamList, SettingsStackParamList } from '../../navigation/types';
 import { useGochaTheme } from '../../theme';
+import { KeyboardSafeView } from '../../components/ui/KeyboardSafeView';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 type FormRoute =
   | RouteProp<DiscoverStackParamList, 'BusinessListingForm'>
@@ -73,6 +75,7 @@ export function BusinessListingFormScreen() {
   const route = useRoute<FormRoute>();
   const listingId = route.params?.listingId;
   const { theme } = useGochaTheme();
+  const insets = useSafeAreaInsets();
   const { t } = useLanguage();
   // Load callbacks read the current language without re-running on a switch.
   const tRef = useRef(t);
@@ -354,9 +357,10 @@ export function BusinessListingFormScreen() {
         onBack={() => navigation.goBack()}
         backLabel={t('common.back')}
       />
+      <KeyboardSafeView style={styles.flex}>
       <ScrollView
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ padding: spacing.lg }}>
+        contentContainerStyle={{ padding: spacing.lg, paddingBottom: spacing.lg + insets.bottom }}>
         <View style={[styles.column, { gap: spacing.md }]}>
           <Text style={[theme.text.body, font, { color: colors.textSecondary }]}>
             {t('businessForm.intro')}
@@ -542,12 +546,14 @@ export function BusinessListingFormScreen() {
           ) : null}
         </View>
       </ScrollView>
+      </KeyboardSafeView>
     </ScreenContainer>
   );
 }
 
 // Form column width on a wide web window; logo and cover keep their upload shapes.
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
   column: { width: '100%', maxWidth: 640, alignSelf: 'center' },
   row: { flexDirection: 'row', alignItems: 'center' },
   clip: { overflow: 'hidden' },

@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { ScreenContainer } from '../app/ScreenContainer';
 import { ScreenHeader } from '../ui';
+import { KeyboardSafeView } from '../ui/KeyboardSafeView';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
 
@@ -40,9 +41,7 @@ export function AuthLayout({ title, subtitle, onBack, centered = false, children
           border={false}
         />
       ) : null}
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.flex}>
+      <KeyboardSafeView style={styles.flex}>
         <ScrollView
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[
@@ -62,7 +61,7 @@ export function AuthLayout({ title, subtitle, onBack, centered = false, children
             {children}
           </View>
         </ScrollView>
-      </KeyboardAvoidingView>
+      </KeyboardSafeView>
     </ScreenContainer>
   );
 }

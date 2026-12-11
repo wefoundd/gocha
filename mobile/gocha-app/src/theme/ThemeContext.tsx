@@ -7,6 +7,7 @@ import React, {
   useState,
   type ReactNode,
 } from 'react';
+import { useColorScheme } from 'react-native';
 
 import {
   darkTheme,
@@ -17,14 +18,21 @@ import {
 import { subscribeToMemoryKvRecovery } from '../accounts/memoryKv';
 import {
   applyWebThemeShell,
-  readStoredThemeMode,
+  readStoredThemePreference,
+  resolveThemeMode,
   THEME_STORAGE_KEY,
-  writeStoredThemeMode,
+  writeStoredThemePreference,
+  type ThemePreference,
 } from './themeStore';
 
 type ThemeContextValue = {
   theme: GochaTheme;
+  /** The theme being drawn. */
   mode: ThemeMode;
+  /** Settings → Appearance: System (default), Light or Dark. */
+  preference: ThemePreference;
+  setPreference: (preference: ThemePreference) => void;
+  /** Picks Light or Dark explicitly. */
   setMode: (mode: ThemeMode) => void;
   toggleMode: () => void;
 };
@@ -44,31 +52,28 @@ export function ThemeProvider({
   initialMode?: ThemeMode;
 }) {
   const scoped = initialMode !== undefined;
-  const [mode, setModeState] = useState<ThemeMode>(
-    () => initialMode ?? readStoredThemeMode(),
+  const [preference, setPreferenceState] = useState<ThemePreference>(
+    () => initialMode ?? readStoredThemePreference(),
   );
+  // Follows the device's light / dark setting while the preference is 'system'.
+  const systemScheme = useColorScheme();
+  const mode = resolveThemeMode(preference, systemScheme);
 
-  const setMode = useCallback(
-    (next: ThemeMode) => {
-      setModeState(next);
+  const setPreference = useCallback(
+    (next: ThemePreference) => {
+      setPreferenceState(next);
       if (!scoped) {
-        writeStoredThemeMode(next);
-        applyWebThemeShell(next);
+        writeStoredThemePreference(next);
       }
     },
     [scoped],
   );
 
+  const setMode = useCallback((next: ThemeMode) => setPreference(next), [setPreference]);
+
   const toggleMode = useCallback(() => {
-    setModeState((current) => {
-      const next = current === 'dark' ? 'light' : 'dark';
-      if (!scoped) {
-        writeStoredThemeMode(next);
-        applyWebThemeShell(next);
-      }
-      return next;
-    });
-  }, [scoped]);
+    setPreference(mode === 'dark' ? 'light' : 'dark');
+  }, [mode, setPreference]);
 
   useEffect(() => {
     if (!scoped) {
@@ -84,7 +89,7 @@ export function ThemeProvider({
     }
     return subscribeToMemoryKvRecovery((key) => {
       if (key === THEME_STORAGE_KEY) {
-        setModeState(readStoredThemeMode());
+        setPreferenceState(readStoredThemePreference());
       }
     });
   }, [scoped]);
@@ -94,10 +99,12 @@ export function ThemeProvider({
     return {
       theme,
       mode,
+      preference,
+      setPreference,
       setMode,
       toggleMode,
     };
-  }, [mode, setMode, toggleMode]);
+  }, [mode, preference, setPreference, setMode, toggleMode]);
 
   return (
     <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>

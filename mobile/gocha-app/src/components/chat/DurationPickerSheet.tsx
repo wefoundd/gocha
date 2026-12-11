@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Modal, Pressable, ScrollView, Text, TextInput, View, StyleSheet } from 'react-native';
 
 import { useGochaTheme } from '../../theme';
+import { useKeyboardInset } from '../ui/useKeyboardInset';
 
 export type DurationPreset = {
   id: string;
@@ -47,6 +48,8 @@ export function DurationPickerSheet({
   onClose,
 }: Props) {
   const { theme } = useGochaTheme();
+  // The custom duration field stays above the keyboard (Android edge-to-edge).
+  const keyboardInset = useKeyboardInset();
   const [customValue, setCustomValue] = useState('');
   const [customUnit, setCustomUnit] = useState<CustomUnit>('minutes');
 
@@ -72,7 +75,9 @@ export function DurationPickerSheet({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={[styles.backdrop, { backgroundColor: theme.colors.scrim }]} onPress={onClose}>
+      <Pressable
+        style={[styles.backdrop, { backgroundColor: theme.colors.scrim, paddingBottom: 16 + keyboardInset }]}
+        onPress={onClose}>
         <Pressable
           style={[
             styles.sheet,

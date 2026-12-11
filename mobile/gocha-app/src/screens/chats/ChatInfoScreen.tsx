@@ -1,4 +1,6 @@
 import { useCallback, useState } from 'react';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ScreenContainer } from '../../components/app/ScreenContainer';
 import { Pressable, ScrollView, Text, View, StyleSheet, Platform } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import type { CompositeNavigationProp, RouteProp } from '@react-navigation/native';
@@ -38,6 +40,7 @@ export function ChatInfoScreen() {
   const navigation = useNavigation<Navigation>();
   const route = useRoute<RouteProp<ChatsStackParamList, 'ChatInfo'>>();
   const { theme } = useGochaTheme();
+  const insets = useSafeAreaInsets();
   const { t } = useLanguage();
   const chatApi = useChat();
   const { user } = useAuth();
@@ -85,17 +88,19 @@ export function ChatInfoScreen() {
 
   if (!chat) {
     return (
-      <ScrollView
-        style={{ flex: 1, backgroundColor: theme.colors.background }}
-        contentContainerStyle={styles.content}>
-        <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-          <Ionicons name="chevron-back" size={22} color={theme.colors.primaryText} />
-          <Text style={{ color: theme.colors.primaryText, fontFamily: theme.typography.sans, fontSize: 16 }}>
-            Chat
-          </Text>
-        </Pressable>
-        <Text style={{ color: theme.colors.mutedForeground }}>Couldn't open this conversation.</Text>
-      </ScrollView>
+      <ScreenContainer>
+        <ScrollView
+          style={{ flex: 1, backgroundColor: theme.colors.background }}
+          contentContainerStyle={[styles.content, { paddingBottom: 40 + insets.bottom }]}>
+          <Pressable onPress={() => navigation.goBack()} style={styles.back}>
+            <Ionicons name="chevron-back" size={22} color={theme.colors.primaryText} />
+            <Text style={{ color: theme.colors.primaryText, fontFamily: theme.typography.sans, fontSize: 16 }}>
+              Chat
+            </Text>
+          </Pressable>
+          <Text style={{ color: theme.colors.mutedForeground }}>Couldn't open this conversation.</Text>
+        </ScrollView>
+      </ScreenContainer>
     );
   }
 
@@ -120,188 +125,190 @@ export function ChatInfoScreen() {
   }
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primaryText} />
-        <Text style={{ color: theme.colors.primaryText, fontFamily: theme.typography.sans, fontSize: 16 }}>
-          Chat
-        </Text>
-      </Pressable>
-
-      <Text
-        style={{
-          color: theme.colors.cardForeground,
-          fontFamily: theme.typography.serif,
-          fontSize: 28,
-          marginBottom: 16,
-        }}>
-        {chat.isBroadcast ? 'Broadcast' : chat.isGroup ? 'Group' : 'Profile'}
-      </Text>
-
-      <View style={styles.hero}>
-        <Pressable
-          onPress={() => {
-            if (hasStatus && otherUserId) {
-              openStatusViewer(otherUserId);
-            }
-          }}
-          accessibilityRole="button">
-          <StatusRing tone={statusRingTone(hasStatus, statusUnseen)} size={88}>
-            <Avatar label={chat.avatarLabel} color={chat.avatarColor} size={88} />
-          </StatusRing>
+    <ScreenContainer>
+      <ScrollView
+        style={{ flex: 1, backgroundColor: theme.colors.background }}
+        contentContainerStyle={[styles.content, { paddingBottom: 40 + insets.bottom }]}>
+        <Pressable onPress={() => navigation.goBack()} style={styles.back}>
+          <Ionicons name="chevron-back" size={22} color={theme.colors.primaryText} />
+          <Text style={{ color: theme.colors.primaryText, fontFamily: theme.typography.sans, fontSize: 16 }}>
+            Chat
+          </Text>
         </Pressable>
+
         <Text
           style={{
             color: theme.colors.cardForeground,
-            fontFamily: theme.typography.sans,
-            fontSize: 22,
-            fontWeight: '700',
-            marginTop: 12,
+            fontFamily: theme.typography.serif,
+            fontSize: 28,
+            marginBottom: 16,
           }}>
-          {chat.name}
+          {chat.isBroadcast ? 'Broadcast' : chat.isGroup ? 'Group' : 'Profile'}
         </Text>
+
+        <View style={styles.hero}>
+          <Pressable
+            onPress={() => {
+              if (hasStatus && otherUserId) {
+                openStatusViewer(otherUserId);
+              }
+            }}
+            accessibilityRole="button">
+            <StatusRing tone={statusRingTone(hasStatus, statusUnseen)} size={88}>
+              <Avatar label={chat.avatarLabel} color={chat.avatarColor} size={88} />
+            </StatusRing>
+          </Pressable>
+          <Text
+            style={{
+              color: theme.colors.cardForeground,
+              fontFamily: theme.typography.sans,
+              fontSize: 22,
+              fontWeight: '700',
+              marginTop: 12,
+            }}>
+            {chat.name}
+          </Text>
+          {chat.isBroadcast ? (
+            <Text style={{ color: theme.colors.mutedForeground, marginTop: 4 }}>
+              {chat.groupCount ?? 0} recipients
+            </Text>
+          ) : chat.isGroup ? (
+            <Text style={{ color: theme.colors.mutedForeground, marginTop: 4 }}>
+              {chat.groupCount ?? 0} members
+            </Text>
+          ) : username ? (
+            <Text style={{ color: theme.colors.mutedForeground, marginTop: 4 }}>@{username}</Text>
+          ) : null}
+
+          <View style={styles.actions}>
+            <Pressable onPress={() => navigation.navigate('ChatDetail', { chatId: chat.id })} style={styles.action}>
+              <View style={[styles.actionCircle, { borderColor: theme.colors.border }]}>
+                <Ionicons name="chatbubble-outline" size={22} color={theme.colors.cardForeground} />
+              </View>
+              <Text style={{ color: theme.colors.mutedForeground, fontSize: 12, marginTop: 6 }}>Message</Text>
+            </Pressable>
+            {chat.isGroup || chat.isBroadcast || Platform.OS !== 'web' ? null : (
+              <Pressable onPress={() => navigation.navigate('CallsTab')} style={styles.action}>
+                <View style={[styles.actionCircle, { borderColor: theme.colors.border }]}>
+                  <Ionicons name="call-outline" size={22} color={theme.colors.cardForeground} />
+                </View>
+                <Text style={{ color: theme.colors.mutedForeground, fontSize: 12, marginTop: 6 }}>Call</Text>
+              </Pressable>
+            )}
+          </View>
+        </View>
+
         {chat.isBroadcast ? (
-          <Text style={{ color: theme.colors.mutedForeground, marginTop: 4 }}>
-            {chat.groupCount ?? 0} recipients
-          </Text>
-        ) : chat.isGroup ? (
-          <Text style={{ color: theme.colors.mutedForeground, marginTop: 4 }}>
-            {chat.groupCount ?? 0} members
-          </Text>
-        ) : username ? (
-          <Text style={{ color: theme.colors.mutedForeground, marginTop: 4 }}>@{username}</Text>
+          <>
+            <Text style={[styles.section, { color: theme.colors.mutedForeground }]}>RECIPIENTS</Text>
+            <MemberPicker
+              members={(chat.members ?? [])
+                .filter((member) => member.id !== user?.id && member.id !== chat.createdByUserId)
+                .map(profileFromMember)}
+              onAdd={(profile: PublicUserProfile) => {
+                setMemberError(null);
+                setMemberBusy(true);
+                void chatApi
+                  .addBroadcastMember(chat.id, profile.id)
+                  .catch((err) => setMemberError(formatApiError(err, 'Could not add that person.')))
+                  .finally(() => setMemberBusy(false));
+              }}
+              onRemove={(userId: number) => {
+                setMemberError(null);
+                setMemberBusy(true);
+                void chatApi
+                  .removeBroadcastMember(chat.id, userId)
+                  .catch((err) => setMemberError(formatApiError(err, 'Could not remove that person.')))
+                  .finally(() => setMemberBusy(false));
+              }}
+              helperText="Each send goes out as a private message. Tap a name to remove them."
+            />
+            {memberBusy ? (
+              <Text style={{ color: theme.colors.mutedForeground, marginBottom: 8 }}>Updating recipients…</Text>
+            ) : null}
+            {memberError ? (
+              <Text style={{ color: theme.colors.destructive, marginBottom: 8 }}>{memberError}</Text>
+            ) : null}
+          </>
         ) : null}
 
-        <View style={styles.actions}>
-          <Pressable onPress={() => navigation.navigate('ChatDetail', { chatId: chat.id })} style={styles.action}>
-            <View style={[styles.actionCircle, { borderColor: theme.colors.border }]}>
-              <Ionicons name="chatbubble-outline" size={22} color={theme.colors.cardForeground} />
+        <Text style={[styles.section, { color: theme.colors.mutedForeground, marginTop: 8 }]}>
+          CHAT SETTINGS
+        </Text>
+        <View
+          style={[
+            styles.settingsCard,
+            {
+              backgroundColor: theme.colors.card,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radii.card,
+            },
+          ]}>
+          <Pressable onPress={() => setDisappearPickerOpen(true)} style={styles.settingsRow}>
+            <View style={styles.settingsIcon}>
+              <Ionicons name="timer-outline" size={20} color={theme.colors.cardForeground} />
             </View>
-            <Text style={{ color: theme.colors.mutedForeground, fontSize: 12, marginTop: 6 }}>Message</Text>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
+                {t('settings.disappearing')}
+              </Text>
+              <Text
+                style={{
+                  color: theme.colors.mutedForeground,
+                  fontFamily: theme.typography.sans,
+                  fontSize: 13,
+                  marginTop: 4,
+                }}>
+                {disappearingSettingSummary(
+                  chat.disappearingOverride,
+                  chatApi.preferences.defaultDisappearingTimerSec,
+                  t,
+                )}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
           </Pressable>
-          {chat.isGroup || chat.isBroadcast || Platform.OS !== 'web' ? null : (
-            <Pressable onPress={() => navigation.navigate('CallsTab')} style={styles.action}>
-              <View style={[styles.actionCircle, { borderColor: theme.colors.border }]}>
-                <Ionicons name="call-outline" size={22} color={theme.colors.cardForeground} />
-              </View>
-              <Text style={{ color: theme.colors.mutedForeground, fontSize: 12, marginTop: 6 }}>Call</Text>
-            </Pressable>
-          )}
         </View>
-      </View>
 
-      {chat.isBroadcast ? (
-        <>
-          <Text style={[styles.section, { color: theme.colors.mutedForeground }]}>RECIPIENTS</Text>
-          <MemberPicker
-            members={(chat.members ?? [])
-              .filter((member) => member.id !== user?.id && member.id !== chat.createdByUserId)
-              .map(profileFromMember)}
-            onAdd={(profile: PublicUserProfile) => {
-              setMemberError(null);
-              setMemberBusy(true);
-              void chatApi
-                .addBroadcastMember(chat.id, profile.id)
-                .catch((err) => setMemberError(formatApiError(err, 'Could not add that person.')))
-                .finally(() => setMemberBusy(false));
-            }}
-            onRemove={(userId: number) => {
-              setMemberError(null);
-              setMemberBusy(true);
-              void chatApi
-                .removeBroadcastMember(chat.id, userId)
-                .catch((err) => setMemberError(formatApiError(err, 'Could not remove that person.')))
-                .finally(() => setMemberBusy(false));
-            }}
-            helperText="Each send goes out as a private message. Tap a name to remove them."
-          />
-          {memberBusy ? (
-            <Text style={{ color: theme.colors.mutedForeground, marginBottom: 8 }}>Updating recipients…</Text>
-          ) : null}
-          {memberError ? (
-            <Text style={{ color: theme.colors.destructive, marginBottom: 8 }}>{memberError}</Text>
-          ) : null}
-        </>
-      ) : null}
-
-      <Text style={[styles.section, { color: theme.colors.mutedForeground, marginTop: 8 }]}>
-        CHAT SETTINGS
-      </Text>
-      <View
-        style={[
-          styles.settingsCard,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.card,
-          },
-        ]}>
-        <Pressable onPress={() => setDisappearPickerOpen(true)} style={styles.settingsRow}>
-          <View style={styles.settingsIcon}>
-            <Ionicons name="timer-outline" size={20} color={theme.colors.cardForeground} />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-              {t('settings.disappearing')}
-            </Text>
-            <Text
-              style={{
-                color: theme.colors.mutedForeground,
-                fontFamily: theme.typography.sans,
-                fontSize: 13,
-                marginTop: 4,
-              }}>
-              {disappearingSettingSummary(
-                chat.disappearingOverride,
-                chatApi.preferences.defaultDisappearingTimerSec,
-                t,
-              )}
-            </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
-        </Pressable>
-      </View>
-
-      <DurationPickerSheet
-        visible={disappearPickerOpen}
-        title={t('settings.disappearing')}
-        showInherit
-        inheritLabel={disappearingSettingSummary(
-          undefined,
-          chatApi.preferences.defaultDisappearingTimerSec,
-          t,
-        )}
-        showOff
-        offLabel={t('chat.disappearingOff')}
-        onClose={() => setDisappearPickerOpen(false)}
-        onSelect={(selection) => chatApi.setDisappearingTimer(chat.id, selection)}
-      />
-
-      {otherUserId ? (
-        <>
-          <Text style={[styles.section, { color: theme.colors.mutedForeground }]}>AVAILABLE PROFILES</Text>
-          {cards === null ? (
-            <View style={{ paddingVertical: 16, alignItems: 'center' }}>
-              <UniversalLoader size={0.3} />
-            </View>
-          ) : cards.length === 0 ? (
-            <Text style={{ color: theme.colors.mutedForeground }}>No profiles to show yet.</Text>
-          ) : (
-            cards.map((card) => (
-              <ProfileCardTile
-                key={card.id}
-                card={card}
-                actionLoading={busyId === card.id}
-                onPressAction={() => void handleCardAction(card)}
-              />
-            ))
+        <DurationPickerSheet
+          visible={disappearPickerOpen}
+          title={t('settings.disappearing')}
+          showInherit
+          inheritLabel={disappearingSettingSummary(
+            undefined,
+            chatApi.preferences.defaultDisappearingTimerSec,
+            t,
           )}
-          {error ? <Text style={{ color: theme.colors.destructive, marginTop: 8 }}>{error}</Text> : null}
-        </>
-      ) : null}
-    </ScrollView>
+          showOff
+          offLabel={t('chat.disappearingOff')}
+          onClose={() => setDisappearPickerOpen(false)}
+          onSelect={(selection) => chatApi.setDisappearingTimer(chat.id, selection)}
+        />
+
+        {otherUserId ? (
+          <>
+            <Text style={[styles.section, { color: theme.colors.mutedForeground }]}>AVAILABLE PROFILES</Text>
+            {cards === null ? (
+              <View style={{ paddingVertical: 16, alignItems: 'center' }}>
+                <UniversalLoader size={0.3} />
+              </View>
+            ) : cards.length === 0 ? (
+              <Text style={{ color: theme.colors.mutedForeground }}>No profiles to show yet.</Text>
+            ) : (
+              cards.map((card) => (
+                <ProfileCardTile
+                  key={card.id}
+                  card={card}
+                  actionLoading={busyId === card.id}
+                  onPressAction={() => void handleCardAction(card)}
+                />
+              ))
+            )}
+            {error ? <Text style={{ color: theme.colors.destructive, marginTop: 8 }}>{error}</Text> : null}
+          </>
+        ) : null}
+      </ScrollView>
+    </ScreenContainer>
   );
 }
 
