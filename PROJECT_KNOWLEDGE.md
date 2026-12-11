@@ -31,7 +31,7 @@ Planned next: in-chat commerce (orders, bookings, payments), a full AI assistant
 ## 2. Backend (`app_gocha/`)
 
 ### Layout and conventions
-- **Controllers** live in `app/Http/Controllers/Api/*Controller.php`; admin controllers are in `Api/Admin/`. Controllers are fat: `ConversationController` is about 800 lines.
+- **Controllers** live in `app/Http/Controllers/Api/*Controller.php`; API admin controllers are in `Api/Admin/`. The web admin (3-16) is separate: `app/Http/Controllers/Admin/`, `app/Admin/`, `routes/admin.php`, `resources/views/admin/` (see "Web admin" below). Controllers are fat: `ConversationController` is about 800 lines.
 - **Validation** is inline with `$request->validate()`. There is no `app/Http/Requests` and no `app/Http/Resources`.
 - **Payloads** are built by model methods (`toPayload`, `toAuthPayload`, `toSummaryPayload`, `toPublicPayload`, `toOwnerPayload`) or by private `toXPayload` methods in controllers.
 - **Enum-like constants** are final classes with string constants and `all()` in `app/Support/` (not PHP enums). Examples: `MessageType`, `ConversationType`, `AppLanguage`, `BusinessListingStatus`, `GroupPrivacy`, `StatusType`, `VerificationStatus`, the `ProfileCard*` classes, `CorrelationId`.
@@ -55,8 +55,8 @@ Planned next: in-chat commerce (orders, bookings, payments), a full AI assistant
   - A `ModelNotFoundException` (route-model-binding miss, `firstOrFail`) answers 404 `NOT_FOUND` ("That item could not be found.") since 3-09; before that it fell through to 500 `INTERNAL`.
   - `BusinessChatException` (3-02) renders `{code, message, ...extra}` with its own status (403, 404, 422 or 429; 429 is `retryable`).
 
-### Routes (`routes/api.php`, `/api` prefix; `web.php` is empty)
-The global `api` limiter allows 60 requests per minute per user or IP. Named limiters are defined in `app/Providers/RouteServiceProvider.php` (`api`, `media`, `otp-request`, `otp-verify`, `review-login`, `token-rotate`, `device-token-issue`, `calls-start`, `calls-signal`, `calls-read`, `calls-webhook`) and `BroadcastServiceProvider` (`broadcasting-auth`, 120/min); others are inline `throttle:N,1`.
+### Routes (`routes/api.php`, `/api` prefix; `web.php` is empty; `routes/admin.php` is the web admin under `/admin`)
+The global `api` limiter allows 60 requests per minute per user or IP. Named limiters are defined in `app/Providers/RouteServiceProvider.php` (`api`, `media`, `otp-request`, `otp-verify`, `review-login`, `token-rotate`, `device-token-issue`, `calls-start`, `calls-signal`, `calls-read`, `calls-webhook`, and for the web admin `admin-login`, `admin-2fa`) and `BroadcastServiceProvider` (`broadcasting-auth`, 120/min); others are inline `throttle:N,1`.
 
 - **Public:**
   - `GET /health`, `GET /version` (reports `APP_BUILD_SHA`)
@@ -106,7 +106,7 @@ The global `api` limiter allows 60 requests per minute per user or IP. Named lim
     - **Catalog** (3-09, `CatalogController`, `docs/design/catalog.md`): `GET|POST /businesses/mine/{id}/catalog`, `POST .../catalog/reorder`, `PUT|DELETE .../catalog/{item}`, `POST .../catalog/{item}/availability`, `POST|DELETE .../catalog/{item}/photo`. Owner only through `BusinessListingPolicy`; the item must belong to the business (404).
     - **Website reader** (3-04, `BusinessWebsiteReadController`, owner only): `POST /businesses/mine/{id}/website-read` (optional `url`; 202 queued, 200 if one is in progress, 422 unsafe URL, 429, 503 when off), `GET .../website-read/{readId}` (poll; `result` only when `done`), `GET .../website-read` (latest or `null`). Limits are counted in the service after the owner check (3 per business, 6 per user, 30 overall, per hour; atomic, a refused start uses nothing). The in-progress check, limits and start run under `Cache::lock("website-read:business:{id}")`; a start that finds it taken gets the in-progress answer (200, `websiteRead` may be `null`).
   - **Verification:** `GET /verifications/mine`, `POST /verifications/user`, `POST /verifications/business/{id}`. Documents go to the private disk; `documentUrl` is `null` in these owner responses. Business documents (3-03): a photo (jpg, png, webp, heic) or a PDF, up to 10 MB, checked by content; owner only; one at a time (409 `VERIFICATION_PENDING` while one waits, 409 `ALREADY_VERIFIED` once verified); a rejection allows a new upload. Submitting sets the listing's `verification_status` to `pending`.
-  - **Admin** (`prefix admin`, middleware `admin` = `EnsureAdmin`, which checks `users.is_admin` and otherwise returns 403 `FORBIDDEN`):
+  - **Admin API** (`prefix admin`, middleware `admin` = `EnsureAdmin`, which checks `users.is_admin` and otherwise returns 403 `FORBIDDEN`; used by the app's `AdminReviewScreen`, not by the web admin):
     - `GET /admin/reports`, `POST /admin/reports/{r}/resolve`
     - `GET /admin/business-listings`, `POST .../{id}/approve|reject`
     - `GET /admin/verifications`, `POST .../{id}/approve|reject`. Only these admin responses carry `documentUrl`, a signed link to the private document.
@@ -140,7 +140,19 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 - **Profile cards:** `profile_cards` and `profile_card_accesses`.
 - **Auth and safety:** `login_otps`, `personal_access_tokens` (plus `rotated_from_id`, `rotated_via`, `rotated_at` from 1A-17), `account_links`, `user_blocks`, `content_reports`.
 - **Push:** `device_push_tokens`, one row per (device id, account), tied to the Sanctum token that registered it (1A-08).
+- **Web admin** (3-16): `admin_accounts` (user_id unique with cascade, email, role `admin|support`, password hash, `totp_secret` with the `encrypted` cast, totp_confirmed_at, totp_last_step, recovery_codes as hashes, failed_attempts, locked_until, auth_version, disabled_at) and `admin_audit_log` (admin_account_id, actor_email, actor_role, action, target_type, target_id, before, after, ip, user_agent, correlation_id, created_at; no foreign keys, no updates, triggers refuse UPDATE and DELETE).
 - **Calls** (1B-02): `calls` (conversation, initiator, kind `audio|video`, state, end_reason, room_name, started/answered/ended_at) and `call_participants` (state, reason, accepted_device, joined/left_at, provider_session_id and provider_left_at for the reconnect grace). Since 1B-07 `calls.e2ee` (fixed at creation) and `calls.e2ee_key` (the media key, `encrypted` cast, hidden, NULL once the call is over). Two nullable unique columns enforce the rules in the database: `calls.active_conversation_id` (one live call per conversation) and `call_participants.active_user_id` (one call per user at a time).
+
+### Web admin (3-16, `docs/design/admin.md`, runbook `docs/ops/admin.md`)
+Server-rendered staff admin at `/admin` on the same Laravel app: plain Blade and controllers, no new packages, no JavaScript, no asset files. Filament was tried and removed (design doc section 1). 3-17 adds the pages on this base.
+- **Routes** (`routes/admin.php`, group `admin.web`, name prefix `admin.`): `GET|POST /admin/login`, `GET|POST /admin/two-factor`, `POST /admin/two-factor/setup`, then inside the `admin.panel` group `GET /admin` (dashboard), `POST /admin/logout`, `GET /admin/account`, `POST /admin/account/password`, `POST /admin/account/recovery-codes`, `GET /admin/audit`.
+- **Sign-in:** email + password (`admin_accounts.password`, never `users.password`), then a TOTP code (`App\Admin\Totp`, RFC 6238). The authenticator is set up at the first sign-in; 8 recovery codes are stored hashed and work once. 5 wrong passwords or codes lock the account for 15 minutes; limiters `admin-login` and `admin-2fa` on top. Rules are in `App\Admin\AdminAuthService`.
+- **Session:** a second session store (`App\Admin\AdminSessionManager`, middleware `StartAdminSession`) with its own cookie `gocha_admin_session`: path `/admin`, Secure, HttpOnly, SameSite=Strict, ends with the browser. Idle timeout 15 minutes, 8 hours at most. With the file driver its files are in `storage/framework/admin-sessions`, never the app's session folder (session clean-up there would delete app sessions older than 8 hours). Guard `admin` (driver `admin-session`, provider `admin_accounts`). `config/session.php`, the `web` guard and Sanctum are untouched. During an admin request the container's `session` / `session.store` are the admin ones (so `@csrf`, `back()`, `old()` work) and are restored afterwards.
+- **Middleware:** group `admin.web` = `AdminBoundary` (off switch `ADMIN_PANEL_ENABLED`, CSP without scripts, no-store, no framing), cookies, `StartAdminSession`, `VerifyAdminCsrfToken` (no exceptions, no `XSRF-TOKEN` cookie, enforced in tests). Group `admin.panel` = `AuthenticateAdmin` (active account, timeouts), `EnsureAdminTwoFactor` (session mark for this account and its `auth_version`), `AuditAdminMutations`. Alias `admin.can:<permission>` = `EnsureAdminPermission`.
+- **Roles:** `admin` and `support`; the map is `App\Admin\AdminPermission` (support: reports and users only; fees, businesses, verifications and documents, orders, payouts and the audit log are admin only). Every panel route must name a known permission (a test enforces it).
+- **Audit:** `App\Admin\AdminAudit::record()` writes `admin_audit_log`; secrets are stripped from `before`/`after`. `AuditAdminMutations` writes a fallback row for any changing request that wrote none. The table is append-only twice: `AdminAuditLog` throws on update/delete, and database triggers refuse `UPDATE`/`DELETE` (SQLite and MySQL/MariaDB; if the trigger cannot be created the migration logs a warning and the audit page shows it).
+- **Relation to `users.is_admin`:** none in code. `EnsureAdmin` still guards `/api/admin/*`. A web admin sign-in does not set `is_admin`, and `is_admin` does not open `/admin`. `gocha:admin --revoke` also disables that person's web admin sign-in when its role is `admin`.
+- **Adding a page:** design doc section 7 (route with `admin.can`, controller extending `AdminController`, view extending `admin.layout`, audit row in the same transaction, test with `Tests\Support\ActsAsAdmin`).
 
 ### Message system
 - **Types** (`MessageType`): `text`, `emoji`, `image`, `voice`, `file`, `offer`, `poll`, `rsvp`, `ride`, and `call` (a call-log entry only the server writes; payload adds `call{}` and a plain `text` label). The interactive ones are offer, poll, rsvp and ride, and they are **group only** (`GROUP_ONLY` error in a DM).
@@ -244,9 +256,10 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 - **Other:** `StatusService` (expiry plus hourly `gocha:status-prune`), `ProfileCardService`, `CommunityGroupJoinService`, `GooglePlacesClient`, `VerificationService`.
 
 ### Tests
-- `tests/Feature` has 61 files and `tests/Unit` 3 (705 tests, all passing at the last run; `CatalogTest` added in 3-09; `BusinessDirectoryTest`, `BusinessChatTest`, `BusinessVerificationUploadTest` in 3-01..3-03; `WebsiteReaderFetchTest`, `BusinessWebsiteReadTest`, `Unit/WebsiteReaderUrlGuardTest` in 3-04). Run with `php artisan test`. Write tests only for core rules (`docs/PLAN.md` 7.1): no UI or simple CRUD tests.
+- `tests/Feature` has 61 files and `tests/Unit` 3 (705 tests, all passing at the last run; `CatalogTest` added in 3-09; `BusinessDirectoryTest`, `BusinessChatTest`, `BusinessVerificationUploadTest` in 3-01..3-03; `WebsiteReaderFetchTest`, `BusinessWebsiteReadTest`, `Unit/WebsiteReaderUrlGuardTest` in 3-04; `tests/Feature/Admin/` (auth, roles, audit) in 3-16, 749 tests in total after it). Run with `php artisan test`. Write tests only for core rules (`docs/PLAN.md` 7.1): no UI or simple CRUD tests.
 - phpunit uses **SQLite :memory:**, while production is MySQL/MariaDB. Avoid MySQL-only SQL and JSON queries that behave differently. The Phase 1A migrations have run only on SQLite (and the sequence migration on MySQL 9.6), not on MariaDB.
 - Cache, session and mail use array drivers; QUEUE is sync; broadcasting is `null`; `OPENAI_API_KEY=test-openai-key`. Realtime and push tests use fakes (`Event::fake`, a fake `PushSender`, `Http::fake`).
+- Web admin tests use `Tests\Support\ActsAsAdmin` (`makeAdmin()`, `signInAdmin()`, `adminGet()`, `adminPost()` with the CSRF token, `assertAdminErrors()`): CSRF is enforced in these tests and errors live in the admin session, not the app's.
 - Usual pattern: `RefreshDatabase`, then `User::factory()->create()` (state `aiEnabled()`), then `$this->actingAs($user)->postJson('/api/...')->assertJsonPath(...)`. Other models are created with `::create()` or `forceFill`.
 
 ## 3. App (`mobile/gocha-app/`)
@@ -435,7 +448,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 | Payments, orders | Not built |
 
 ### Admin panel
-There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Settings → Admin review, shown when `user.isAdmin`) uses the `/api/admin/*` routes for reports, business listings and verifications. Admins are set with `php artisan gocha:admin {email}` (add `--revoke` to remove); it sets `users.is_admin` and exits non-zero for an unknown email.
+The web admin is server-side at `/admin` (3-16, section 2 "Web admin"); it is not part of this app bundle and the app has no `/admin` screen. In the app, `screens/settings/AdminReviewScreen.tsx` (Settings → Admin review, shown when `user.isAdmin`) uses the `/api/admin/*` routes for reports, business listings and verifications. Admins are set with `php artisan gocha:admin {email}` (add `--revoke` to remove); it sets `users.is_admin` and exits non-zero for an unknown email. This screen stays until the owner says remove it.
 
 ### Tests and type checking
 - **Jest:** 66 suites in `__tests__/` (549 tests passing at the last run). Run with `npm test` or `npx jest __tests__/x.test.ts`. Core-logic suites added in 1A: `tokenRotation`, `secureTokenStorage`, `accountScopedState`, `messageStore`, `chatCatchUp`, `realtimeSessionSafety`, `deviceId`, `messageBanner`, `chatLink`; in 1B: `callState`, `callEngine`, `callGroup`, `callHistory`, `callE2ee`.
@@ -465,7 +478,7 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
   - `.github/workflows/ci.yml` (1A-01): `php artisan test`, Jest and the tsc baseline on every PR (any base branch) and on pushes to `main` and `phase/**`. No secrets, never deploys.
   - `.github/workflows/deploy-web-contabo.yml` deploys the **web app only** on pushes to `main` that touch `mobile/gocha-app/**`, then smoke-checks `/` and `/api/health`. CI never deploys the API. This is why phase work merges into `phase/1a`, not `main` (section 1).
   - `deploy-web-preview.yml` publishes a `gh-pages` preview only.
-- **Server:** nginx templates are in `deploy/nginx/`. Root is `public/`; `/api` and `/sanctum` go to `index.php`; everything else falls back to the SPA `index.html` (no-cache). php8.3-fpm, Let's Encrypt, `client_max_body_size 100M`.
+- **Server:** nginx templates are in `deploy/nginx/`. Root is `public/`; `/api`, `/sanctum` and (3-16) `/admin` go to `index.php`; everything else falls back to the SPA `index.html` (no-cache). The `/admin` block is in the template and the staging script but **not yet on the server** (`docs/ops/admin.md`); until it is added, `/admin` shows the app shell. php8.3-fpm, Let's Encrypt, `client_max_body_size 100M`.
 - **Server runtime scripts (1A-02, not yet run on the server).** Runbook: `docs/ops/server-runtime.md`. `scripts/server/*.sh` run on the server as root, are dry-run unless `--apply`, are idempotent, back up every file they change, and never touch Rydit's files, programs, cron or ports.
   - `inspect.sh` (read-only inventory), `provision-runtime.sh` (packages incl. Redis, supervisor and ffmpeg; Redis databases 4/5 with Gocha prefixes; `gocha-queue`, `gocha-website-reader` (one process, queue `website-reader`) and `gocha-reverb` on `127.0.0.1:8091` under supervisor; upload limits 20M/25M in `public/.user.ini`; missing `.env` keys; cron; the `/ws/` nginx proxy), `provision-staging.sh` (port 8092, Redis 6/7, `gocha-staging-*`), `staging-refresh-db.sh` (copies production data into staging after a typed confirmation).
   - The `/ws/` proxy forwards only `/ws/app/...` to Reverb; `/apps/*` (Reverb's publish API) is never public.
@@ -487,7 +500,8 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
   | Data migrations | Message sequences, token rotation columns, chat flags, settings columns, push tokens, Google reviews cleared. Rehearse on staging with a production copy first (PLAN release gate) |
   | Encryption at rest | Owner decisions, then the 1A-19 scripts |
 - **Artisan commands** (`app/Console/Commands`). Older: `gocha:catch-up-generate`, `gocha:catch-up-watchdog`, `gocha:status-prune`, `gocha:sync-review-login-user`, `gocha:provision-user`. Added in 1A:
-  - `gocha:admin {email} [--revoke]`: grant or remove `users.is_admin`.
+  - `gocha:admin {email} [--revoke]`: grant or remove `users.is_admin` (the API flag). `--revoke` also turns off the person's web admin sign-in (role `admin`).
+  - Web admin (3-16): `gocha:admin-create {email} [--role=admin|support]` (asks for the password, never an argument; on an existing sign-in resets password and role), `gocha:admin-reset-2fa {email}`, `gocha:admin-disable {email} [--enable]`. Each writes an audit row.
   - `gocha:queue-ping [--wait=15]`: proves a queue worker runs (`queue_ping=ok`); fails on a `sync` queue.
   - `gocha:messages-resequence [--dry-run] [--conversation=]`: numbers messages stored without a sequence (after a code rollback).
   - `gocha:media-make-private [--dry-run] [--delete-public]`: copies chat media, offer images and verification documents to the private disk (SHA-256 checked), then deletes the public copies.
@@ -498,6 +512,7 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
   - Tokens: `GOCHA_TOKEN_ROTATION_ENABLED`, `GOCHA_SWITCH_REQUIRES_DEVICE_TOKEN`.
   - Media: `GOCHA_MEDIA_URL_TTL_MINUTES`, `GOCHA_VOICE_TRANSCODE`, `GOCHA_FFMPEG_PATH`.
   - Transcription: `GOCHA_TRANSCRIPTION_ENABLED` (false), `GOCHA_TRANSCRIPTION_MODEL`, `GOCHA_TRANSCRIPTION_HOURLY_BUDGET`, `GOCHA_TRANSCRIPTION_DAILY_SECONDS`.
+  - Web admin (3-16, all optional): `ADMIN_PANEL_ENABLED`, `ADMIN_SESSION_SECURE`, `ADMIN_IDLE_MINUTES`, `ADMIN_SESSION_MAX_MINUTES`, `ADMIN_LOGIN_MAX_ATTEMPTS`, `ADMIN_LOGIN_LOCKOUT_MINUTES`, `ADMIN_TOTP_ISSUER`, `ADMIN_SESSION_COOKIE`.
   - Push: `GOCHA_PUSH_ENABLED`, `GOCHA_PUSH_DRIVER`, `GOCHA_PUSH_PRODUCTION_HOST`, `FIREBASE_SERVICE_ACCOUNT_JSON`.
 - **Secrets** live only in Infisical (project `gocha`, env `prod`). Names: `OPENAI_API_KEY`, `GOOGLE_PLACES_API_KEY`, `FIREBASE_WEB_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_APP_ID`, `GOCHA_REVIEW_LOGIN_EMAIL`, `GOCHA_REVIEW_LOGIN_PASSWORD`, `GOCHA_REVIEW_LOGIN_NAME`, `RESEND_*`, `CONTABO_PRIVATE_SSH_KEY`, `GOCHA_ANDROID_KEYSTORE*`, `GOCHA_PLAY_SERVICE_ACCOUNT_JSON`. To add when 1A goes live: `REVERB_APP_KEY` and `REVERB_APP_SECRET` (generated by `provision-runtime.sh` or passed in, then stored in Infisical; never Rydit's), and `FIREBASE_SERVICE_ACCOUNT_JSON` when push is turned on. The deploy script does not inject these yet; they are set in the server `.env` by the runbook. Never commit secrets. The gitignored `info.txt` holds keystore credentials: never copy from it.
 - **Post-deploy smoke checks** (README "Smoke checks"; required before reporting done):
@@ -533,6 +548,11 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
   - Clear the session only on a confirmed 401, 419, `UNAUTHENTICATED` or `CSRF_MISMATCH` from `/api/me`, or on explicit sign-out. Never on 429, 5xx or network errors.
   - Search and conversation calls must never sign the user out.
   - Token rotation, the realtime socket (channel auth included), push and secure-storage failures must never sign the user out (tests: `tokenRotation`, `secureTokenStorage`, `realtimeSessionSafety`, `DeviceTokenLifecycleTest`).
+- **Web admin security (3-16):**
+  - Every page except the five sign-in routes is in `admin.panel` and names an `admin.can` permission. Never add the app's `StartSession` or `VerifyCsrfToken` to `/admin`, never set an `XSRF-TOKEN` cookie there (it would sign the app's web user out), never call `Auth::shouldUse('admin')`.
+  - `admin_audit_log` is insert only. No update, delete or retention job.
+  - `EnsureAdmin` / `users.is_admin` stay the `/api/admin/*` gate.
+  - Tests that must not be weakened: `tests/Feature/Admin/*` (the mutation list is in `docs/design/admin.md` section 8).
 - **Store-compliance features:** account deletion, block and report, the AI consent screen and terms acceptance (covered by `__tests__/appStoreCompliance.test.tsx`).
 - **Web/mobile parity** (`.cursor/rules/web-mobile-parity.mdc`): every feature must behave the same on app.gocha.ai and native. Use `.web.tsx` only for DOM mechanics, and never use `Platform.OS==='web'` to skip a feature, except for the existing documented flags.
 - **Removing shipped behaviour:** don't, unless the owner asks.

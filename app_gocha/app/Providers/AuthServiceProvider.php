@@ -3,9 +3,12 @@
 namespace App\Providers;
 
 // use Illuminate\Support\Facades\Gate;
+use App\Admin\AdminSessionManager;
 use App\Models\BusinessListing;
 use App\Policies\BusinessListingPolicy;
+use Illuminate\Auth\SessionGuard;
 use Illuminate\Foundation\Support\Providers\AuthServiceProvider as ServiceProvider;
+use Illuminate\Support\Facades\Auth;
 
 class AuthServiceProvider extends ServiceProvider
 {
@@ -23,6 +26,20 @@ class AuthServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
-        //
+        // The `admin` guard: a session guard on the admin session store, so it
+        // shares nothing with the `web` guard that Sanctum uses for the app.
+        Auth::extend('admin-session', function ($app, string $name, array $config) {
+            $guard = new SessionGuard(
+                $name,
+                Auth::createUserProvider($config['provider'] ?? null),
+                $app->make(AdminSessionManager::class)->driver(),
+            );
+
+            $guard->setCookieJar($app['cookie']);
+            $guard->setDispatcher($app['events']);
+            $guard->setRequest($app->refresh('request', $guard, 'setRequest'));
+
+            return $guard;
+        });
     }
 }

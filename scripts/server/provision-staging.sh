@@ -293,6 +293,11 @@ vhost_body() {
         try_files \$uri \$uri/ /index.php?\$query_string;
     }
 
+    # Web admin (3-16, docs/ops/admin.md): Laravel, not the SPA.
+    location ^~ /admin {
+        try_files \$uri \$uri/ /index.php?\$query_string;
+    }
+
 $(nginx_ws_locations "$REVERB_PORT" | sed 's/^/    /')
 
     location = /app {

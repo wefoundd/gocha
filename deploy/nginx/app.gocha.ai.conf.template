@@ -19,6 +19,13 @@ server {
         try_files $uri $uri/ /index.php?$query_string;
     }
 
+    # Web admin (3-16, docs/ops/admin.md): /admin is server-rendered by Laravel, not the SPA.
+    # Without this block /admin falls through to `location /` and shows the app shell.
+    # Same form as /api above. The admin has no asset files (styles are inline).
+    location ^~ /admin {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+
     # Realtime (1A-02): wss://app.gocha.ai/ws/app/<key> -> Reverb on 127.0.0.1:8091, /ws stripped.
     # scripts/server/provision-runtime.sh writes the snippet and adds this line on the server.
     # The snippet answers 404 for everything else under /ws/, so Reverb's /apps/* is never exposed.

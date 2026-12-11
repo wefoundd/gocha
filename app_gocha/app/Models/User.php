@@ -10,6 +10,7 @@ use App\Support\VerificationStatus;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Facades\Storage;
@@ -78,6 +79,12 @@ class User extends Authenticatable
                 }
             }
         });
+    }
+
+    /** The web admin sign-in (/admin), if this person has one. Not the API gate: that is is_admin. */
+    public function adminAccount(): HasOne
+    {
+        return $this->hasOne(AdminAccount::class);
     }
 
     public function ownedBusinessListings(): HasMany

@@ -2,6 +2,8 @@
 
 namespace App\Providers;
 
+use App\Admin\AdminAudit;
+use App\Admin\AdminSessionManager;
 use App\Services\Calls\CallMediaProvider;
 use App\Services\Calls\CallMediaProviderFactory;
 use App\Services\Calls\CallRealtime;
@@ -30,6 +32,10 @@ class AppServiceProvider extends ServiceProvider
 
         // Website reader (3-04): the real DNS lookup; tests bind a fake.
         $this->app->bind(HostResolver::class, DnsHostResolver::class);
+
+        // Web admin (docs/design/admin.md): one admin session store per process.
+        $this->app->singleton(AdminSessionManager::class);
+        $this->app->singleton(AdminAudit::class);
 
         // livekit or null, from config (docs/design/calls-backend.md).
         $this->app->singleton(CallMediaProvider::class, fn () => CallMediaProviderFactory::make());

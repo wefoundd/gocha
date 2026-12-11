@@ -105,6 +105,24 @@ class RouteServiceProvider extends ServiceProvider
                 ->by('calls-webhook:'.$request->ip());
         });
 
+        // Web admin sign-in (docs/design/admin.md). The account lockout is the
+        // main defence; these only slow a flood down.
+        RateLimiter::for('admin-login', function (Request $request) {
+            $email = strtolower(trim((string) $request->input('email', '')));
+
+            return [
+                Limit::perMinute((int) config('admin.login.per_ip_per_minute', 10))
+                    ->by('admin-login:ip:'.$request->ip()),
+                Limit::perMinute((int) config('admin.login.per_email_per_minute', 5))
+                    ->by('admin-login:email:'.hash('sha256', $email)),
+            ];
+        });
+
+        RateLimiter::for('admin-2fa', function (Request $request) {
+            return Limit::perMinute((int) config('admin.login.two_factor_per_minute', 10))
+                ->by('admin-2fa:'.$request->ip());
+        });
+
         $this->routes(function () {
             Route::middleware('api')
                 ->prefix('api')
@@ -112,6 +130,12 @@ class RouteServiceProvider extends ServiceProvider
 
             Route::middleware('web')
                 ->group(base_path('routes/web.php'));
+
+            // Web admin: own middleware group, never the app's `web` session.
+            Route::middleware('admin.web')
+                ->prefix('admin')
+                ->name('admin.')
+                ->group(base_path('routes/admin.php'));
         });
     }
 }
