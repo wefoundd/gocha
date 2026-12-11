@@ -63,6 +63,7 @@ The older `spacing.screen/section/stack`, `typography.*` sizes, `radius` and `sh
 | `TextField` | Labelled input with helper or error text. |
 | `Avatar` | `name` (initials + spoken label), `uri`, `size` small/medium/large. Falls back to initials when the photo is missing, SVG or broken. `decorative` when the row already says the name. |
 | `Badge` | `count` (`max` 99 → `99+`) or `dot`; tone `alert` (unread), `primary`, `neutral` (muted). Hidden at 0. Give `accessibilityLabel` or it is silent. |
+| `Checkbox` | A tick box with a wrapping label (3-07: the photo rights statement). The whole row is the 44-high touch target, announced as a checkbox with its state. |
 | `Chip` | Filter / choice (`selected`, announces it) or input chip (`onRemove` + `removeLabel`). Optional `onLongPress` (chat list filters: edit a custom list). 32 high, 44 touch. |
 | `SegmentedControl` | Two to four equal options for views of the same content. Announced as a radio group. More options: chips or a picker row. |
 | `Banner` | Inline `info` / `warning` / `error` / `success` message with one optional action and a close button. Errors and warnings are announced. Not a toast. |

@@ -5,6 +5,7 @@ namespace App\Exceptions;
 use App\Support\CorrelationId;
 use App\Exceptions\GroupPostException;
 use App\Exceptions\BusinessChatException;
+use App\Exceptions\BusinessPhotoException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -30,6 +31,7 @@ class Handler extends ExceptionHandler
         // A refused call action (lost race, call over) is an answer, not a fault.
         CallException::class,
         BusinessChatException::class,
+        BusinessPhotoException::class,
     ];
 
     protected $dontFlash = [
@@ -70,7 +72,7 @@ class Handler extends ExceptionHandler
             ], $e->status);
         }
 
-        if ($e instanceof BusinessChatException) {
+        if ($e instanceof BusinessChatException || $e instanceof BusinessPhotoException) {
             return response()->json([
                 'code' => $e->errorCode,
                 'message' => $e->getMessage(),

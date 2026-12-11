@@ -9,6 +9,7 @@ import { ApiError, fetchPublicBusiness, type PublicBusinessListing } from '../..
 import { useChat } from '../../chat/ChatContext';
 import { ScreenContainer } from '../../components/app/ScreenContainer';
 import { BusinessCatalogSection } from '../../components/business/BusinessCatalogSection';
+import { BusinessPhotoGallery } from '../../components/business/BusinessPhotoGallery';
 import { SettingsGroup } from '../../components/app/SettingsGroup';
 import { Avatar, Banner, Button, EmptyState, ListRow, ScreenHeader, SkeletonRow } from '../../components/ui';
 import { isolate } from '../../components/ui/structuredCardModel';
@@ -165,6 +166,9 @@ export function BusinessDetailScreen() {
             ) : null}
           </View>
         </View>
+
+        {/* 3-07: gallery photos (the cover is drawn above); nothing when there are none. */}
+        <BusinessPhotoGallery photos={listing.photos} />
 
         {isOwner ? (
           <Banner message={t('business.detail.ownListing')} />

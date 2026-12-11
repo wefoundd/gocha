@@ -55,7 +55,7 @@ All in `config/gocha.php` under `website_reader`.
 | Response size | 2 MB per page, 512 KB for robots.txt, counted after decompression and cut off while streaming (`CappedSink` returns a short write, cURL aborts). A cut-off page is parsed as far as it got and marked `truncated` |
 | Requests per read | 16, counting pages, robots.txt files and every redirect hop |
 | Pages per read | 5: the home page plus up to 4 same-site pages |
-| Content type | `text/html` or `application/xhtml+xml`, checked on the headers before the body is read |
+| Content type | `text/html` or `application/xhtml+xml`, checked on the headers before the body is read. `fetchImage()` (3-07 only) takes `image/jpeg`, `image/png`, `image/webp` or `image/gif` instead (`not_image`), with the caller's own cap |
 | Text | 15,000 characters per page |
 | Images | 40 URLs per read |
 | JSON-LD | 10 blocks per page, 100 KB each, 1,500 values, strings cut at 2,000 characters |
@@ -119,7 +119,7 @@ Kill switch: `GOCHA_WEBSITE_READER_ENABLED`, **off by default** (`config/gocha.p
 
 ## 7. What is not fully protected
 
-- **Image URLs are not address-checked.** They pass the syntax gate only and may point to any public-looking host. 3-07 must download them through `SafeFetcher` (or the same rules), with its own size and type limits. The app should not load them directly from an owner's device without thought either: they are third-party URLs.
+- **Image URLs are not address-checked when stored.** They pass the syntax gate only and may point to any public-looking host. 3-07 downloads the ones an owner picks only through `SafeFetcher::fetchImage` (image types only, own size cap, every SSRF rule and the pin unchanged, Google photo hosts refused on every hop) in a queued job on this queue; see `docs/design/business-photos.md`. The owner's app shows https previews straight from the site on the owner's device only.
 - **Ownership of the website is not verified.** A user can have any public site read, 5 pages at a time, inside the rate limits, and gets its text back.
 - **Text hidden by CSS** stays in the output (section 5).
 - **Pages built by JavaScript** give little or no text; nothing is executed.
