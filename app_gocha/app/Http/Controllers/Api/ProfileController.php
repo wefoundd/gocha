@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Models\UserBlock;
 use App\Rules\SniffedUpload;
 use App\Services\Business\BusinessListingService;
+use App\Services\Business\Extraction\BusinessDraftService;
 use App\Services\Profile\CharacterAvatarService;
 use App\Services\Profile\DiscoverableUserSearch;
 use App\Support\AppLanguage;
@@ -303,6 +304,8 @@ class ProfileController extends Controller
             CatchUpBrief::query()->where('user_id', $user->id)->delete();
             // ...and the transcripts of their voice notes (2-08).
             PurgeSenderTranscripts::dispatch((int) $user->id)->afterCommit();
+            // ...and their AI business drafts and the menu files given for them (3-05).
+            app(BusinessDraftService::class)->purgeForOwner((int) $user->id);
         }
 
         return response()->json([

@@ -294,6 +294,11 @@ export function MyBusinessListingsScreen() {
                     onPress={() => navigation.navigate('BusinessPhotos', { listingId: listing.id })}>
                     <Text style={{ color: theme.colors.primaryText }}>{t('photos.title')}</Text>
                   </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    onPress={() => navigation.navigate('BusinessOrders', { listingId: listing.id })}>
+                    <Text style={{ color: theme.colors.primaryText }}>{t('orders.title')}</Text>
+                  </Pressable>
                   {canNavigate ? (
                     <Pressable onPress={() => openMaps(listing.address!)}>
                       <Text style={{ color: theme.colors.primaryText }}>{t('myListings.navigate')}</Text>

@@ -182,6 +182,27 @@ export function SettingsScreen() {
             }
           />
         ) : null}
+        {user?.profileMode === 'business' && user.activeBusinessListingId ? (
+          <ListRow
+            icon="receipt-outline"
+            title={t('orders.title')}
+            subtitle={
+              user.businessChatName
+                ? t('orders.settingsRowHint').replace('{name}', user.businessChatName)
+                : undefined
+            }
+            chevron
+            onPress={() =>
+              navigation.navigate('BusinessOrders', { listingId: user.activeBusinessListingId as number })
+            }
+          />
+        ) : null}
+        <ListRow
+          icon="bag-handle-outline"
+          title={t('orders.historyTitle')}
+          chevron
+          onPress={() => navigation.navigate('OrderHistory')}
+        />
         <ListRow
           icon="add-circle-outline"
           title={t('settings.listBusiness')}

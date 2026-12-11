@@ -30,6 +30,7 @@ Nothing in this file has been run on the server.
 | `POST /api/verifications/user` | private | SVG accepted, served the same safe way |
 | `POST /api/verifications/business/{id}` | private | already refused (`mimes`) |
 | Chat voice note and document | private | already refused (signature allow-list, no SVG/HTML) |
+| `POST /api/businesses/mine/{id}/ai-draft/uploads` (3-05) | private | already refused (signature and libmagic must agree; photos re-encoded) |
 
 The server itself writes one kind of SVG: the default character avatar
 (`CharacterAvatarService::assignDefault`, `avatars/<id>-<uuid>.svg`). Its content is built

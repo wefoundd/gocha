@@ -190,6 +190,16 @@ class SvgUploadRefusedTest extends TestCase
         $this->assertRefused(fn ($file) => $this->upload($user, "/api/verifications/business/{$listing->id}", ['document' => $file]), 'document');
     }
 
+    public function test_ai_draft_upload_refuses_svg(): void
+    {
+        // 3-05: magic bytes and libmagic must agree; photos are re-encoded; private disk.
+        config(['gocha.business_extraction.enabled' => true]);
+        $owner = User::factory()->aiEnabled()->create();
+        $listing = $this->listing($owner);
+
+        $this->assertRefused(fn ($file) => $this->upload($owner, "/api/businesses/mine/{$listing->id}/ai-draft/uploads", ['file' => $file]), 'file');
+    }
+
     public function test_chat_file_refuses_svg_and_html(): void
     {
         $alice = User::factory()->create();

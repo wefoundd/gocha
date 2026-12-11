@@ -7,7 +7,9 @@ use App\Models\BusinessListing;
 use App\Rules\SniffedUpload;
 use App\Services\Business\BusinessListingService;
 use App\Services\Business\GoogleBusinessImportService;
+use App\Support\BusinessContact;
 use App\Support\BusinessListingStatus;
+use App\Support\OpeningHours;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -331,6 +333,22 @@ class BusinessListingController extends Controller
             'category' => ['nullable', 'string', 'max:80', Rule::in($industries)],
             'description' => ['nullable', 'string', 'max:2000'],
             'address' => ['nullable', 'string', 'max:255'],
+            // 3-05: public contact details and opening hours (App\Support\OpeningHours).
+            'phone' => ['nullable', 'string', 'max:32', function (string $attribute, mixed $value, \Closure $fail) {
+                if ($value !== null && ! BusinessContact::isPhone($value)) {
+                    $fail('Enter a phone number with 6 to 15 digits.');
+                }
+            }],
+            'email' => ['nullable', 'string', 'max:254', function (string $attribute, mixed $value, \Closure $fail) {
+                if ($value !== null && ! BusinessContact::isEmail($value)) {
+                    $fail('Enter a valid email address.');
+                }
+            }],
+            'opening_hours' => ['nullable', 'array', function (string $attribute, mixed $value, \Closure $fail) {
+                if (is_array($value) && ! OpeningHours::allValid($value, (int) config('gocha.business_extraction.max_hours_entries', 21))) {
+                    $fail('Each opening time needs a day (mon to sun) and times as HH:MM, at most 3 a day.');
+                }
+            }],
             'no_physical_address' => ['nullable', 'boolean'],
             'website' => ['nullable', 'string', 'max:255', 'url'],
             'google_business_url' => ['nullable', 'string', 'max:512', 'url'],

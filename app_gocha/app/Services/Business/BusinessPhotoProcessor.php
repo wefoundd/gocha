@@ -17,6 +17,9 @@ use GdImage;
  *  - the JPEG EXIF orientation is applied, then the image is re-encoded with
  *    GD, which writes no metadata: EXIF, GPS, XMP, ICC and comments are all gone;
  *  - the longest side is capped, transparency is flattened onto white.
+ *
+ * Also used for AI draft menu photos (3-05) before they are stored and sent
+ * to OpenAI, with that feature's limits.
  */
 class BusinessPhotoProcessor
 {
@@ -29,13 +32,16 @@ class BusinessPhotoProcessor
     private const ALLOWED_TYPES = [IMAGETYPE_JPEG, IMAGETYPE_PNG, IMAGETYPE_WEBP, IMAGETYPE_GIF];
 
     /**
+     * $limits replace config('gocha.business_photos') keys (3-05 menu uploads use their own).
+     *
+     * @param  array{max_pixels?: int, max_edge?: int, min_edge?: int, jpeg_quality?: int}  $limits
      * @return array{contents: string, width: int, height: int}
      *
      * @throws BusinessPhotoException with code unsupported_image, image_too_large or image_too_small
      */
-    public function process(string $bytes): array
+    public function process(string $bytes, array $limits = []): array
     {
-        $config = (array) config('gocha.business_photos');
+        $config = array_merge((array) config('gocha.business_photos'), $limits);
         $maxPixels = (int) $config['max_pixels'];
         $maxEdge = max(64, (int) $config['max_edge']);
         $minEdge = max(1, (int) $config['min_edge']);
