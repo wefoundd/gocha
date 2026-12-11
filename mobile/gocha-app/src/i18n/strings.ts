@@ -1,6 +1,8 @@
 import { DEFAULT_LANGUAGE, type AppLanguageCode } from './languages';
+import { settingsString, type SettingsStringKey } from './settingsStrings';
 
 export type StringKey =
+  | SettingsStringKey
   | 'tabs.chats'
   | 'tabs.catchUp'
   | 'tabs.discover'
@@ -147,7 +149,8 @@ export type StringKey =
   | 'calls.openChat'
   | 'calls.groupCall';
 
-type Dictionary = Record<StringKey, string>;
+// Settings, profile and status words live in settingsStrings.ts (2-03 batch A).
+type Dictionary = Record<Exclude<StringKey, SettingsStringKey>, string>;
 
 const en: Dictionary = {
   'tabs.chats': 'Chats',
@@ -1111,8 +1114,13 @@ const DICTIONARIES: Partial<Record<AppLanguageCode, Dictionary>> = {
 };
 
 export function translate(language: string, key: StringKey): string {
+  const settings = settingsString(language, key);
+  if (settings !== null) {
+    return settings;
+  }
+  const coreKey = key as Exclude<StringKey, SettingsStringKey>;
   const dict = DICTIONARIES[language as AppLanguageCode] ?? en;
-  return dict[key] ?? en[key] ?? key;
+  return dict[coreKey] ?? en[coreKey] ?? key;
 }
 
 export { DEFAULT_LANGUAGE };

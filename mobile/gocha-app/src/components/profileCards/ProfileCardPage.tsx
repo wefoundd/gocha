@@ -3,7 +3,9 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 
 import type { ProfileCardBody, ProfileCardType } from '../../api/client';
 import { BrandLogo } from '../brand/BrandLogo';
-import { CtaButton } from '../brand/CtaButton';
+import { Button } from '../ui/Button';
+import { useLanguage } from '../../i18n/LanguageContext';
+import type { StringKey } from '../../i18n/strings';
 import { profileCardIcon } from '../../profileCards/profileCardMeta';
 import { useGochaTheme } from '../../theme';
 
@@ -22,6 +24,68 @@ type Props = {
   onLogoPress?: () => void;
 };
 
+const DETAIL_FIELDS: { key: keyof ProfileCardBody; label: StringKey }[] = [
+  { key: 'company', label: 'editCard.company' },
+  { key: 'role', label: 'editCard.role' },
+  { key: 'location', label: 'editCard.location' },
+  { key: 'lookingFor', label: 'editCard.lookingFor' },
+  { key: 'skills', label: 'editCard.skills' },
+  { key: 'interests', label: 'editCard.interests' },
+  { key: 'website', label: 'editCard.website' },
+  { key: 'about', label: 'editCard.about' },
+  { key: 'details', label: 'editCard.details' },
+];
+
+/** Labelled values of a profile card on one surface; empty fields are skipped. */
+export function ProfileCardDetails({ body }: { body: ProfileCardBody }) {
+  const { theme } = useGochaTheme();
+  const { t } = useLanguage();
+  const { colors, spacing, radii } = theme;
+  const rows = DETAIL_FIELDS.filter((field) => Boolean(body[field.key]));
+  if (rows.length === 0) {
+    return null;
+  }
+  const font = { fontFamily: theme.typography.sans };
+
+  return (
+    <View
+      style={[
+        styles.sheet,
+        { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: radii.card },
+      ]}>
+      {rows.map((field, index) => (
+        <View
+          key={field.key}
+          style={{
+            paddingHorizontal: spacing.lg,
+            paddingVertical: spacing.md,
+            gap: spacing.xs,
+            borderBottomColor: colors.border,
+            borderBottomWidth: index < rows.length - 1 ? StyleSheet.hairlineWidth : 0,
+          }}>
+          <Text style={[theme.text.caption, font, { color: colors.textSecondary }]}>{t(field.label)}</Text>
+          <Text style={[theme.text.body, font, { color: colors.text }]}>{body[field.key]}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** Profile photo, or the card type's icon on a tinted circle. */
+export function ProfileCardPhoto({ photoUrl, type }: { photoUrl?: string | null; type: ProfileCardType }) {
+  const { theme } = useGochaTheme();
+  const size = theme.sizes.avatarLg * 2;
+  const box = { width: size, height: size, borderRadius: size / 2 };
+  if (photoUrl) {
+    return <Image source={{ uri: photoUrl }} style={[box, styles.center]} />;
+  }
+  return (
+    <View style={[box, styles.center, { backgroundColor: theme.colors.primarySoft }]}>
+      <Ionicons name={profileCardIcon(type)} size={theme.sizes.avatarMd} color={theme.colors.primaryText} />
+    </View>
+  );
+}
+
 export function ProfileCardPage({
   displayName,
   title,
@@ -37,152 +101,58 @@ export function ProfileCardPage({
   onLogoPress,
 }: Props) {
   const { theme } = useGochaTheme();
+  const { colors, spacing } = theme;
+  const font = { fontFamily: theme.typography.sans };
+  const logo = <BrandLogo size={theme.sizes.avatarLg} />;
 
   return (
-    <View style={styles.page}>
-      {onLogoPress ? (
-        Platform.OS === 'web' ? (
-          <button
-            type="button"
-            onClick={onLogoPress}
-            aria-label="Gocha"
-            style={{
-              background: 'transparent',
-              border: 0,
-              padding: 0,
-              cursor: 'pointer',
-              alignSelf: 'center',
-            }}>
-            <BrandLogo size={56} />
-          </button>
+    <View style={[styles.page, { gap: spacing.sm, paddingBottom: spacing.xl }]}>
+      <View style={[styles.center, { marginBottom: spacing.lg }]}>
+        {onLogoPress ? (
+          Platform.OS === 'web' ? (
+            <button
+              type="button"
+              onClick={onLogoPress}
+              aria-label="Gocha"
+              style={{ background: 'transparent', border: 0, padding: 0, cursor: 'pointer' }}>
+              {logo}
+            </button>
+          ) : (
+            <Pressable onPress={onLogoPress} accessibilityRole="button" accessibilityLabel="Gocha">
+              {logo}
+            </Pressable>
+          )
         ) : (
-          <Pressable onPress={onLogoPress} accessibilityRole="button" style={styles.logoBtn}>
-            <BrandLogo size={56} />
-          </Pressable>
-        )
-      ) : (
-        <View style={styles.logoBtn}>
-          <BrandLogo size={56} />
-        </View>
-      )}
+          logo
+        )}
+      </View>
 
-      {photoUrl ? (
-        <Image source={{ uri: photoUrl }} style={styles.photo} />
-      ) : (
-        <View style={[styles.photo, styles.photoFallback, { backgroundColor: theme.colors.muted }]}>
-          <Ionicons name={profileCardIcon(type)} size={40} color={theme.colors.primary} />
-        </View>
-      )}
+      <View style={styles.center}>
+        <ProfileCardPhoto photoUrl={photoUrl} type={type} />
+      </View>
 
       <Text
-        style={{
-          color: theme.colors.cardForeground,
-          fontFamily: theme.typography.serif,
-          fontSize: 32,
-          textAlign: 'center',
-          marginTop: 16,
-        }}>
+        accessibilityRole="header"
+        style={[theme.text.largeTitle, font, styles.centerText, { color: colors.text, marginTop: spacing.sm }]}>
         {displayName}
       </Text>
-      <Text
-        style={{
-          color: theme.colors.primary,
-          fontFamily: theme.typography.sans,
-          fontSize: 15,
-          textAlign: 'center',
-          marginTop: 6,
-          letterSpacing: 1,
-          textTransform: 'uppercase',
-        }}>
-        {title}
-      </Text>
+      <Text style={[theme.text.label, font, styles.centerText, { color: colors.primaryText }]}>{title}</Text>
       {headline ? (
-        <Text
-          style={{
-            color: theme.colors.mutedForeground,
-            fontFamily: theme.typography.sans,
-            fontSize: 16,
-            textAlign: 'center',
-            marginTop: 10,
-            lineHeight: 22,
-          }}>
+        <Text style={[theme.text.body, font, styles.centerText, { color: colors.textSecondary }]}>
           {headline}
         </Text>
       ) : null}
 
-      <View
-        style={[
-          styles.sheet,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.card,
-          },
-        ]}>
-        <DetailRow label="Company" value={body.company} />
-        <DetailRow label="Role" value={body.role} />
-        <DetailRow label="Location" value={body.location} />
-        <DetailRow label="Looking for" value={body.lookingFor} />
-        <DetailRow label="Skills" value={body.skills} />
-        <DetailRow label="Interests" value={body.interests} />
-        <DetailRow label="Website" value={body.website} />
-        <DetailRow label="About" value={body.about} />
-        <DetailRow label="Details" value={body.details} />
+      <View style={{ marginTop: spacing.lg }}>
+        <ProfileCardDetails body={body} />
       </View>
 
-      <View style={styles.actions}>
-        <CtaButton label={primaryLabel} loading={primaryLoading} onPress={onPrimary} />
+      <View style={{ marginTop: spacing.xl, gap: spacing.md }}>
+        <Button label={primaryLabel} loading={primaryLoading} fullWidth onPress={onPrimary} />
         {secondaryLabel && onSecondary ? (
-          Platform.OS === 'web' ? (
-            <button
-              type="button"
-              onClick={onSecondary}
-              style={{
-                marginTop: 12,
-                background: 'transparent',
-                border: `1px solid ${theme.colors.border}`,
-                borderRadius: 10,
-                paddingTop: 12,
-                paddingBottom: 12,
-                color: theme.colors.cardForeground,
-                fontSize: 15,
-                cursor: 'pointer',
-                width: '100%',
-              }}>
-              {secondaryLabel}
-            </button>
-          ) : (
-            <Pressable
-              onPress={onSecondary}
-              style={[styles.secondary, { borderColor: theme.colors.border }]}>
-              <Text style={{ color: theme.colors.cardForeground, fontSize: 15, textAlign: 'center' }}>
-                {secondaryLabel}
-              </Text>
-            </Pressable>
-          )
+          <Button label={secondaryLabel} variant="secondary" fullWidth onPress={onSecondary} />
         ) : null}
       </View>
-    </View>
-  );
-}
-
-function DetailRow({ label, value }: { label: string; value?: string }) {
-  const { theme } = useGochaTheme();
-  if (!value) return null;
-  return (
-    <View style={[styles.row, { borderColor: theme.colors.border }]}>
-      <Text
-        style={{
-          color: theme.colors.mutedForeground,
-          fontSize: 11,
-          letterSpacing: 0.8,
-          textTransform: 'uppercase',
-        }}>
-        {label}
-      </Text>
-      <Text style={{ color: theme.colors.cardForeground, fontSize: 16, marginTop: 4, lineHeight: 22 }}>
-        {value}
-      </Text>
     </View>
   );
 }
@@ -192,39 +162,16 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 440,
     alignSelf: 'center',
-    paddingBottom: 24,
   },
-  logoBtn: {
-    alignSelf: 'center',
-    marginBottom: 20,
-  },
-  photo: {
-    width: 132,
-    height: 132,
-    borderRadius: 66,
-    alignSelf: 'center',
-  },
-  photoFallback: {
+  center: {
     alignItems: 'center',
     justifyContent: 'center',
   },
+  centerText: {
+    textAlign: 'center',
+  },
   sheet: {
-    marginTop: 24,
-    borderWidth: 1,
-    paddingHorizontal: 18,
-    paddingVertical: 4,
-  },
-  row: {
-    paddingVertical: 14,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  actions: {
-    marginTop: 24,
-  },
-  secondary: {
-    marginTop: 12,
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingVertical: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: 'hidden',
   },
 });

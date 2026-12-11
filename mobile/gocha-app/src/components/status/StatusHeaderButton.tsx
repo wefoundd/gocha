@@ -1,4 +1,5 @@
-import { Pressable, Text, StyleSheet } from 'react-native';
+import { Pressable, StyleSheet } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 import type { StatusAuthorRecord } from '../../api/client';
 import { ProfileAvatar } from '../app/ProfileAvatar';
@@ -14,6 +15,7 @@ type Props = {
 };
 
 const SIZE = 36;
+const ADD = 16;
 
 export function StatusHeaderButton({ mine, onOpenMine, onAdd }: Props) {
   const { theme } = useGochaTheme();
@@ -39,11 +41,11 @@ export function StatusHeaderButton({ mine, onOpenMine, onAdd }: Props) {
           event.stopPropagation?.();
           onAdd();
         }}
-        hitSlop={8}
+        hitSlop={(theme.sizes.touch - ADD) / 2}
         accessibilityRole="button"
         accessibilityLabel={t('status.add')}
-        style={[styles.add, { backgroundColor: theme.colors.primary }]}>
-        <Text style={{ color: theme.colors.primaryForeground, fontSize: 13, lineHeight: 14 }}>+</Text>
+        style={[styles.add, { backgroundColor: theme.colors.primary, borderColor: theme.colors.background }]}>
+        <Ionicons name="add" size={ADD - 4} color={theme.colors.onPrimary} />
       </Pressable>
     </Pressable>
   );
@@ -56,11 +58,12 @@ const styles = StyleSheet.create({
   },
   add: {
     position: 'absolute',
-    right: -2,
+    end: -2,
     bottom: -2,
-    width: 16,
-    height: 16,
-    borderRadius: 8,
+    width: ADD,
+    height: ADD,
+    borderRadius: ADD / 2,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },

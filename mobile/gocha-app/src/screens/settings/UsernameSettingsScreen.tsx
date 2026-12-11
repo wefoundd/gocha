@@ -1,18 +1,20 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View, StyleSheet } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import { View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
-import { CtaButton } from '../../components/brand';
+import { SettingsPage } from '../../components/app';
+import { Banner, Button, TextField } from '../../components/ui';
 import { ApiError, updateUsername } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
+import { useLanguage } from '../../i18n/LanguageContext';
 import type { SettingsStackParamList } from '../../navigation/types';
 import { useGochaTheme } from '../../theme';
 
 export function UsernameSettingsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<SettingsStackParamList>>();
   const { theme } = useGochaTheme();
+  const { t } = useLanguage();
   const { user, refresh } = useAuth();
   const [username, setUsername] = useState(user?.username ?? '');
   const [loading, setLoading] = useState(false);
@@ -22,11 +24,11 @@ export function UsernameSettingsScreen() {
   async function save() {
     const value = username.trim().toLowerCase();
     if (value.length < 3) {
-      setError('Username must be at least 3 characters.');
+      setError(t('username.tooShort'));
       return;
     }
     if (!/^[a-z0-9_]+$/.test(value)) {
-      setError('Use lowercase letters, numbers, and underscores only.');
+      setError(t('username.invalid'));
       return;
     }
     setLoading(true);
@@ -35,63 +37,35 @@ export function UsernameSettingsScreen() {
     try {
       await updateUsername(value);
       await refresh();
-      setMessage('Username saved. Others can tag you with @' + value);
+      setMessage(t('username.saved').replace('{username}', value));
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Could not save username.');
+      setError(err instanceof ApiError ? err.message : t('username.saveFailed'));
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>Settings</Text>
-      </Pressable>
-
-      <Text style={[styles.title, { color: theme.colors.cardForeground, fontFamily: theme.typography.serif }]}>
-        Username
-      </Text>
-      <Text style={{ color: theme.colors.mutedForeground, marginBottom: 16 }}>
-        Your unique handle for tags and search, like WhatsApp. Must be unique across Gocha.
-      </Text>
-
-      <View style={[styles.atRow, { borderColor: theme.colors.border }]}>
-        <Text style={{ color: theme.colors.mutedForeground, fontSize: 17 }}>@</Text>
-        <TextInput
+    <SettingsPage
+      title={t('settings.username')}
+      intro={t('username.intro')}
+      onBack={() => navigation.goBack()}
+      keyboard>
+      <View style={{ gap: theme.spacing.lg }}>
+        <TextField
+          label={t('settings.username')}
           value={username}
           onChangeText={(text) => setUsername(text.toLowerCase())}
           autoCapitalize="none"
           autoCorrect={false}
-          placeholder="username"
-          placeholderTextColor={theme.colors.mutedForeground}
-          style={{ flex: 1, color: theme.colors.cardForeground, fontSize: 17 }}
+          placeholder={t('username.placeholder')}
+          // "@" before the handle, as in a mention.
+          icon="at"
+          error={error ?? undefined}
         />
+        {message ? <Banner tone="success" message={message} /> : null}
+        <Button label={t('username.save')} loading={loading} fullWidth onPress={() => void save()} />
       </View>
-
-      {error ? <Text style={{ color: theme.colors.destructive, marginTop: 8 }}>{error}</Text> : null}
-      {message ? <Text style={{ color: theme.colors.primary, marginTop: 8 }}>{message}</Text> : null}
-      <View style={{ marginTop: 16 }}>
-        <CtaButton label="Save username" loading={loading} onPress={save} />
-      </View>
-    </ScrollView>
+    </SettingsPage>
   );
 }
-
-const styles = StyleSheet.create({
-  content: { padding: 16, paddingBottom: 40 },
-  back: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 12 },
-  title: { fontSize: 28, marginBottom: 8 },
-  atRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-});

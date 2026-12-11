@@ -1,42 +1,62 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View, StyleSheet } from 'react-native';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-import Ionicons from '@expo/vector-icons/Ionicons';
 
-import { CtaButton } from '../../components/brand';
-import { SettingsToggleRow } from '../../components/app';
+import { SettingsGroup, SettingsPage } from '../../components/app';
+import { Button, ListRow, Sheet, Switch, TextField } from '../../components/ui';
 import { useChat } from '../../chat/ChatContext';
+import type { StringKey } from '../../i18n/strings';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
+import { LABEL_SWATCHES } from '../../theme/palette';
 
-const LABEL_COLORS = ['#1B00D8', '#00b8ff', '#ff0055', '#00ff9f', '#f7ff00', '#ff8800', '#9b59b6'];
+const LABEL_COLORS = LABEL_SWATCHES;
+const SWATCH = 28;
+
+const SWIPE_LABELS: Record<string, StringKey> = {
+  pin: 'swipe.pin',
+  read: 'swipe.read',
+  archive: 'swipe.archive',
+  mute: 'swipe.mute',
+  delete: 'swipe.delete',
+};
 
 function LabelColorPicker({
-  colors,
   selected,
   onSelect,
 }: {
-  colors: string[];
   selected: string;
   onSelect: (color: string) => void;
 }) {
   const { theme } = useGochaTheme();
+  const { t } = useLanguage();
+  const slop = (theme.sizes.touch - SWATCH) / 2;
 
   return (
-    <View style={styles.colorRow}>
-      {colors.map((color) => (
-        <Pressable
-          key={color}
-          onPress={() => onSelect(color)}
-          style={[
-            styles.colorSwatch,
-            { backgroundColor: color },
-            selected === color && {
-              borderColor: theme.colors.primary,
-              borderWidth: 2,
-            },
-          ]}
-        />
-      ))}
+    <View
+      accessibilityRole="radiogroup"
+      accessibilityLabel={t('labels.colour')}
+      style={[styles.colorRow, { gap: theme.spacing.lg, paddingVertical: theme.spacing.sm }]}>
+      {LABEL_COLORS.map((color, index) => {
+        const active = selected === color;
+        return (
+          <Pressable
+            key={color}
+            onPress={() => onSelect(color)}
+            hitSlop={slop}
+            accessibilityRole="radio"
+            accessibilityState={{ selected: active }}
+            accessibilityLabel={`${t('labels.colour')} ${index + 1}`}
+            style={[
+              styles.swatch,
+              {
+                backgroundColor: color,
+                borderColor: active ? theme.colors.text : 'transparent',
+              },
+            ]}
+          />
+        );
+      })}
     </View>
   );
 }
@@ -44,6 +64,7 @@ function LabelColorPicker({
 export function ChatLabelsSettingsScreen() {
   const navigation = useNavigation();
   const { theme } = useGochaTheme();
+  const { t } = useLanguage();
   const {
     labels,
     preferences,
@@ -66,6 +87,10 @@ export function ChatLabelsSettingsScreen() {
   const [swipePicker, setSwipePicker] = useState<'right' | 'left' | null>(null);
 
   const swipeActions = ['pin', 'read', 'archive', 'mute', 'delete'] as const;
+  const swipeLabel = (action: string) => (SWIPE_LABELS[action] ? t(SWIPE_LABELS[action]) : action);
+  const pinState = (set: boolean) => t(set ? 'pins.set' : 'pins.notSet');
+  const { spacing } = theme;
+  const block = { gap: spacing.md, padding: spacing.lg };
 
   function startEditing(labelId: string) {
     const label = labels.find((item) => item.id === labelId);
@@ -87,296 +112,189 @@ export function ChatLabelsSettingsScreen() {
     cancelEditing();
   }
 
-  return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={26} color={theme.colors.primary} />
-      </Pressable>
-      <Text
-        style={{
-          color: theme.colors.cardForeground,
-          fontFamily: theme.typography.serif,
-          fontSize: 26,
-          marginBottom: 16,
-        }}>
-        Chat labels & gestures
-      </Text>
+  const dot = (color: string) => (
+    <View style={[styles.dot, { backgroundColor: color, borderRadius: theme.radii.pill }]} />
+  );
 
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.card,
-          },
-        ]}>
-        <SettingsToggleRow
+  return (
+    <SettingsPage title={t('labels.title')} onBack={() => navigation.goBack()} keyboard>
+      <SettingsGroup>
+        <ListRow
           icon="pricetag-outline"
-          label="Enable custom labels"
-          value={preferences.labelsEnabled}
-          onValueChange={setLabelsEnabled}
+          title={t('labels.enable')}
+          divider={false}
+          right={
+            <Switch
+              value={preferences.labelsEnabled}
+              onValueChange={setLabelsEnabled}
+              accessibilityLabel={t('labels.enable')}
+            />
+          }
         />
-      </View>
+      </SettingsGroup>
 
       {preferences.labelsEnabled ? (
-        <>
-          {labels.map((label) => (
-            <View
-              key={label.id}
-              style={[
-                styles.labelCard,
-                {
-                  backgroundColor: theme.colors.card,
-                  borderColor: theme.colors.border,
-                  borderRadius: theme.radii.card,
-                },
-              ]}>
-              {editingId === label.id ? (
-                <>
-                  <TextInput
-                    value={editName}
-                    onChangeText={setEditName}
-                    placeholder="Label name"
-                    placeholderTextColor={theme.colors.mutedForeground}
-                    style={[
-                      styles.input,
-                      {
-                        backgroundColor: theme.colors.background,
-                        borderColor: theme.colors.border,
-                        color: theme.colors.cardForeground,
-                        borderRadius: theme.radii.card,
-                      },
-                    ]}
-                  />
-                  <LabelColorPicker colors={LABEL_COLORS} selected={editColor} onSelect={setEditColor} />
-                  <View style={styles.editActions}>
-                    <Pressable onPress={cancelEditing}>
-                      <Text style={{ color: theme.colors.mutedForeground }}>Cancel</Text>
-                    </Pressable>
-                    <Pressable onPress={saveEditing}>
-                      <Text style={{ color: theme.colors.primary, fontWeight: '600' }}>Save</Text>
-                    </Pressable>
-                  </View>
-                </>
-              ) : (
-                <View style={styles.labelRow}>
-                  <View
-                    style={[
-                      styles.dot,
-                      { backgroundColor: label.color, borderRadius: theme.radii.pill },
-                    ]}
-                  />
-                  <Text style={{ color: theme.colors.cardForeground, flex: 1 }}>{label.name}</Text>
-                  <Pressable onPress={() => startEditing(label.id)} style={styles.actionButton}>
-                    <Text style={{ color: theme.colors.primary }}>Edit</Text>
-                  </Pressable>
-                  <Pressable onPress={() => deleteLabel(label.id)} style={styles.actionButton}>
-                    <Text style={{ color: theme.colors.destructive }}>Delete</Text>
-                  </Pressable>
+        <SettingsGroup title={t('labels.section')}>
+          {labels.map((label) =>
+            editingId === label.id ? (
+              <View key={label.id} style={[block, styles.divider, { borderBottomColor: theme.colors.border }]}>
+                <TextField
+                  label={t('labels.name')}
+                  value={editName}
+                  onChangeText={setEditName}
+                  placeholder={t('labels.name')}
+                />
+                <LabelColorPicker selected={editColor} onSelect={setEditColor} />
+                <View style={[styles.actions, { gap: spacing.sm }]}>
+                  <Button label={t('common.cancel')} variant="ghost" size="small" onPress={cancelEditing} />
+                  <Button label={t('common.save')} size="small" onPress={saveEditing} />
                 </View>
-              )}
-            </View>
-          ))}
-          <TextInput
-            value={newName}
-            onChangeText={setNewName}
-            placeholder="New label name"
-            placeholderTextColor={theme.colors.mutedForeground}
-            style={[
-              styles.input,
-              {
-                backgroundColor: theme.colors.card,
-                borderColor: theme.colors.border,
-                color: theme.colors.cardForeground,
-                borderRadius: theme.radii.card,
-              },
-            ]}
+              </View>
+            ) : (
+              <ListRow
+                key={label.id}
+                title={label.name}
+                left={dot(label.color)}
+                right={
+                  <View style={[styles.actions, { gap: spacing.xs }]}>
+                    <Button
+                      label={t('common.edit')}
+                      variant="ghost"
+                      size="small"
+                      accessibilityLabel={`${t('common.edit')} ${label.name}`}
+                      onPress={() => startEditing(label.id)}
+                    />
+                    <Button
+                      label={t('common.delete')}
+                      variant="ghost"
+                      size="small"
+                      accessibilityLabel={`${t('common.delete')} ${label.name}`}
+                      onPress={() => deleteLabel(label.id)}
+                    />
+                  </View>
+                }
+              />
+            ),
+          )}
+          <View style={block}>
+            <TextField
+              label={t('labels.new')}
+              value={newName}
+              onChangeText={setNewName}
+              placeholder={t('labels.name')}
+            />
+            <LabelColorPicker selected={newColor} onSelect={setNewColor} />
+            <Button
+              label={t('labels.add')}
+              icon="add"
+              variant="secondary"
+              fullWidth
+              onPress={() => {
+                if (!newName.trim()) return;
+                createLabel(newName.trim(), newColor);
+                setNewName('');
+                setNewColor(LABEL_COLORS[(labels.length + 1) % LABEL_COLORS.length]);
+              }}
+            />
+          </View>
+        </SettingsGroup>
+      ) : null}
+
+      <SettingsGroup title={t('pins.section')}>
+        <View style={[block, styles.divider, { borderBottomColor: theme.colors.border }]}>
+          <TextField
+            label={`${t('pins.hidden')} · ${pinState(Boolean(preferences.hiddenChatsPin))}`}
+            value={hiddenPin}
+            onChangeText={setHiddenPin}
+            secureTextEntry
+            keyboardType="number-pad"
+            maxLength={6}
+            placeholder={t('pins.newHidden')}
           />
-          <LabelColorPicker colors={LABEL_COLORS} selected={newColor} onSelect={setNewColor} />
-          <CtaButton
-            label="Add label"
+          <Button
+            label={t('pins.saveHidden')}
+            variant="secondary"
+            fullWidth
             onPress={() => {
-              if (!newName.trim()) return;
-              createLabel(newName.trim(), newColor);
-              setNewName('');
-              setNewColor(LABEL_COLORS[(labels.length + 1) % LABEL_COLORS.length]);
+              if (hiddenPin.length >= 4) {
+                setHiddenChatsPin(hiddenPin);
+                setHiddenPin('');
+              }
             }}
           />
-        </>
-      ) : null}
-
-      <Text style={[styles.section, { color: theme.colors.mutedForeground }]}>
-        Security PINs
-      </Text>
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.card,
-          },
-        ]}>
-        <Text style={{ color: theme.colors.mutedForeground, marginBottom: 8, fontSize: 13 }}>
-          Hidden chats PIN {preferences.hiddenChatsPin ? '(set)' : '(not set)'}
-        </Text>
-        <TextInput
-          value={hiddenPin}
-          onChangeText={setHiddenPin}
-          secureTextEntry
-          keyboardType="number-pad"
-          maxLength={6}
-          placeholder="New hidden chats PIN"
-          placeholderTextColor={theme.colors.mutedForeground}
-          style={[
-            styles.input,
-            {
-              backgroundColor: theme.colors.background,
-              borderColor: theme.colors.border,
-              color: theme.colors.cardForeground,
-              borderRadius: theme.radii.card,
-            },
-          ]}
-        />
-        <Pressable
-          onPress={() => {
-            if (hiddenPin.length >= 4) {
-              setHiddenChatsPin(hiddenPin);
-              setHiddenPin('');
-            }
-          }}>
-          <Text style={{ color: theme.colors.primary }}>Save hidden chats PIN</Text>
-        </Pressable>
-        <Text
-          style={{
-            color: theme.colors.mutedForeground,
-            marginTop: 16,
-            marginBottom: 8,
-            fontSize: 13,
-          }}>
-          Chat lock PIN {preferences.chatLockPin ? '(set)' : '(not set)'}
-        </Text>
-        <TextInput
-          value={lockPin}
-          onChangeText={setLockPin}
-          secureTextEntry
-          keyboardType="number-pad"
-          maxLength={6}
-          placeholder="New chat lock PIN"
-          placeholderTextColor={theme.colors.mutedForeground}
-          style={[
-            styles.input,
-            {
-              backgroundColor: theme.colors.background,
-              borderColor: theme.colors.border,
-              color: theme.colors.cardForeground,
-              borderRadius: theme.radii.card,
-            },
-          ]}
-        />
-        <Pressable
-          onPress={() => {
-            if (lockPin.length >= 4) {
-              setChatLockPin(lockPin);
-              setLockPin('');
-            }
-          }}>
-          <Text style={{ color: theme.colors.primary }}>Save chat lock PIN</Text>
-        </Pressable>
-      </View>
-
-      <Text style={[styles.section, { color: theme.colors.mutedForeground }]}>
-        Swipe gestures
-      </Text>
-      <View style={styles.gestureRow}>
-        <Pressable onPress={() => setSwipePicker('right')}>
-          <Text style={{ color: theme.colors.primary }}>Right: {preferences.swipeRight}</Text>
-        </Pressable>
-        <Pressable onPress={() => setSwipePicker('left')}>
-          <Text style={{ color: theme.colors.primary }}>Left: {preferences.swipeLeft}</Text>
-        </Pressable>
-      </View>
-
-      {swipePicker ? (
-        <View
-          style={[
-            styles.card,
-            {
-              backgroundColor: theme.colors.card,
-              borderColor: theme.colors.border,
-              borderRadius: theme.radii.card,
-            },
-          ]}>
-          {swipeActions.map((action) => (
-            <Pressable
-              key={action}
-              onPress={() => {
-                if (swipePicker === 'right') {
-                  setSwipeRight(action);
-                } else {
-                  setSwipeLeft(action);
-                }
-                setSwipePicker(null);
-              }}
-              style={{ paddingVertical: 10 }}>
-              <Text style={{ color: theme.colors.cardForeground }}>{action}</Text>
-            </Pressable>
-          ))}
-          <Pressable onPress={() => setSwipePicker(null)}>
-            <Text style={{ color: theme.colors.mutedForeground }}>Cancel</Text>
-          </Pressable>
         </View>
-      ) : null}
-    </ScrollView>
+        <View style={block}>
+          <TextField
+            label={`${t('pins.lock')} · ${pinState(Boolean(preferences.chatLockPin))}`}
+            value={lockPin}
+            onChangeText={setLockPin}
+            secureTextEntry
+            keyboardType="number-pad"
+            maxLength={6}
+            placeholder={t('pins.newLock')}
+          />
+          <Button
+            label={t('pins.saveLock')}
+            variant="secondary"
+            fullWidth
+            onPress={() => {
+              if (lockPin.length >= 4) {
+                setChatLockPin(lockPin);
+                setLockPin('');
+              }
+            }}
+          />
+        </View>
+      </SettingsGroup>
+
+      <SettingsGroup title={t('swipe.section')}>
+        <ListRow
+          icon="arrow-forward-outline"
+          title={t('swipe.right')}
+          value={swipeLabel(preferences.swipeRight)}
+          chevron
+          onPress={() => setSwipePicker('right')}
+        />
+        <ListRow
+          icon="arrow-back-outline"
+          title={t('swipe.left')}
+          value={swipeLabel(preferences.swipeLeft)}
+          chevron
+          divider={false}
+          onPress={() => setSwipePicker('left')}
+        />
+      </SettingsGroup>
+
+      <Sheet
+        visible={swipePicker !== null}
+        onClose={() => setSwipePicker(null)}
+        closeLabel={t('common.cancel')}
+        title={swipePicker === 'left' ? t('swipe.left') : t('swipe.right')}
+        padded={false}>
+        {swipeActions.map((action, index) => (
+          <ListRow
+            key={action}
+            title={swipeLabel(action)}
+            divider={index < swipeActions.length - 1}
+            onPress={() => {
+              if (swipePicker === 'right') {
+                setSwipeRight(action);
+              } else {
+                setSwipeLeft(action);
+              }
+              setSwipePicker(null);
+            }}
+          />
+        ))}
+      </Sheet>
+    </SettingsPage>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { padding: 16, paddingBottom: 32 },
-  back: { marginBottom: 8 },
-  card: { borderWidth: 1, paddingHorizontal: 12, marginBottom: 16 },
-  labelCard: {
-    borderWidth: 1,
-    padding: 12,
-    marginBottom: 10,
-    gap: 10,
-  },
-  labelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
   dot: { width: 12, height: 12 },
-  input: { borderWidth: 1, padding: 12, marginBottom: 4 },
-  colorRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 10,
-    marginBottom: 12,
-  },
-  colorSwatch: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    borderWidth: 2,
-    borderColor: 'transparent',
-  },
-  editActions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 16,
-  },
-  actionButton: {
-    paddingHorizontal: 4,
-  },
-  section: {
-    marginTop: 20,
-    marginBottom: 8,
-    fontSize: 12,
-    textTransform: 'uppercase',
-  },
-  gestureRow: { flexDirection: 'row', gap: 16 },
+  colorRow: { flexDirection: 'row', flexWrap: 'wrap' },
+  swatch: { width: SWATCH, height: SWATCH, borderRadius: SWATCH / 2, borderWidth: 2 },
+  actions: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
+  divider: { borderBottomWidth: StyleSheet.hairlineWidth },
 });

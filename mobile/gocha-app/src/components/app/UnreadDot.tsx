@@ -6,9 +6,16 @@ import { UNREAD_DOT_BORDER_WIDTH, UNREAD_DOT_SIZE } from './unreadDotSize';
 export { UNREAD_DOT_BORDER_WIDTH, UNREAD_DOT_SIZE } from './unreadDotSize';
 
 type Props = {
+  /** Ring colour: the surface the dot sits on, so it cuts out of an avatar. */
   borderColor?: string;
 };
 
+/**
+ * Unread marker on the account logo and account switcher. Same fill as the
+ * design-system `Badge` dot (`colors.badge`); it keeps its own view only for
+ * the ring that separates it from the avatar under it. Use `Badge dot`
+ * anywhere a ring is not needed.
+ */
 export function UnreadDot({ borderColor }: Props) {
   const { theme } = useGochaTheme();
 
@@ -17,8 +24,8 @@ export function UnreadDot({ borderColor }: Props) {
       style={[
         styles.dot,
         {
-          backgroundColor: theme.colors.accent,
-          borderColor: borderColor ?? theme.colors.card,
+          backgroundColor: theme.colors.badge,
+          borderColor: borderColor ?? theme.colors.surface,
         },
       ]}
     />

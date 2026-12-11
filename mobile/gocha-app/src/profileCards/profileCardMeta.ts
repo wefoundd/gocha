@@ -53,3 +53,43 @@ export function cardActionLabel(card: ProfileCardSummary): string | null {
   }
   return null;
 }
+
+/** Translation keys for the labels above (the English helpers stay for tests and fallbacks). */
+export function profileCardTypeKeys(type: ProfileCardType): {
+  label: 'profileCards.typeProfessional' | 'profileCards.typeMatch' | 'profileCards.typeCustom';
+  description:
+    | 'profileCards.typeProfessionalHint'
+    | 'profileCards.typeMatchHint'
+    | 'profileCards.typeCustomHint';
+} {
+  switch (type) {
+    case 'professional':
+      return { label: 'profileCards.typeProfessional', description: 'profileCards.typeProfessionalHint' };
+    case 'match':
+      return { label: 'profileCards.typeMatch', description: 'profileCards.typeMatchHint' };
+    default:
+      return { label: 'profileCards.typeCustom', description: 'profileCards.typeCustomHint' };
+  }
+}
+
+export function visibilityLabelKey(
+  visibility: ProfileCardVisibility,
+): 'profileCards.publicProfile' | 'profileCards.privateProfile' {
+  return visibility === 'public' ? 'profileCards.publicProfile' : 'profileCards.privateProfile';
+}
+
+/** Same decision as `cardActionLabel`, as a translation key. */
+export function cardActionKey(
+  card: ProfileCardSummary,
+): 'profileCards.view' | 'profileCards.requestPending' | 'profileCards.requestAccess' | null {
+  switch (cardActionLabel(card)) {
+    case 'View':
+      return 'profileCards.view';
+    case 'Request pending':
+      return 'profileCards.requestPending';
+    case 'Request access':
+      return 'profileCards.requestAccess';
+    default:
+      return null;
+  }
+}
