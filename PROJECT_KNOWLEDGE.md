@@ -2,9 +2,9 @@
 
 Read this before changing code. It describes how the project is built today, the conventions to follow, and the traps that cause regressions.
 
-Snapshot: 2026-12-10, integration branch `phase/1a` (Phase 1A tasks merged, not yet released or deployed). The shipped store build is v1.0.1 (iOS build 1, Android versionCode 4). If code and this file disagree, trust the code, then update this file.
+Snapshot: 2026-12-12, integration branch `phase/3` (it carries Phase 1A, 1B and 2 plus Phase 3 through 3-16 and the 3-15 web part; 3-17 is PR #107; nothing of it is merged into `main` or deployed). The shipped store build is v1.0.1 (iOS build 1, Android versionCode 4). If code and this file disagree, trust the code, then update this file.
 
-**Built but not live.** Phase 1A code is on `phase/1a`, not on `main` and not on the production server. Even after it ships, three parts stay dark until an operator acts: realtime needs the 1A-02 server runtime (queue worker, Reverb, `/ws/` proxy; section 4), push needs the Firebase project, the APNs key and the 1A-10 client, and existing media files need the `gocha:media-make-private` run (`docs/ops/private-media.md`). Section 4 "Phase 1A rollout state" has the full list.
+**Built but not live.** Phase 1A code is on `phase/1a`, not on `main` and not on the production server. Even after it ships, three parts stay dark until an operator acts: realtime needs the 1A-02 server runtime (queue worker, Reverb, `/ws/` proxy; section 4), push needs the Firebase project, the APNs key and the 1A-10 client, and existing media files need the `gocha:media-make-private` run (`docs/ops/private-media.md`). Section 4 "Phase 1A rollout state" has the full list. Phase 3 adds more parts that stay dark until the owner acts (payments, the website reader, AI extraction, the `/admin` nginx rule): `docs/ops/release-3-18.md`.
 
 Also read: [AGENTS.md](AGENTS.md) and the rules in `.cursor/rules/*.mdc` (summarized in section 9).
 
@@ -12,7 +12,7 @@ Also read: [AGENTS.md](AGENTS.md) and the rules in `.cursor/rules/*.mdc` (summar
 
 A messaging super-app: chats, groups, broadcasts, statuses, AI Catch Up summaries, profile cards and business listings. One React Native codebase ships to iOS (App Store), Android (Google Play) and web (https://app.gocha.ai). A Laravel JSON API backs all three.
 
-Planned next: in-chat commerce (orders, bookings, payments), a full AI assistant, calls, and interactive group posts.
+Built on phase branches but not released: calls (1B, off), the design system, group posts and voice transcripts (2), and Gocha Business (3: directory, business chat, catalog, orders and reservations in chat, AI onboarding and Stripe payments, both off, and the web admin). Planned next: the full Gocha AI assistant (Phase 4).
 
 | Part | Path | Stack |
 |---|---|---|
@@ -23,7 +23,7 @@ Planned next: in-chat commerce (orders, bookings, payments), a full AI assistant
 
 - Identity: bundle ID / applicationId `com.gochaapp`. The iOS target is iPhone only (`TARGETED_DEVICE_FAMILY = 1`).
 - Git: `origin` = github.com/wefoundd/gocha, default branch `main`.
-- **Phase branches.** Every merge into `main` auto-deploys the web app to production, so each phase has an integration branch (`phase/1a` now). Task branches start from it and their PRs target it (`--base phase/1a`), never `main`. It merges into `main` only at release (`docs/PLAN.md` 7.2).
+- **Phase branches.** Every merge into `main` auto-deploys the web app to production, so each phase has an integration branch (`phase/3` now). Task branches start from it and their PRs target it (`--base phase/3`), never `main`. It merges into `main` only at release (`docs/PLAN.md` 7.2).
 - Branch names: `feature/`, `fix/`, `chore/`, `docs/`, `audit/`, or `cursor/<slug>`.
 - Commit messages: imperative, sentence case, ending with a period.
 - Rydit (rides) is our own separate project on the same server. Local repos: `~/Desktop/workspace/laravel/rydit-admin` (API, routes in `routes/*.php`, rider endpoints such as `get-quote` and `create_booking`, which use a bid model) and `~/Desktop/workspace/react-native-testing/rydit-regular`. No Gocha↔Rydit integration code exists yet.
@@ -555,6 +555,13 @@ The web admin is server-side at `/admin` (3-16, section 2 "Web admin"); it is no
   | Google photos cleanup | `gocha:purge-google-import-photos --dry-run`, then without `--dry-run`, once after deploy |
   | Data migrations | Message sequences, token rotation columns, chat flags, settings columns, push tokens, Google reviews cleared. Rehearse on staging with a production copy first (PLAN release gate) |
   | Encryption at rest | Owner decisions, then the 1A-19 scripts |
+- **Phase 3 rollout state** (full checklist: `docs/ops/release-3-18.md`). Directory, business chat, catalog, photo upload, verification upload, orders and free reservations work as soon as the code and migrations deploy, but unpaid orders expire only with the scheduler cron. Dark until the owner acts:
+  | Part | Needs before it works in production |
+  |---|---|
+  | Payments | Stripe account and Connect settings, the four Stripe secrets in the server `.env` (the deploy script does not inject them), two webhook endpoints, a queue worker, test mode first, then `GOCHA_PAYMENTS_ENABLED=true` (`docs/ops/payments-go-live.md`). Native apps still have no payment sheet (3-15 native) |
+  | Website reader, website photo import, AI draft | Queue worker incl. `gocha-website-reader`, `GOCHA_WEBSITE_READER_BLOCKED_IPS` set to the server's own addresses, `OPENAI_API_KEY`, the privacy policy naming the new OpenAI use, then `GOCHA_WEBSITE_READER_ENABLED` / `GOCHA_BUSINESS_EXTRACTION_ENABLED` |
+  | Web admin | The nginx `/admin` rule, then `gocha:admin-create` (`docs/ops/admin.md`) |
+  | Store build | Version bump, `PrivacyInfo.xcprivacy` (Phase 3 types), store forms, policy and terms on gocha.ai, demo business for review |
 - **Artisan commands** (`app/Console/Commands`). Older: `gocha:catch-up-generate`, `gocha:catch-up-watchdog`, `gocha:status-prune`, `gocha:sync-review-login-user`, `gocha:provision-user`. Added in 1A:
   - `gocha:admin {email} [--revoke]`: grant or remove `users.is_admin` (the API flag). `--revoke` also turns off the person's web admin sign-in (role `admin`).
   - Web admin (3-16): `gocha:admin-create {email} [--role=admin|support]` (asks for the password, never an argument; on an existing sign-in resets password and role), `gocha:admin-reset-2fa {email}`, `gocha:admin-disable {email} [--enable]`. Each writes an audit row.
@@ -594,6 +601,7 @@ The web admin is server-side at `/admin` (3-16, section 2 "Web admin"); it is no
 - **Fastlane lanes:** `bundle`, `upload_internal`, `build`, `ios release`.
 - **Store screenshots (2-04):** `npm run capture:store-screenshots` shoots the six store screens in four sizes from the local web build against a local API seeded by `database/seeders/StoreScreenshotSeeder.php` (refuses outside `local`/`testing`, fictional people at `@example.com`, not called by `DatabaseSeeder`), and draws the Play feature graphic. Steps in `store/README.md` → Screenshots. `MainTabBar` buttons carry `testID=tab-<route>` for it. Chat-list row times are worked out at render by `chatListDateLabel` (`chat/chatListPresentation.ts`): today's activity shows the clock time, older the date, a draft its edit time, the Gocha AI row its fixed label; before this every row showed a date, even for today.
 - **Store metadata and privacy drafts:** `store/` (see `store/README.md`). Keep `ios/GochaApp/PrivacyInfo.xcprivacy` and the store answer sheets (`store/privacy/app-privacy-details.md`, `store/privacy/data-safety-questionnaire.md`) in line with what the app actually collects. Each sheet has a table of answers that change when push, native phone sign-in, calls or AI transcription ship.
+- **Phase 3 store kit (3-18 docs part):** both sheets have a "Phase 3" section (add Phone Number, Physical Address and Purchase History; no card data in the native apps, which have no payment sheet yet; Stripe, OpenAI and Google as named parties; account deletion keeps unlinked sale records). `PrivacyInfo.xcprivacy` gets the same three types in the build that bumps the version (not done yet). The privacy policy and terms are on gocha.ai, not in this repo: `store/privacy/policy-and-terms-phase-3.md` lists the facts they must cover and the decisions for the client and lawyer. Review notes: `store/apple-app-store/REVIEW_NOTES.md` "Phase 3" (needs a demo business in production owned by a staff account; the review account is a plain user). What's new in 8 languages: `store/release-notes/phase-3.md`.
 
 ## 6. Protected behaviour (do not regress)
 - **Calls in the stores (1B-09):** `store/calls-declarations.md` lists what 1B-03/1B-04 add (iOS `voip` and `audio` background modes; Android `phoneCall` foreground service with `FOREGROUND_SERVICE_PHONE_CALL`, `MANAGE_OWN_CALLS`, `USE_FULL_SCREEN_INTENT`, `POST_NOTIFICATIONS`, then `microphone`/`camera` types after answering), the Play foreground service and full-screen intent declaration text, App Review notes for calls (needs a second review account) and the owner's console steps. None of these are in the native config yet: they ship with the code that uses them. Export compliance: since 1B-05 the iOS build links WebRTC (own DTLS-SRTP crypto, not Apple's), so `ITSAppUsesNonExemptEncryption=false` must be re-decided by the owner before the next upload from `phase/1b`. Both privacy sheets have a "Calls" section: live media not stored, call records kept, the install id stored (Device ID), LiveKit Cloud as processor (pending), and no end-to-end encryption claim: it is built (1B-07) but off, and even when on the wording must stay "encrypted", never "only participants can read it". iOS permission strings are English only (no `InfoPlist.strings`).
@@ -623,11 +631,13 @@ The web admin is server-side at `/admin` (3-16, section 2 "Web admin"); it is no
   - `/auth/switch` needs the target account's device token (1A-18) unless the `GOCHA_SWITCH_REQUIRES_DEVICE_TOKEN` kill switch is off. `GET /auth/clear-session` still exists for shipped builds; cross-site browser requests are ignored.
   - Rolling the API code back past 1A-17 stops the token slide and signs new-build users out 180 days later: use the kill switch instead (`docs/design/auth-tokens.md` section 3).
   - Media files are stored in plain form on disk; signed URLs control access only. Database and backup encryption (1A-19) are prepared, not applied.
+  - Deleting one business listing (`BusinessListingService::delete`) cascades its `verification_submissions` row but leaves the document file on the private disk (account deletion does remove it, through `AccountDeletionService::collectFiles`). Found in 3-18, not fixed.
 - **Operations:**
-  - The Phase 1A migrations have not run on production MariaDB; rehearse on staging with a production copy. The production database engine and version, Rydit's Reverb port and the PHP upload limits are not verified.
+  - The Phase 1A migrations have not run on production MariaDB; rehearse on staging with a production copy. The same holds for the Phase 3 migrations (order and rollback notes: `docs/ops/release-3-18.md` section 2; rolling back orders or payments after real use deletes sale and ledger records). The production database engine and version, Rydit's Reverb port and the PHP upload limits are not verified.
   - Realtime and push depend on a queue worker; with a `sync` queue they stay off by design.
 - **Policy:**
-  - The privacy manifest and store answer sheets match the Phase 1A build (1A-22). They must be updated when push, native phone sign-in or calls ship; the tables in `mobile/gocha-app/store/privacy/` list the changes (calls: the "Calls" sections, 1B-09).
+  - The privacy manifest and store answer sheets match the Phase 1A build (1A-22). They must be updated when push, native phone sign-in or calls ship; the tables in `mobile/gocha-app/store/privacy/` list the changes (calls: the "Calls" sections, 1B-09; Phase 3: the "Phase 3" sections, 3-18). The privacy policy and terms on gocha.ai must be updated by the client's lawyer before a `phase/3` build is submitted (`store/privacy/policy-and-terms-phase-3.md`).
+  - Merchant terms, the customer refund policy and the Q9/Q12/Q13/Q15–Q18 answers do not exist yet; payments must stay off until they do.
 - **Scale:**
   - Cursor paging exists (1A-05), but shipped builds still call `GET messages` and `GET /conversations` with no params: the newest 200 messages and the whole list.
   - Chat list, message list and send run a fixed number of queries whatever the number of chats, members or messages (checked in 1A-24; `ConversationListPreviewTest` guards the list). The first time an incoming text message is read, its detected language is saved once (`MessageTranslationService::rememberSource`), so the first load of old history writes one row per message.
@@ -635,10 +645,10 @@ The web admin is server-side at `/admin` (3-16, section 2 "Web admin"); it is no
 - **Stale docs:** parts of `PRODUCT_ROADMAP.md` and `PLATFORM_MAP.txt` are outdated (they still say "mock" or "no DB"). `docs/AUDIT.md` has the 2026-11 audit.
 
 ## 8. Workflow for any change
-1. `git fetch`, then branch from the current phase branch (`origin/phase/1a` now; `feature/…`, `fix/…`, `docs/…`). Branch from `main` only for a hotfix the owner asked for.
+1. `git fetch`, then branch from the current phase branch (`origin/phase/3` now; `feature/…`, `fix/…`, `docs/…`). Branch from `main` only for a hotfix the owner asked for.
 2. Make the change on both the backend and the app when needed, keeping web/native parity (check the `.web` twins).
 3. Run `php artisan test` (from `app_gocha/`), `npm test` and `npm run build:web` (from `mobile/gocha-app/`). Run `npm run typecheck:baseline` (tsc errors must not rise above the baseline). CI runs the same gate on the PR.
-4. Commit, push and open a PR into the phase branch (`gh pr create --base phase/1a`), never `main`. The phase branch merges into `main` only at release.
+4. Commit, push and open a PR into the phase branch (`gh pr create --base phase/3`), never `main`. The phase branch merges into `main` only at release.
 5. Deploy only when asked: `scripts/deploy-to-contabo.sh`, then the README smoke checks.
 6. Native changes need a version bump and a store build (section 5).
 
