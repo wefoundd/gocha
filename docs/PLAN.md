@@ -170,7 +170,7 @@ Design (order matters: system first, screens after)
 - [ ] 2-04 `[Opus]` Store screenshots and listing art refreshed after the restyle.
 
 Group posts
-- [ ] 2-05 `[Opus]` Move giveaway (offer), poll and RSVP onto the structured card (`components/chat/GroupPostCards.tsx`, `GroupPostComposer.tsx`). Giveaway: photo, title, description, pickup/delivery row, "Mark as taken", compact TAKEN row. Most of the server side exists already.
+- [x] 2-05 `[Opus]` Move giveaway (offer), poll and RSVP onto the structured card (`components/chat/GroupPostCards.tsx`, `GroupPostComposer.tsx`). Giveaway: photo, title, description, pickup/delivery row, "Mark as taken", compact TAKEN row. Most of the server side exists already. **Done (2026-12-11):** `MessageBubble` draws offer/poll/RSVP from `message.card`; `GroupPostCards` kept only for posts with no card (older server cache). Server refuses stale taps: `release` unless taken (409 `NOT_TAKEN`), `taken` unless available (409 `ALREADY_TAKEN`), status-less legacy offers use claims >= quantity; `vote` takes opt-in `selected` (explicit set/clear, old apps still toggle). No optimistic UI: pending spinner on the pressed control. Composer unchanged (restyle with 2-07).
 - [ ] 2-06 `[Opus]` New `ride` post type (community ride, no payment): origin, destination, date, time, seats; actions "I'm in" / "Leave" / close. Server rules through `GroupPostService::act` with the row lock (seat count cannot oversell). Group only, same as other posts.
 - [ ] 2-07 `[Opus]` Composer for the new types, card previews in the chat list and in push text.
 

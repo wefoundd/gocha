@@ -94,7 +94,11 @@ class GroupPostService
     }
 
     /**
-     * @param  array{action: string, choice?: string|null}  $input
+     * `selected` (optional, 2-05) makes a vote explicit: true = make sure this
+     * choice is voted, false = make sure it is not. Without it a vote toggles,
+     * as shipped apps expect.
+     *
+     * @param  array{action: string, choice?: string|null, selected?: bool|null}  $input
      */
     public function act(Conversation $conversation, Message $message, User $actor, array $input): Message
     {
@@ -125,7 +129,12 @@ class GroupPostService
                 'unclaim' => $this->unclaim($locked, $actor),
                 'taken' => $this->markTaken($locked, $actor),
                 'release' => $this->release($locked, $actor),
-                'vote' => $this->vote($locked, $actor, (string) ($input['choice'] ?? '')),
+                'vote' => $this->vote(
+                    $locked,
+                    $actor,
+                    (string) ($input['choice'] ?? ''),
+                    isset($input['selected']) ? (bool) $input['selected'] : null,
+                ),
                 'close' => $this->close($locked, $actor),
                 default => throw ValidationException::withMessages([
                     'action' => ['That action is not supported.'],
@@ -282,8 +291,7 @@ class GroupPostService
     {
         $this->assertType($message, MessageType::OFFER);
         $offer = $this->offerState($message);
-        // Defaults: an offer saved without these keys is an open one.
-        if (($offer['status'] ?? 'available') === 'taken' || ! empty($offer['closedByPoster'])) {
+        if ($this->offerStatus($message) === 'taken' || ! empty($offer['closedByPoster'])) {
             $existing = $message->responses->first(
                 fn (MessageResponse $row) => (int) $row->user_id === (int) $actor->id && $row->choice === 'claim',
             );
@@ -336,6 +344,10 @@ class GroupPostService
         if ((int) $message->sender_user_id !== (int) $actor->id) {
             throw new GroupPostException('FORBIDDEN', 'Only the poster can mark this taken.', 403);
         }
+        // A stale "Mark as taken" (claimed or marked a moment ago) is refused.
+        if ($this->offerStatus($message) !== 'available') {
+            throw new GroupPostException('ALREADY_TAKEN', 'This item is already taken.');
+        }
 
         $meta = is_array($message->metadata) ? $message->metadata : [];
         $offer = is_array($meta['offer'] ?? null) ? $meta['offer'] : [];
@@ -350,6 +362,10 @@ class GroupPostService
         $this->assertType($message, MessageType::OFFER);
         if ((int) $message->sender_user_id !== (int) $actor->id) {
             throw new GroupPostException('FORBIDDEN', 'Only the poster can release this item.', 403);
+        }
+        // A stale "Release" (released or unclaimed a moment ago) is refused.
+        if ($this->offerStatus($message) !== 'taken') {
+            throw new GroupPostException('NOT_TAKEN', 'This item is not taken.');
         }
 
         MessageResponse::query()
@@ -366,11 +382,11 @@ class GroupPostService
         $message->unsetRelation('responses');
     }
 
-    private function vote(Message $message, User $actor, string $choice): void
+    private function vote(Message $message, User $actor, string $choice, ?bool $selected): void
     {
         $choice = trim($choice);
         if ($message->type === MessageType::RSVP) {
-            $this->voteRsvp($message, $actor, $choice);
+            $this->voteRsvp($message, $actor, $choice, $selected);
 
             return;
         }
@@ -388,15 +404,7 @@ class GroupPostService
             ]);
         }
 
-        $existing = MessageResponse::query()
-            ->where('message_id', $message->id)
-            ->where('user_id', $actor->id)
-            ->where('choice', $choice)
-            ->first();
-
-        if ($existing) {
-            $existing->delete();
-
+        if (! $this->applyVote($message, $actor, $choice, $selected)) {
             return;
         }
 
@@ -414,7 +422,7 @@ class GroupPostService
         ]);
     }
 
-    private function voteRsvp(Message $message, User $actor, string $choice): void
+    private function voteRsvp(Message $message, User $actor, string $choice, ?bool $selected): void
     {
         $rsvp = $this->rsvpState($message);
         if ($rsvp['closed']) {
@@ -427,15 +435,7 @@ class GroupPostService
             ]);
         }
 
-        $existing = MessageResponse::query()
-            ->where('message_id', $message->id)
-            ->where('user_id', $actor->id)
-            ->where('choice', $choice)
-            ->first();
-
-        if ($existing) {
-            $existing->delete();
-
+        if (! $this->applyVote($message, $actor, $choice, $selected)) {
             return;
         }
 
@@ -449,6 +449,39 @@ class GroupPostService
             'user_id' => $actor->id,
             'choice' => $choice,
         ]);
+    }
+
+    /**
+     * The part of a vote that depends on the actor's current vote for this
+     * choice. Returns true when the caller should go on and add the vote.
+     *
+     * - `selected` null (shipped apps): toggle, so an existing vote is removed.
+     * - `selected` true: an existing vote stays (a stale tap is a no-op).
+     * - `selected` false: the vote is removed if there is one, never added.
+     */
+    private function applyVote(Message $message, User $actor, string $choice, ?bool $selected): bool
+    {
+        $existing = MessageResponse::query()
+            ->where('message_id', $message->id)
+            ->where('user_id', $actor->id)
+            ->where('choice', $choice)
+            ->first();
+
+        if ($selected === false) {
+            $existing?->delete();
+
+            return false;
+        }
+
+        if ($existing) {
+            if ($selected === null) {
+                $existing->delete();
+            }
+
+            return false;
+        }
+
+        return true;
     }
 
     private function close(Message $message, User $actor): void
@@ -496,6 +529,7 @@ class GroupPostService
         $claimer = $claims->first();
         $myClaimed = $claims->contains(fn (MessageResponse $row) => (int) $row->user_id === (int) $viewer->id);
         $imagePath = is_string($offer['imagePath'] ?? null) ? $offer['imagePath'] : null;
+        $status = $this->offerStatus($message);
 
         return [
             'title' => (string) ($offer['title'] ?? $message->body),
@@ -503,18 +537,18 @@ class GroupPostService
             'location' => (string) ($offer['location'] ?? ''),
             'locationKind' => (string) ($offer['locationKind'] ?? 'pickup'),
             'imageUrl' => $this->media->url($imagePath),
-            'status' => (string) ($offer['status'] ?? 'available'),
+            'status' => $status,
             'quantity' => max(1, (int) ($offer['quantity'] ?? 1)),
             'claimedCount' => $claims->count(),
             'claimedByUserId' => $claimer?->user_id,
             'claimedByName' => $claimer?->user?->chatDisplayName(),
             'myClaimed' => $myClaimed,
-            'canClaim' => ($offer['status'] ?? 'available') === 'available' && ! $myClaimed,
+            'canClaim' => $status === 'available' && ! $myClaimed,
             'canMarkTaken' => (int) $message->sender_user_id === (int) $viewer->id
-                && ($offer['status'] ?? 'available') === 'available',
+                && $status === 'available',
             'canRelease' => (int) $message->sender_user_id === (int) $viewer->id
-                && ($offer['status'] ?? 'available') === 'taken',
-            'canUnclaim' => $myClaimed && ($offer['status'] ?? 'available') === 'taken',
+                && $status === 'taken',
+            'canUnclaim' => $myClaimed && $status === 'taken',
         ];
     }
 
@@ -591,6 +625,27 @@ class GroupPostService
             'myChoice' => $mine?->choice,
             'canClose' => (int) $message->sender_user_id === (int) $viewer->id && ! $rsvp['closed'],
         ];
+    }
+
+    /**
+     * `available` or `taken`. Offers saved without a `status` (early builds)
+     * count as taken once they have as many claims as their quantity, or the
+     * poster closed them.
+     */
+    private function offerStatus(Message $message): string
+    {
+        $offer = $this->offerState($message);
+        $status = $offer['status'] ?? null;
+        if ($status === 'available' || $status === 'taken') {
+            return $status;
+        }
+
+        $claims = $message->relationLoaded('responses')
+            ? $message->responses->where('choice', 'claim')->count()
+            : $message->responses()->where('choice', 'claim')->count();
+        $quantity = max(1, (int) ($offer['quantity'] ?? 1));
+
+        return (! empty($offer['closedByPoster']) || $claims >= $quantity) ? 'taken' : 'available';
     }
 
     /**

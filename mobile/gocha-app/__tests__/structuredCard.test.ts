@@ -1,5 +1,8 @@
 import {
+  actionRequest,
   cardMode,
+  choiceRequest,
+  requestKey,
   choiceShare,
   parseStructuredCard,
   resolveCardLabel,
@@ -175,5 +178,41 @@ describe('message mapping', () => {
     const after = mapMessageRecord(record({ card: { ...offerCard, compact: true } }));
     expect(sameMessageList([before], [before])).toBe(true);
     expect(sameMessageList([before], [after])).toBe(false);
+  });
+});
+
+describe('card taps (2-05)', () => {
+  const pollCard = parseStructuredCard({
+    ...offerCard,
+    type: 'poll',
+    primaryAction: null,
+    secondaryAction: { id: 'close', choice: null, labelKey: 'card.action.closePoll', label: 'Close poll', enabled: true, style: 'secondary' },
+    choices: [
+      { id: 'o1', action: 'vote', labelKey: null, label: 'Sat', count: 2, selected: true, enabled: true },
+      { id: 'o2', action: 'vote', labelKey: null, label: 'Sun', count: 0, selected: false, enabled: true },
+    ],
+  })!;
+
+  it('sends a button id unchanged, with its choice only when it has one', () => {
+    const card = parseStructuredCard(offerCard)!;
+    expect(actionRequest(card.primaryAction!)).toEqual({ action: 'claim' });
+    expect(actionRequest(pollCard.secondaryAction!)).toEqual({ action: 'close' });
+    expect(actionRequest({ ...card.primaryAction!, id: 'vote', choice: 'going' })).toEqual({ action: 'vote', choice: 'going' });
+  });
+
+  it('asks for the opposite of what the choice showed, so a stale tap cannot flip it back', () => {
+    expect(choiceRequest(pollCard.choices[0])).toEqual({ action: 'vote', choice: 'o1', selected: false });
+    expect(choiceRequest(pollCard.choices[1])).toEqual({ action: 'vote', choice: 'o2', selected: true });
+  });
+
+  it('uses the action the server named for a choice', () => {
+    const choice = { ...pollCard.choices[1], action: 'join' };
+    expect(choiceRequest(choice).action).toBe('join');
+  });
+
+  it('keys the pending control by action and choice', () => {
+    expect(requestKey({ action: 'claim' })).toBe('claim:');
+    expect(requestKey(choiceRequest(pollCard.choices[0]))).toBe('vote:o1');
+    expect(requestKey(choiceRequest(pollCard.choices[0]))).not.toBe(requestKey(choiceRequest(pollCard.choices[1])));
   });
 });

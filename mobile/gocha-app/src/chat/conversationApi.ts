@@ -358,11 +358,12 @@ export async function deleteChatMessage(
 export async function actOnGroupPost(
   chatId: string,
   messageId: string,
-  action: 'claim' | 'unclaim' | 'taken' | 'release' | 'vote' | 'close',
+  action: string,
   choice?: string,
   viewerUserId?: number | null,
+  selected?: boolean,
 ) {
-  const record = await actOnConversationMessage(Number(chatId), messageId, action, choice);
+  const record = await actOnConversationMessage(Number(chatId), messageId, action, choice, selected);
   return mapMessageRecord(record, viewerUserId);
 }
 
