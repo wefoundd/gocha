@@ -10,7 +10,7 @@ CATCH UP
 AI briefings summarize what matters across your conversations so you can reply faster.
 
 DISCOVER
-Find nearby groups and local businesses. Explore menus, offers, and community posts.
+Find nearby groups and local businesses. Request to join community groups and explore business listings.
 
 STATUSES
 Share text, photo, and video updates that disappear after 24 hours.
@@ -19,6 +19,6 @@ PROFILE CARDS
 Create professional, match, and custom profile cards you control.
 
 ACCOUNT AND PRIVACY
-Sign in with email or phone. Switch accounts, manage your language, and control how you appear to others.
+Sign in with email. Switch accounts, manage your language, and control how you appear to others.
 
 Gocha runs on https://app.gocha.ai with the same experience on web and mobile.

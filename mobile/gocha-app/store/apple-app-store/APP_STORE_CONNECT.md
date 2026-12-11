@@ -42,7 +42,8 @@ Follow `../privacy/app-privacy-details.md`:
 ## 5. Version 1.0.0 page
 
 **Screenshots, iPhone 6.9" display (1320 × 2868):** upload in this order from
-`screenshots/iphone-6.9/`: `01-chats`, `02-discover`, `03-status`, `04-profile-cards`.
+`screenshots/iphone-6.9/`: `01-chats`, `02-group-posts`, `03-catch-up`, `04-discover`,
+`05-status`, `06-profile-card` (see `store/README.md`, Screenshots).
 Apple scales them down for smaller iPhones automatically.
 
 **Promotional Text (170):**
