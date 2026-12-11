@@ -83,13 +83,13 @@ export function ScreenHeader({
         <Text
           accessibilityRole="header"
           numberOfLines={1}
-          style={[theme.text.title, font, { color: colors.cardForeground }]}>
+          style={[theme.text.title, font, { color: colors.text }]}>
           {title}
         </Text>
         {subtitle ? (
           <Text
             numberOfLines={1}
-            style={[theme.text.caption, font, { color: colors.mutedForeground }]}>
+            style={[theme.text.caption, font, { color: colors.textSecondary }]}>
             {subtitle}
           </Text>
         ) : null}

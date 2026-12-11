@@ -340,7 +340,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 - **`.web.ts(x)` twins:**
   - `accounts/persistentKv`, `branding/{characterAvatar,logo}`
   - `chat/{pickMedia,voiceRecording}`
-  - `theme/{index,tokens,fonts}`
+  - `theme/{index,tokens,fonts,palette,themeStore,contrast}`
   - `components/chat/VoiceMessagePlayer`, `components/auth/RecaptchaSlot`, `components/brand/CtaButton`
   - `components/app/{AccountLogoButton,AnimatedHamburgerMenu,DropdownMenu,HeaderOverflowMenu,ProfileAvatar,UniversalLoader}`
   - `realtime/pusherClient` (native loads `pusher-js/worker`, web loads `pusher-js`)
@@ -370,10 +370,11 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 
 ### Theme and i18n
 - **Theme** (`src/theme/`):
-  - `palette.ts`: 24 semantic colour tokens (light and dark), primary `#1B00D8`, dark by default ("Neon Cyber").
-  - `tokens.ts` (+ `tokens.web.ts`, change both): `spacing` (`xs..xl` = 4/8/12/16/24), `text` (title, body, label, caption), `radii` (incl. `control`, `sheet`), `sizes` (touch 44, header 56, icons), `typography`. Colours `primaryText` and `scrim` were added in 1A-03.
-  - Use it as `const { theme } = useGochaTheme()`, then `theme.colors.*`.
-  - **Design-system slice 0** (1A-03, `docs/design/design-system.md`): `src/components/ui/` has `Button`, `ListRow`, `ScreenHeader`, `Sheet`, `TextField`. New screens use them; no existing screen has been moved onto them yet, so most screens still hard-code spacing and font sizes.
+  - `palette.ts`: semantic colours (2-01): `background`, `surface`, `surfaceAlt`, `text`, `textSecondary`, `border`, `primary`/`onPrimary`, `primaryText`, `primarySoft`, `danger`/`onDanger`, `dangerText`, `success`, `warning`, `badge`, their `*Soft` fills, `scrim`. Primary `#1B00D8`. WCAG AA text contrast is a test (`__tests__/themePalette.test.ts`). The old Neon Cyber names (`foreground`, `card`, `cardForeground`, `muted*`, `accent`, `secondary`, `destructive*`, …) are `@deprecated` aliases onto these; most screens still use them until 2-03.
+  - **Light is the default** (2-01). `theme/themeStore.ts`: key `gocha.theme.mode.v1`, written only by Settings → Appearance; no saved value → light, saved `dark`/`light` kept. Before 2-01 the default was dark, so people who never touched the switch move to light. `web/index.html` paints the saved theme before the bundle loads.
+  - `tokens.ts` (+ `tokens.web.ts`, change both): `spacing` (`xs..xl` = 4/8/12/16/24), `text` (largeTitle, title, body, label, caption, small), `radii`, `sizes` (touch 44, header 56, icons, avatars), `elevation` (`boxShadow`), `typography` (legacy sizes).
+  - Use it as `const { theme } = useGochaTheme()`, then `theme.colors.*`. `ThemeProvider initialMode=…` is a scoped preview that never saves.
+  - **Design system** (`docs/design/design-system.md`): `src/components/ui/` has `Button`, `IconButton`, `ListRow`, `ScreenHeader`, `Sheet`, `TextField` (1A-03) and `Avatar`, `Badge`, `Banner`, `Chip`, `EmptyState`, `SegmentedControl`, `Skeleton`/`SkeletonRow` (2-01). Component gallery: `src/screens/dev/ComponentGalleryScreen.tsx`, Settings row and route exist only when `__DEV__`. Most existing screens still hard-code spacing and font sizes (restyle is 2-03).
 - **i18n:**
   - Usage: `const { t } = useLanguage(); t('tabs.chats')`.
   - Keys are the `StringKey` union in `src/i18n/strings.ts`. Add a new key to the union and to every language map. 31 languages are listed in `languages.ts`, with RTL support.

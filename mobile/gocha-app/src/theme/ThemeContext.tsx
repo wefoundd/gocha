@@ -14,9 +14,11 @@ import {
   type GochaTheme,
   type ThemeMode,
 } from './tokens';
+import { subscribeToMemoryKvRecovery } from '../accounts/memoryKv';
 import {
   applyWebThemeShell,
   readStoredThemeMode,
+  THEME_STORAGE_KEY,
   writeStoredThemeMode,
 } from './themeStore';
 
@@ -29,6 +31,11 @@ type ThemeContextValue = {
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
 
+/**
+ * App theme. With `initialMode` it is a scoped preview (component gallery,
+ * tests): it starts in that mode and never saves the choice or repaints the
+ * web page behind the app.
+ */
 export function ThemeProvider({
   children,
   initialMode,
@@ -36,28 +43,51 @@ export function ThemeProvider({
   children: ReactNode;
   initialMode?: ThemeMode;
 }) {
+  const scoped = initialMode !== undefined;
   const [mode, setModeState] = useState<ThemeMode>(
     () => initialMode ?? readStoredThemeMode(),
   );
 
-  const setMode = useCallback((next: ThemeMode) => {
-    setModeState(next);
-    writeStoredThemeMode(next);
-    applyWebThemeShell(next);
-  }, []);
+  const setMode = useCallback(
+    (next: ThemeMode) => {
+      setModeState(next);
+      if (!scoped) {
+        writeStoredThemeMode(next);
+        applyWebThemeShell(next);
+      }
+    },
+    [scoped],
+  );
 
   const toggleMode = useCallback(() => {
     setModeState((current) => {
       const next = current === 'dark' ? 'light' : 'dark';
-      writeStoredThemeMode(next);
-      applyWebThemeShell(next);
+      if (!scoped) {
+        writeStoredThemeMode(next);
+        applyWebThemeShell(next);
+      }
       return next;
     });
-  }, []);
+  }, [scoped]);
 
   useEffect(() => {
-    applyWebThemeShell(mode);
-  }, [mode]);
+    if (!scoped) {
+      applyWebThemeShell(mode);
+    }
+  }, [mode, scoped]);
+
+  // Native: if the saved choice could not be read at launch and is read
+  // later, follow it instead of staying on the default.
+  useEffect(() => {
+    if (scoped) {
+      return undefined;
+    }
+    return subscribeToMemoryKvRecovery((key) => {
+      if (key === THEME_STORAGE_KEY) {
+        setModeState(readStoredThemeMode());
+      }
+    });
+  }, [scoped]);
 
   const value = useMemo<ThemeContextValue>(() => {
     const theme = mode === 'dark' ? darkTheme : lightTheme;

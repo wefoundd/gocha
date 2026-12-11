@@ -50,9 +50,9 @@ export function BrandButton({
         };
       case 'destructive':
         return {
-          backgroundColor: colors.destructive,
-          textColor: colors.destructiveForeground,
-          borderColor: colors.destructive,
+          backgroundColor: colors.danger,
+          textColor: colors.onDanger,
+          borderColor: colors.danger,
           glow: false,
         };
       default:

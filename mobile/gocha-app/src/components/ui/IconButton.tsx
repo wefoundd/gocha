@@ -43,11 +43,11 @@ export function IconButton({
   const diameter = large ? sizes.touch + spacing.md : sizes.touch;
 
   const tone = {
-    primary: { bg: colors.primary, fg: colors.primaryForeground },
-    secondary: { bg: colors.muted, fg: colors.cardForeground },
+    primary: { bg: colors.primary, fg: colors.onPrimary },
+    secondary: { bg: colors.surfaceAlt, fg: colors.text },
     ghost: { bg: 'transparent', fg: colors.primaryText },
-    destructive: { bg: colors.destructive, fg: colors.destructiveForeground },
-    selected: { bg: colors.cardForeground, fg: colors.card },
+    destructive: { bg: colors.danger, fg: colors.onDanger },
+    selected: { bg: colors.text, fg: colors.surface },
   }[variant];
 
   return (
@@ -74,7 +74,7 @@ export function IconButton({
       {caption ? (
         <Text
           numberOfLines={1}
-          style={[theme.text.caption, { color: colors.mutedForeground, fontFamily: theme.typography.sans }]}>
+          style={[theme.text.caption, { color: colors.textSecondary, fontFamily: theme.typography.sans }]}>
           {caption}
         </Text>
       ) : null}

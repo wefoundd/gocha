@@ -75,30 +75,31 @@ export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProp
 
   const badge = (item: CardBadge | null) => {
     if (!item) return null;
-    const bg = {
-      neutral: colors.mutedForeground,
-      success: colors.foreground,
-      warning: colors.accent,
-      danger: colors.destructive,
-      info: colors.primary,
+    // Tinted fill with the tone colour as text: AA in light and dark (palette test).
+    const tone = {
+      neutral: { bg: colors.surfaceAlt, fg: colors.textSecondary },
+      success: { bg: colors.successSoft, fg: colors.success },
+      warning: { bg: colors.warningSoft, fg: colors.warning },
+      danger: { bg: colors.dangerSoft, fg: colors.dangerText },
+      info: { bg: colors.primarySoft, fg: colors.primaryText },
     }[item.tone];
     return (
-      <View style={[styles.badge, { backgroundColor: bg, borderRadius: radii.pill }]}>
-        <Text style={[styles.badgeText, { color: colors.card }]}>{say(item.labelKey, item.label).toUpperCase()}</Text>
+      <View style={[styles.badge, { backgroundColor: tone.bg, borderRadius: radii.pill }]}>
+        <Text style={[styles.badgeText, { color: tone.fg }]}>{say(item.labelKey, item.label).toUpperCase()}</Text>
       </View>
     );
   };
 
   const footnote = card.footnote ? (
-    <Text style={[text.caption, { color: colors.mutedForeground }]} numberOfLines={1}>
+    <Text style={[text.caption, { color: colors.textSecondary }]} numberOfLines={1}>
       {say(card.footnote.labelKey, card.footnote.label, card.footnote.params)}
     </Text>
   ) : null;
 
   const rows = card.rows.map((row, index) => (
     <View key={`${row.icon}-${index}`} style={[styles.row, { gap: spacing.xs }]}>
-      <Ionicons name={rowIcon(row.icon)} size={16} color={colors.mutedForeground} />
-      <Text style={[text.caption, styles.flex, { color: colors.cardForeground }]} numberOfLines={1}>
+      <Ionicons name={rowIcon(row.icon)} size={16} color={colors.textSecondary} />
+      <Text style={[text.caption, styles.flex, { color: colors.text }]} numberOfLines={1}>
         {rowLine(row.label !== null ? say(row.labelKey, row.label) : null, row.text)}
       </Text>
     </View>
@@ -106,15 +107,15 @@ export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProp
 
   const frame = [
     styles.card,
-    { backgroundColor: colors.card, borderColor: colors.border, borderRadius: radii.card, padding: spacing.md, gap: spacing.sm },
+    { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: radii.card, padding: spacing.md, gap: spacing.sm },
   ];
 
   if (mode === 'fallback') {
     return (
       <View style={frame}>
-        <Text style={[text.label, { color: colors.cardForeground }]} numberOfLines={2}>{card.title}</Text>
+        <Text style={[text.label, { color: colors.text }]} numberOfLines={2}>{card.title}</Text>
         {rows}
-        <Text style={[text.caption, { color: colors.mutedForeground }]}>
+        <Text style={[text.caption, { color: colors.textSecondary }]}>
           {say('card.updateToRespond', 'Update Gocha to respond')}
         </Text>
       </View>
@@ -133,7 +134,7 @@ export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProp
               style={[styles.thumb, { borderRadius: radii.control }]}
             />
           ) : null}
-          <Text style={[text.label, styles.flex, { color: colors.cardForeground }]} numberOfLines={1}>{card.title}</Text>
+          <Text style={[text.label, styles.flex, { color: colors.text }]} numberOfLines={1}>{card.title}</Text>
           {badge(card.statusBadge)}
         </View>
         {footnote || action ? (
@@ -161,16 +162,16 @@ export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProp
         <Image
           source={{ uri: card.media.url }}
           onError={() => card.media && onMediaError?.(card.media.url)}
-          style={[styles.hero, { borderRadius: radii.control, backgroundColor: colors.muted }]}
+          style={[styles.hero, { borderRadius: radii.control, backgroundColor: colors.surfaceAlt }]}
           resizeMode="cover"
         />
       ) : null}
       <View style={[styles.row, styles.top, { gap: spacing.sm }]}>
-        <Text style={[text.label, styles.flex, { color: colors.cardForeground }]}>{card.title}</Text>
+        <Text style={[text.label, styles.flex, { color: colors.text }]}>{card.title}</Text>
         {badge(card.statusBadge)}
       </View>
       {card.body ? (
-        <Text style={[text.caption, { color: colors.mutedForeground }]} numberOfLines={3}>{card.body}</Text>
+        <Text style={[text.caption, { color: colors.textSecondary }]} numberOfLines={3}>{card.body}</Text>
       ) : null}
       {rows}
       {card.choices.map((choice) => {
@@ -188,7 +189,7 @@ export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProp
             style={[
               styles.choice,
               {
-                borderColor: choice.selected ? colors.primary : colors.border,
+                borderColor: choice.selected ? colors.primaryText : colors.border,
                 borderRadius: radii.control,
                 paddingHorizontal: spacing.md,
                 gap: spacing.sm,
@@ -199,15 +200,16 @@ export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProp
                 styles.fill,
                 {
                   width: `${Math.round(choiceShare(choice.count, card.choices) * 100)}%`,
-                  backgroundColor: choice.selected ? colors.primary : colors.mutedForeground,
+                  // The label sits on the bar, so the fill must keep `text` readable (AA).
+                  backgroundColor: choice.selected ? colors.primarySoft : colors.surfaceAlt,
                 },
               ]}
             />
-            <Text style={[text.caption, styles.flex, { color: colors.cardForeground }]} numberOfLines={2}>{label}</Text>
+            <Text style={[text.caption, styles.flex, { color: colors.text }]} numberOfLines={2}>{label}</Text>
             {choiceBusy ? (
-              <ActivityIndicator size="small" color={colors.mutedForeground} />
+              <ActivityIndicator size="small" color={colors.textSecondary} />
             ) : (
-              <Text style={[text.caption, { color: colors.mutedForeground }]}>{choice.count}</Text>
+              <Text style={[text.caption, { color: colors.textSecondary }]}>{choice.count}</Text>
             )}
           </Pressable>
         );
