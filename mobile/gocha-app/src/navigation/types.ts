@@ -36,7 +36,10 @@ export type DiscoverStackParamList = {
   DiscoverHub: undefined;
   /** `listing` is the row from the directory, shown while the page refreshes it. */
   BusinessDetail: { slug: string; listing?: PublicBusinessListing };
-  BusinessListingForm: { listingId?: number } | undefined;
+  /** `aiApplied`: just saved from an AI draft (3-06); the form says so. */
+  BusinessListingForm: { listingId?: number; aiApplied?: boolean } | undefined;
+  /** "Set up with AI" for an owner's listing (3-06). */
+  BusinessAiSetup: { listingId: number };
 };
 
 export type SettingsStackParamList = {
@@ -46,7 +49,9 @@ export type SettingsStackParamList = {
   ProfileMode: undefined;
   SubmitBusiness: undefined;
   MyBusinessListings: { tab?: 'live' | 'drafts' | 'pending' } | undefined;
-  BusinessListingForm: { listingId?: number } | undefined;
+  BusinessListingForm: { listingId?: number; aiApplied?: boolean } | undefined;
+  /** "Set up with AI" for an owner's listing (3-06). */
+  BusinessAiSetup: { listingId: number };
   BusinessVerification: { listingId: number };
   /** Owner's catalog editor (3-09). */
   BusinessCatalog: { listingId: number };

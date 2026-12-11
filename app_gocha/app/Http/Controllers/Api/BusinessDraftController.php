@@ -6,6 +6,8 @@ use App\Http\Controllers\Controller;
 use App\Models\BusinessDraft;
 use App\Models\BusinessDraftUpload;
 use App\Models\BusinessListing;
+use App\Models\CatalogItem;
+use App\Services\Business\Extraction\BusinessDraftApplier;
 use App\Services\Business\Extraction\BusinessDraftService;
 use App\Services\Business\Extraction\ExtractionException;
 use App\Services\Business\Extraction\InvalidUploadException;
@@ -20,8 +22,7 @@ use Illuminate\Validation\ValidationException;
 /**
  * Owner-only endpoints of the AI business draft (3-05,
  * docs/design/business-extraction.md): menu uploads, start a run, poll it,
- * read the latest draft. Approving a draft is BusinessDraftApplier (3-06
- * adds its endpoint).
+ * read the latest draft, and (3-06) approve it through BusinessDraftApplier.
  */
 class BusinessDraftController extends Controller
 {
@@ -115,6 +116,34 @@ class BusinessDraftController extends Controller
 
         return response()->json([
             'businessDraft' => $this->drafts->expireIfStale($businessDraft)->toOwnerPayload(),
+        ]);
+    }
+
+    /**
+     * The owner approves what they chose from a finished draft, in one call
+     * (3-06). The applier checks every value again and writes all of it or
+     * nothing; on success the draft and its uploads are deleted, so a second
+     * call finds no draft (404). Errors are 422 keyed `fields.{name}`,
+     * `items.{key}.{field}`, `googlePlaceId`, `listing`, `draft`, `approval`.
+     */
+    public function apply(Request $request, BusinessListing $businessListing, BusinessDraft $businessDraft, BusinessDraftApplier $applier): JsonResponse
+    {
+        $this->authorize('manageDraft', $businessListing);
+        abort_if((int) $businessDraft->business_listing_id !== (int) $businessListing->id, 404);
+
+        $outcome = $applier->apply(
+            $request->user(),
+            $businessDraft,
+            $request->only(['fields', 'items', 'edits', 'googlePlaceId']),
+        );
+
+        return response()->json([
+            'businessDraft' => $outcome['draft']->toOwnerPayload(),
+            'listing' => $outcome['listing']->toOwnerPayload(),
+            'items' => array_map(
+                fn (CatalogItem $item) => $item->load('optionGroups.values')->toOwnerPayload(),
+                $outcome['items'],
+            ),
         ]);
     }
 

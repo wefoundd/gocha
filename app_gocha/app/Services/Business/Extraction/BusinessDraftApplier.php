@@ -89,13 +89,28 @@ class BusinessDraftApplier
             }
             $result = $locked->result;
 
+            // Profile and items are both checked before anything is refused, so
+            // the owner sees every problem of the one approval at once (3-06).
+            // Any error rolls back the whole transaction.
+            $errors = [];
             if ($fields !== []) {
-                $listing = $this->applyProfile($listing, $result, $fields, (array) ($approval['edits']['fields'] ?? []), $approval['googlePlaceId'] ?? null);
+                try {
+                    $listing = $this->applyProfile($listing, $result, $fields, (array) ($approval['edits']['fields'] ?? []), $approval['googlePlaceId'] ?? null);
+                } catch (ValidationException $e) {
+                    $errors = $e->errors();
+                }
             }
 
             $created = [];
             if ($itemKeys !== []) {
-                $created = $this->applyItems($listing, $result, $itemKeys, (array) ($approval['edits']['items'] ?? []));
+                try {
+                    $created = $this->applyItems($listing, $result, $itemKeys, (array) ($approval['edits']['items'] ?? []));
+                } catch (ValidationException $e) {
+                    $errors = array_merge($errors, $e->errors());
+                }
+            }
+            if ($errors !== []) {
+                throw ValidationException::withMessages($errors);
             }
 
             // Retention: once applied, the draft and the files it was made

@@ -330,6 +330,12 @@ export type AppMeta = {
   realtime?: unknown;
   /** 1B-02. Absent (older API) or `enabled: false`: no call buttons anywhere. */
   calls?: { enabled?: boolean } | null;
+  /**
+   * 3-06. "Set up with AI" for business owners: `extraction` false (or absent,
+   * older API) hides it and the manual form stays; `websiteReader` false hides
+   * the website step (menu files only).
+   */
+  businessAi?: { extraction?: boolean; websiteReader?: boolean } | null;
 };
 
 export type OtpVerifyResult = {
@@ -720,6 +726,10 @@ export type PublicBusinessListing = {
   ownerUserId: number;
   /** Gallery (3-07), only from GET /businesses/{slug}; directory rows leave it out. */
   photos?: PublicBusinessPhoto[];
+  /** Owner-set contact details and hours (3-05); absent from older APIs. */
+  phone?: string | null;
+  email?: string | null;
+  openingHours?: { day: 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun'; opens: string; closes: string }[];
 };
 
 export type OwnerBusinessListing = PublicBusinessListing & {
@@ -757,6 +767,10 @@ export type BusinessListingInput = {
   website?: string;
   google_business_url?: string;
   google_place_id?: string;
+  /** 3-05/3-06: null clears; leave out to keep the saved value. */
+  phone?: string | null;
+  email?: string | null;
+  opening_hours?: { day: string; opens: string; closes: string }[] | null;
   submit?: boolean;
 };
 

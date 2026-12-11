@@ -15,7 +15,7 @@ const Tab = createBottomTabNavigator<RootTabParamList>();
 
 function discoverTabBarStyle(route: { name: string; key: string; params?: object }) {
   const routeName = getFocusedRouteNameFromRoute(route) ?? 'DiscoverHub';
-  if (routeName === 'BusinessDetail' || routeName === 'BusinessListingForm') {
+  if (routeName === 'BusinessDetail' || routeName === 'BusinessListingForm' || routeName === 'BusinessAiSetup') {
     return { display: 'none' } as const;
   }
   return undefined;

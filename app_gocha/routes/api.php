@@ -35,7 +35,9 @@ use App\Http\Controllers\Api\PushTokenController;
 use App\Http\Controllers\Api\StatusController;
 use App\Http\Controllers\Api\VerificationController;
 use App\Http\Controllers\Api\VersionController;
+use App\Services\Business\Extraction\BusinessDraftService;
 use App\Services\Calls\CallService;
+use App\Services\WebsiteReader\BusinessWebsiteReadService;
 use App\Support\AppLanguage;
 use Illuminate\Routing\Middleware\ThrottleRequests;
 use Illuminate\Support\Facades\Route;
@@ -83,6 +85,14 @@ Route::get('/meta', function (FirebasePhoneAuthService $firebasePhone, ReviewLog
             : null,
         // False: the apps hide the call buttons and the call endpoints answer 404.
         'calls' => ['enabled' => CallService::enabled()],
+        // 3-06: the "Set up with AI" path for business owners. `extraction` false
+        // hides it (the manual form stays); `websiteReader` false hides the
+        // website step (menu files only). Both false while a switch is off or
+        // the queue would run the job inside the request.
+        'businessAi' => [
+            'extraction' => app(BusinessDraftService::class)->canQueue(),
+            'websiteReader' => app(BusinessWebsiteReadService::class)->canQueue(),
+        ],
         'languages' => AppLanguage::options(),
         'defaultLanguage' => AppLanguage::DEFAULT,
     ]);
@@ -264,6 +274,10 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/', [BusinessDraftController::class, 'store']);
         Route::get('/', [BusinessDraftController::class, 'latest']);
         Route::get('/{businessDraft}', [BusinessDraftController::class, 'show'])->whereNumber('businessDraft');
+        // 3-06: the owner approves the draft in one call (one-shot: the draft is deleted on success).
+        Route::post('/{businessDraft}/apply', [BusinessDraftController::class, 'apply'])
+            ->whereNumber('businessDraft')
+            ->middleware('throttle:20,1');
     });
     // Chat with a business (3-02). New threads have their own hourly/daily cap in BusinessChatService.
     Route::post('/businesses/{businessListing}/conversation', [ConversationController::class, 'startBusiness'])
