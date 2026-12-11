@@ -1,5 +1,7 @@
 # Payments with Stripe Connect (3-13)
 
+**3-14 is built: see section 15 for what was built, the decisions taken on the way and what still needs a Stripe test account.**
+
 Design for 3-14 (server) and 3-15 (payment sheet). No code, no Stripe account and no Stripe API call was made for this document. Everything was checked against docs.stripe.com and the Stripe SDK repositories on 2026-12-11; sources are in section 13, and what could not be confirmed is in section 14. It builds on `docs/design/orders.md` (3-10) and `docs/design/catalog.md` (3-09).
 
 Settled by the client, not reopened here: Gocha takes 1% per transaction (an admin can change it), the business pays Stripe's processing fees, and payments are **direct charges** with `application_fee_amount`, so the business is the merchant of record.
@@ -453,3 +455,59 @@ Stripe documentation, read 2026-12-11:
 6. **iOS build with dynamic frameworks.** Not attempted (section 9).
 7. **Automatic bank debits for a negative balance** are described as off by default "for most connected accounts"; the exact default for our configuration was not confirmed. It affects only the business and Stripe.
 8. **The launch country.** Nothing in the repo says where Gocha's company is registered. United States and USD is an assumption (Q13).
+
+## 15. As built (3-14)
+
+The server side of sections 1 to 8, 10 and 11 is built on `feature/3-14-stripe`. No Stripe account or key existed: **no Stripe API call has ever been made by this code**. Every test runs offline against `tests/Support/FakeStripeGateway` or, for the SDK adapter, a mocked HTTP client. Section 15.3 lists what the first test-mode run must prove.
+
+### 15.1 Where things are
+
+| Piece | Where |
+|---|---|
+| Config, kill switch | `config/payments.php`. `GOCHA_PAYMENTS_ENABLED` (default false) is `payments_enabled` in `GET /api/meta` |
+| Every Stripe call | `Services/Payments/StripeGateway` (interface) → `StripeSdkGateway` (`stripe/stripe-php` ^23.1, API version pinned in config). Nothing else imports the SDK, except `Webhook::constructEvent` in `StripeWebhookService` |
+| Account create + link (v2 or v1) | `StripeAccountCreator`, the one class that changes if Accounts v2 does not behave as documented. `STRIPE_ACCOUNT_API=v2` (default) or `v1` (controller properties). Reads are always v1 |
+| Onboarding, status, payouts | `PaymentAccountService`, `PaymentAccountController`. Owner only (`BusinessListingPolicy::managePayments`) |
+| Fee | `Support/PlatformFee::forTotal`, `PlatformFeeSettings` (history table; newest row is current), `PaymentTerms` (the snapshot and the gate, called inside `CommerceService`'s create transaction) |
+| PaymentIntent | `OrderPaymentService::start`, `POST /api/orders/{order}/payment` |
+| Webhooks | `StripeWebhookService::receive`, `POST /api/webhooks/stripe/connect` and `/platform` |
+| Refunds | `RefundService`, job `Jobs/Payments/RefundOrder`, `POST /api/businesses/mine/{id}/orders/{order}/refunds` |
+| Ledger, reconciliation | `LedgerService`, `ReconciliationService`, `gocha:payments-reconcile` (daily 03:20, `--days=` to widen) |
+| Admin fee | `GET|PUT /api/admin/payments/fee` (`feeBps`, `refundReturnsFee`). The page is 3-17 |
+
+### 15.2 Decisions made while building
+
+1. **Refund idempotency key is `gocha:order:{id}:refund:{n}`**, where `n` is `order_refunds.seq` (unique per order). The row is written, under the order lock, before Stripe is called, so a retry of the same refund sends the same key and a second refund of the same order gets the next `n`. Refund rows are read with a locking read under the order lock: two refunds at once cannot exceed the payment (proven with concurrent processes on MySQL/MariaDB, `CommerceConcurrencyTest`).
+2. **Fee true-up key is `gocha:order:{id}:feerefund:{target}`**, `target` being the total fee that should have gone back by then. Used when a refund did not return Gocha's fee (a Dashboard refund) and the order's Q9 copy says it should.
+3. **Events are handled in the request, not on a queue.** The event row is stored (id, type, account, object id, livemode; **no payload**) and claimed with an atomic update before handling. A handler that throws answers 500, so Stripe redelivers; a claim older than 5 minutes is taken over. A redelivery of a finished event answers 200 `duplicate`.
+4. **Nothing in an event body is trusted beyond ids.** The handler re-fetches the PaymentIntent, refund, dispute, account, payout or application fee from Stripe and acts on that. An order is found only by its stored `payment_intent_id` and account, never by metadata.
+5. **Late payment** (the order was cancelled or expired first): `markOrderPaid` records it and requests a refund (3-10), and the refund job returns it in full. An amount or currency that differs from the order is refused, logged as a reconciliation issue (`payment_refused`), and never marks the order paid.
+6. **Only a refund Stripe reports as `succeeded` counts.** `RefundService::settle` sums succeeded refunds; the order moves to `refunded` when they cover the total. `pending`, `requires_action`, `failed` and `canceled` change nothing but hold (or release) the refundable amount.
+7. **Expiry asks first.** `gocha:orders-expire` cancels the intent before expiring an order; if the payment is `processing` or needs action, the window is extended by `extend_minutes` (5), at most `max_extension_minutes` (30) in total.
+8. **Kill switch.** Off: onboarding and payment-start routes answer 404, orders are created exactly as before 3-14 (no fee, no gate, nothing can be paid). Webhooks, refunds and reconciliation keep working whenever a key is set, so money taken before a switch-off is still followed and returned. `GOCHA_PAYMENTS_REFUNDS_PAUSED=true` stops automatic refunds only (for an incident); the sweep in `gocha:orders-expire` picks them up when it is cleared.
+9. **Fee snapshot only when payments are on.** Orders created while the switch is off keep `fee_bps` NULL and cannot be paid later; a draft submitted after the switch came on gets its terms at submit.
+10. **Reservations follow the order rule.** A business cancelling a confirmed, paid reservation must refund it: `refund: false` is refused with 422 `REFUND_REQUIRED` (this changes orders.md section 10).
+11. **Reconciliation also repairs.** Besides reporting, the daily run settles a refund whose webhook was lost (it is in the balance transactions) and writes the missing ledger rows. Mismatches are stored in `payment_reconciliation_issues` (one row per fingerprint) and logged by id and code only.
+12. **Logging** is ids, statuses and Stripe error codes. No secret, client secret, event body or card data is logged or stored.
+13. **Disputes**: recorded in `order_disputes`. Only a lost dispute changes the order (`markOrderRefunded` with `dispute_lost`). Q9b (fee kept on a lost dispute) is the Stripe default and nothing is done about it.
+14. The v2 Account Link is created without a `configurations` list, as the SDK's types allow; confirm in test mode (15.3).
+
+### 15.3 To prove with a Stripe test account before go-live
+
+None of this could be checked without an account. `docs/ops/payments-go-live.md` has the steps.
+
+1. Accounts v2 create and account link: the request shape Stripe accepts, and that the account is readable through v1 with `charges_enabled`, `payouts_enabled` and `requirements`. If not, set `STRIPE_ACCOUNT_API=v1`.
+2. `account.updated` is delivered to the connect endpoint for a v2-created account.
+3. The error code Stripe returns for a deauthorised account (mapped in `StripeGatewayException::accessRevoked()`), and `account.application.deauthorized` delivery.
+4. `refund_application_fee: true` on a partial refund: the rounding of the proportional fee, and when `amount_refunded` on the application fee changes. The true-up assumes Stripe's own proportional amount.
+5. Balance transaction types and `fee_details` for a charge, a refund, a fee refund, a dispute and a payout on a connected account (`Support/LedgerEntryType::fromBalanceTransaction`).
+6. Payment methods: the intent is created with `payment_method_types: ['card']` (cards, which includes Apple Pay and Google Pay wallets). Confirm that is what the sheet needs, or move to automatic payment methods once Q15 is answered.
+7. Payment method domain registration for web, and Apple Pay (section 14 item 2).
+8. That each webhook endpoint is created with the pinned API version, and the event list of section 3.2.
+
+### 15.4 Not built in 3-14
+
+- Notices to the business or an admin when a refund keeps failing, a dispute opens or a payout fails. They are stored and logged; 3-11 / 3-17 show them.
+- Dispute details in the customer and owner order payloads.
+- The admin pages (3-17) and the payment sheet (3-15).
+- Only USD and the United States are enabled; other currencies have a rule in config but no minimum, so they are refused until someone sets one.

@@ -68,6 +68,8 @@ class CommerceConcurrencyTest extends TestCase
             'DB_DATABASE' => DB::connection()->getDatabaseName(),
             'CACHE_DRIVER' => 'array',
             'QUEUE_CONNECTION' => 'sync',
+            // 3-14: the workers bind a fake Stripe; this only says "configured".
+            'STRIPE_SECRET_KEY' => 'sk_test_worker',
         ];
 
         $processes = [];
@@ -426,5 +428,75 @@ class CommerceConcurrencyTest extends TestCase
             "select collation_name as c from information_schema.columns where table_schema = database() and table_name = 'orders' and column_name = 'idempotency_key'",
         );
         $this->assertSame('ascii_bin', $collation->c);
+    }
+
+    // ---- Refunds (3-14, docs/design/payments-stripe.md section 4) --------
+
+    /** A card-paid order put straight into a status, as the payment webhook would have left it. */
+    private function cardPaid(BusinessListing $shop, User $customer, string $status, bool $refundRequested = false): Order
+    {
+        return Order::query()->create([
+            'kind' => 'order',
+            'business_listing_id' => $shop->id,
+            'business_name' => $shop->name,
+            'customer_user_id' => $customer->id,
+            'status' => $status,
+            'fulfilment_type' => 'pickup',
+            'currency' => 'USD',
+            'total_minor' => 1250,
+            'payment_intent_id' => 'pi_conc_'.bin2hex(random_bytes(6)),
+            'stripe_account_id' => 'acct_conc',
+            'paid_at' => now(),
+            'cancelled_at' => $status === OrderStatus::CANCELLED ? now() : null,
+            'refund_requested_at' => $refundRequested ? now() : null,
+        ]);
+    }
+
+    public function test_six_partial_refunds_at_once_cannot_exceed_the_payment(): void
+    {
+        $owner = User::factory()->create();
+        $shop = $this->listing($owner);
+        $order = $this->cardPaid($shop, User::factory()->create(), OrderStatus::PAID);
+
+        // 12.50 paid; six refunds of 5.00 arrive together. Only two fit.
+        $results = $this->together(array_fill(0, 6, [
+            'action' => 'refund', 'userId' => $owner->id, 'orderId' => $order->id, 'amount' => 500,
+        ]));
+
+        $this->assertSame(2, $this->tally($results, null));
+        $this->assertSame(4, $this->tally($results, 'REFUND_EXCEEDS_PAYMENT'));
+
+        $rows = \App\Models\OrderRefund::query()->where('order_id', $order->id)->orderBy('seq')->get();
+        $this->assertSame([1, 2], $rows->pluck('seq')->all());
+        $this->assertSame(1000, (int) $rows->sum('amount_minor'));
+        $this->assertSame(2, $rows->pluck('stripe_refund_id')->filter()->unique()->count());
+        // Partly refunded: the order carries on.
+        $this->assertSame(OrderStatus::PAID, $order->fresh()->status);
+    }
+
+    public function test_the_refund_job_and_the_owner_refunding_in_full_at_once_refund_once(): void
+    {
+        $owner = User::factory()->create();
+        $shop = $this->listing($owner);
+        $order = $this->cardPaid($shop, User::factory()->create(), OrderStatus::CANCELLED, refundRequested: true);
+
+        // The queued job, its retry and the sweep, while the owner taps "refund" four times.
+        $jobs = [];
+        for ($i = 0; $i < 4; $i++) {
+            $jobs[] = ['action' => 'refund-job', 'orderId' => $order->id];
+            $jobs[] = ['action' => 'refund', 'userId' => $owner->id, 'orderId' => $order->id];
+        }
+        $results = $this->together($jobs);
+
+        // Every worker got a clean answer; whoever lost was told nothing is left.
+        $this->assertSame(8, $this->tally($results, null) + $this->tally($results, 'REFUND_EXCEEDS_PAYMENT'));
+
+        $rows = \App\Models\OrderRefund::query()->where('order_id', $order->id)->get();
+        $this->assertCount(1, $rows, 'One refund row, so one Stripe refund');
+        $this->assertSame([1, 1250, 'succeeded'], [$rows[0]->seq, $rows[0]->amount_minor, $rows[0]->status]);
+        $this->assertSame(OrderStatus::REFUNDED, $order->fresh()->status);
+        $this->assertSame(1, CommerceTransition::query()
+            ->where('subject_type', 'order')->where('subject_id', $order->id)
+            ->where('to_status', OrderStatus::REFUNDED)->count());
     }
 }

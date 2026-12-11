@@ -15,12 +15,29 @@ use App\Models\Order;
 use App\Models\User;
 use App\Services\Auth\AccountDeletionService;
 use App\Services\Commerce\CommerceService;
+use App\Services\Payments\RefundService;
+use App\Services\Payments\StripeGateway;
 use Illuminate\Contracts\Console\Kernel;
 
 require __DIR__.'/../../vendor/autoload.php';
 
 $app = require __DIR__.'/../../bootstrap/app.php';
 $app->make(Kernel::class)->bootstrap();
+
+// Stripe never answers from the network here (3-14): every refund this
+// worker asks for "succeeds" at once, so only our own locks stand between
+// two workers and refunding more than was paid.
+$app->instance(StripeGateway::class, new class extends Tests\Support\FakeStripeGateway
+{
+    public function createRefund(string $account, array $params, string $idempotencyKey): array
+    {
+        return [
+            'id' => 're_worker_'.bin2hex(random_bytes(8)), 'status' => 'succeeded', 'amount' => $params['amount'],
+            'currency' => 'USD', 'charge' => null, 'payment_intent' => $params['payment_intent'],
+            'metadata' => $params['metadata'], 'failure_reason' => null, 'created' => time(), 'balance_transaction' => null,
+        ];
+    }
+});
 
 $startAt = (float) $argv[1];
 $job = json_decode($argv[2], true, flags: JSON_THROW_ON_ERROR);
@@ -49,6 +66,13 @@ try {
             'type' => 'text',
             'body' => 'Is it ready?',
         ])->id],
+        'refund' => ['amount' => $app->make(RefundService::class)
+            ->refundByBusiness(Order::query()->findOrFail($job['orderId']), $user, $job['amount'] ?? null, null)->amount_minor],
+        'refund-job' => (function () use ($app, $job) {
+            $app->make(RefundService::class)->refundRequested($job['orderId']);
+
+            return ['ran' => true];
+        })(),
         'delete-account' => (function () use ($app, $user) {
             $app->make(AccountDeletionService::class)->delete($user);
 
