@@ -108,6 +108,35 @@ class MessageTranslationService
         ];
     }
 
+    /**
+     * Translate a voice-note transcript (2-08). Called from a queued job only,
+     * never inside a request; the caller has already checked consent. Returns
+     * null when there is nothing to translate or the call failed. Logs carry
+     * ids only.
+     */
+    public function translateTranscript(Message $message, string $text, string $target): ?string
+    {
+        if (trim($text) === '' || preg_match('/\p{L}/u', $text) !== 1) {
+            return null;
+        }
+
+        try {
+            $remote = $this->translateRemote($text, $target, 'transcript-'.$message->id);
+        } catch (Throwable $e) {
+            Log::warning('gocha.transcript.translate_failed', [
+                'message_id' => $message->id,
+                'target' => $target,
+                'error' => class_basename($e),
+            ]);
+
+            return null;
+        }
+
+        $translated = trim($remote['text']);
+
+        return $translated !== '' && $translated !== trim($text) ? $translated : null;
+    }
+
     private function senderAllowsAi(Message $message): bool
     {
         $sender = $message->relationLoaded('sender') ? $message->sender : $message->sender()->first();

@@ -21,7 +21,9 @@ the two in step.
   saved on the server.
 - Sign-in tokens stay on the device in the Android Keystore (react-native-keychain).
 - AI features are off by default. When a user turns them on, message text is sent
-  to OpenAI for summaries, translation and Gocha AI replies (text only).
+  to OpenAI for summaries, translation and Gocha AI replies. Once voice-note
+  transcription is switched on (2-08, off by default), the audio of their voice
+  messages goes to OpenAI too, to make a transcript.
 - No analytics, crash reporting or ad SDKs, no device location, no contacts, no
   push notifications yet, no advertising ID, no Firebase on Android yet.
 
@@ -124,7 +126,7 @@ are in `store/calls-declarations.md`.
 | **Push notifications (1A-08, 1A-10):** the app registers an FCM token | **Device or other IDs: Yes**, Shared No (Google FCM is our service provider), Required, App functionality. Google counts FCM registration tokens as device IDs. | Add `POST_NOTIFICATIONS` (Android 13+) to the manifest, with the prompt at a sensible moment. |
 | **Native phone sign-in (1A-21):** Firebase Auth on Android | **Phone number: Yes**, Shared No, Optional, App functionality and Account management. Firebase Auth may also use Play Integrity / reCAPTCHA; check Firebase's Data safety guidance for the SDK version added. | None expected beyond the Firebase SDK. |
 | **Calls (Phase 1B)** | See the "Calls" section above: Device or other IDs becomes Yes; the other rows are already Yes. | `CAMERA` and the other call permissions are in (1B-05). 1B-04 adds the `phoneCall` service and its permissions; the Play declarations are in `store/calls-declarations.md`. |
-| **AI transcription (2-08) and Phase 4 AI** | Voice recordings are already declared. Keep OpenAI (or the chosen provider) as a service provider and named in the privacy policy. If AI output personalises what a user sees, add the **Personalization** purpose to the affected rows. | None. |
+| **AI transcription (2-08, built, off) and Phase 4 AI** | Voice recordings are already declared; OpenAI receives them as a service provider (still Shared: No). Name transcription and OpenAI in the privacy policy before the switch is turned on. If AI output personalises what a user sees, add the **Personalization** purpose to the affected rows. | None. |
 | **Any analytics or crash SDK** | Crash logs / Diagnostics / App interactions with the Analytics purpose. | Per SDK. |
 | **Payments (Phase 3)** | Financial info and Purchase history as the payment flow requires. | Per SDK. |
 

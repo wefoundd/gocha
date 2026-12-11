@@ -1192,6 +1192,8 @@ export type ConversationMessageRecord = {
   fileSize?: number | null;
   /** Voice notes only. */
   durationSec?: number | null;
+  /** Voice notes only (2-08). */
+  transcript?: import('../chat/voiceTranscript').TranscriptRecord | null;
   post?: {
     offer?: import('../chat/types').OfferPost;
     poll?: import('../chat/types').PollPost;

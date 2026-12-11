@@ -194,6 +194,26 @@ return [
         'transcode_timeout_seconds' => 20,
     ],
 
+    // Voice-note transcription (2-08, docs/design/transcription.md). Off by default.
+    // Runs only on a real queue (never inside a request) and only when the sender
+    // and the viewer allow AI processing.
+    'transcription' => [
+        'enabled' => (bool) env('GOCHA_TRANSCRIPTION_ENABLED', false),
+        // https://developers.openai.com/api/docs/guides/speech-to-text (read 2026-12-11):
+        // gpt-transcribe is the recommended model and returns the detected language.
+        'model' => env('GOCHA_TRANSCRIPTION_MODEL', 'gpt-transcribe'),
+        // One attempt; the job (85 s) must end inside the queue's retry_after (90 s).
+        'timeout' => 60,
+        // Own budget, separate from the chat completions one.
+        'hourly_budget' => (int) env('GOCHA_TRANSCRIPTION_HOURLY_BUDGET', 120),
+        // Seconds of audio one sender may have transcribed per day.
+        'daily_seconds_per_user' => (int) env('GOCHA_TRANSCRIPTION_DAILY_SECONDS', 3600),
+        // OpenAI refuses files above 25 MB; voice notes are capped at 10 MB anyway.
+        'max_bytes' => 25 * 1024 * 1024,
+        // Translations made ahead in the job for the audience's languages.
+        'max_translation_languages' => 4,
+    ],
+
     'gocha_ai' => [
         'max_history' => 20,
         'max_tokens' => 600,

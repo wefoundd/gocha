@@ -8,6 +8,7 @@ use App\Services\Safety\ContentFilter;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Message extends Model
 {
@@ -87,6 +88,11 @@ class Message extends Model
     public function responses(): HasMany
     {
         return $this->hasMany(MessageResponse::class);
+    }
+
+    public function transcript(): HasOne
+    {
+        return $this->hasOne(MessageTranscript::class);
     }
 
     public function hides(): HasMany

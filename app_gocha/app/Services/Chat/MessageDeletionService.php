@@ -5,6 +5,7 @@ namespace App\Services\Chat;
 use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\MessageHide;
+use App\Models\MessageTranscript;
 use App\Models\User;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
@@ -29,6 +30,8 @@ class MessageDeletionService
 
             DB::transaction(function () use ($conversation, $message) {
                 $message->forceFill(['deleted_at' => now()])->save();
+                // The transcript goes with the note (2-08).
+                MessageTranscript::query()->where('message_id', $message->id)->delete();
                 $this->refreshConversationLastMessage($conversation);
             });
 

@@ -94,7 +94,15 @@ class MeteredOpenAiClient
             $body['temperature'] = 0.2;
         }
 
-        $response = $this->postWithRetry($url, $apiKey, $body, $correlationId, $step);
+        $response = $this->postWithRetry(
+            fn () => Http::timeout((int) config('gocha.openai.timeout', 20))
+                ->connectTimeout((int) config('gocha.openai.connect_timeout', 5))
+                ->withToken($apiKey)
+                ->acceptJson()
+                ->post($url, $body),
+            $correlationId,
+            $step,
+        );
 
         Cache::increment($hourKey);
         $newCount = (int) Cache::get($hourKey, 0);
@@ -128,25 +136,106 @@ class MeteredOpenAiClient
     }
 
     /**
-     * @param  array<string, mixed>  $body
+     * Speech to text for one recording (2-08). Separate hourly budget from the
+     * chat completions above, so voice notes can never starve translation or
+     * Catch Up, and reaching it does not open the shared circuit breaker. An
+     * open circuit (from the chat budget or an outage) still stops it.
+     *
+     * Logs carry the correlation id, step and model only: never audio or text.
+     *
+     * @return array{text: string, language: string|null}
+     */
+    public function transcribe(string $localPath, string $fileName, string $correlationId, string $step = 'voice-transcribe'): array
+    {
+        if (Cache::get('openai:circuit')) {
+            throw new OpenAiCircuitOpenException('OpenAI circuit breaker is open.');
+        }
+
+        $hourKey = 'openai:transcribe:calls:'.now()->format('YmdH');
+        Cache::add($hourKey, 0, now()->endOfHour());
+        $budget = (int) config('gocha.transcription.hourly_budget', 120);
+        if ((int) Cache::get($hourKey, 0) >= $budget) {
+            if (Cache::add('openai:transcribe:alert:'.$hourKey, 1, now()->endOfHour())) {
+                $this->alerts->send(
+                    'transcription',
+                    'openai-transcribe-budget',
+                    'OpenAI transcription budget of '.$budget.' calls this hour was reached. Voice notes are not transcribed until the hour ends.',
+                    'none',
+                    $correlationId,
+                );
+            }
+            throw new OpenAiBudgetExceededException('OpenAI transcription hourly budget reached.');
+        }
+
+        $apiKey = config('gocha.openai.api_key');
+        if (! is_string($apiKey) || $apiKey === '') {
+            throw new RuntimeException('OPENAI_API_KEY is not configured.');
+        }
+
+        $model = (string) config('gocha.transcription.model', 'gpt-transcribe');
+        $url = rtrim((string) config('gocha.openai.base_url', 'https://api.openai.com/v1'), '/').'/audio/transcriptions';
+        if (! str_starts_with($url, 'https://api.openai.com/')) {
+            throw new RuntimeException('OpenAI base URL is not allowlisted.');
+        }
+
+        // Counted before the call: a slow or failed upload still costs.
+        Cache::increment($hourKey);
+
+        $response = $this->postWithRetry(
+            function () use ($apiKey, $url, $model, $localPath, $fileName) {
+                $stream = fopen($localPath, 'rb');
+                if ($stream === false) {
+                    throw new RuntimeException('Recording could not be opened.');
+                }
+
+                return Http::timeout((int) config('gocha.transcription.timeout', 60))
+                    ->connectTimeout((int) config('gocha.openai.connect_timeout', 5))
+                    ->withToken($apiKey)
+                    ->acceptJson()
+                    ->attach('file', $stream, $fileName)
+                    ->post($url, ['model' => $model]);
+            },
+            $correlationId,
+            $step,
+            // One attempt: the job must end well inside the queue's retry_after (90 s).
+            1,
+        );
+
+        $payload = $response->json();
+        $text = data_get($payload, 'text');
+        if (! is_string($text)) {
+            throw new RuntimeException('OpenAI returned no transcript.');
+        }
+        // gpt-transcribe: languages[{code}]; older models with verbose_json: language.
+        $language = data_get($payload, 'languages.0.code') ?? data_get($payload, 'language');
+
+        Log::info('gocha.openai.call', [
+            'correlation_id' => $correlationId,
+            'step' => $step,
+            'model' => $model,
+            'hour_count' => (int) Cache::get($hourKey, 0),
+        ]);
+
+        return [
+            'text' => trim($text),
+            'language' => is_string($language) && $language !== '' ? $language : null,
+        ];
+    }
+
+    /**
+     * @param  \Closure(): Response  $send
      */
     private function postWithRetry(
-        string $url,
-        string $apiKey,
-        array $body,
+        \Closure $send,
         string $correlationId,
         string $step,
+        int $attempts = 3,
     ): Response {
-        $attempts = 3;
         $lastError = null;
 
         for ($attempt = 1; $attempt <= $attempts; $attempt++) {
             try {
-                $response = Http::timeout((int) config('gocha.openai.timeout', 20))
-                    ->connectTimeout((int) config('gocha.openai.connect_timeout', 5))
-                    ->withToken($apiKey)
-                    ->acceptJson()
-                    ->post($url, $body);
+                $response = $send();
 
                 if ($response->successful()) {
                     return $response;

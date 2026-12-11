@@ -17,6 +17,7 @@ use App\Services\Chat\GroupPostService;
 use App\Services\Chat\MessageDeletionService;
 use App\Services\Chat\MessagePayloadFactory;
 use App\Services\Chat\MessageSequencer;
+use App\Services\Chat\VoiceTranscriptionService;
 use App\Services\Locale\MessageTranslationService;
 use App\Services\Locale\TranslationBudget;
 use App\Services\Status\StatusService;
@@ -43,6 +44,7 @@ class ConversationController extends Controller
         private readonly BroadcastDeliveryService $broadcasts,
         private readonly MessagePayloadFactory $messagePayloads,
         private readonly ChatRealtime $realtime,
+        private readonly VoiceTranscriptionService $voiceTranscripts,
     ) {}
 
     private const MESSAGES_LEGACY_LIMIT = 200;
@@ -275,7 +277,7 @@ class ConversationController extends Controller
         $blocked = $this->blockedUserIdsFor($user);
         $query = $this->visibleMessagesQuery($conversation, $user)
             ->when($blocked !== [], fn ($query) => $query->whereNotIn('sender_user_id', $blocked))
-            ->with(['responses.user', 'sender']);
+            ->with(['responses.user', 'sender', 'transcript']);
 
         if (! $cursorMode) {
             // The newest messages, oldest first.
@@ -628,6 +630,12 @@ class ConversationController extends Controller
             );
 
         $this->broadcasts->deliver($conversation, $message, $user);
+
+        if ($isVoice) {
+            // Queued after commit; OpenAI is never called inside this request (2-08).
+            $this->voiceTranscripts->queue($conversation, $message, $user);
+            $message->unsetRelation('transcript');
+        }
 
         return response()->json([
             'message' => $this->toMessagePayload($message, $user),
