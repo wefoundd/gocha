@@ -99,26 +99,33 @@ class OrderTest extends TestCase
         $order = [
             [S::DRAFT, S::AWAITING_PAYMENT, A::CUSTOMER],
             [S::DRAFT, S::CANCELLED, A::CUSTOMER],
+            [S::DRAFT, S::CANCELLED, A::SYSTEM],
             [S::DRAFT, S::EXPIRED, A::SYSTEM],
             [S::AWAITING_PAYMENT, S::PAID, A::SYSTEM],
             [S::AWAITING_PAYMENT, S::CANCELLED, A::CUSTOMER],
             [S::AWAITING_PAYMENT, S::CANCELLED, A::BUSINESS],
+            [S::AWAITING_PAYMENT, S::CANCELLED, A::SYSTEM],
             [S::AWAITING_PAYMENT, S::EXPIRED, A::SYSTEM],
             [S::PAID, S::RECEIVED, A::BUSINESS],
             [S::PAID, S::CANCELLED, A::BUSINESS],
+            [S::PAID, S::CANCELLED, A::SYSTEM],
             [S::PAID, S::REFUNDED, A::SYSTEM],
             [S::RECEIVED, S::PREPARING, A::BUSINESS],
             [S::RECEIVED, S::CANCELLED, A::BUSINESS],
+            [S::RECEIVED, S::CANCELLED, A::SYSTEM],
             [S::RECEIVED, S::REFUNDED, A::SYSTEM],
             [S::PREPARING, S::OUT_FOR_DELIVERY, A::BUSINESS],
             [S::PREPARING, S::READY, A::BUSINESS],
             [S::PREPARING, S::CANCELLED, A::BUSINESS],
+            [S::PREPARING, S::CANCELLED, A::SYSTEM],
             [S::PREPARING, S::REFUNDED, A::SYSTEM],
             [S::OUT_FOR_DELIVERY, S::DELIVERED, A::BUSINESS],
             [S::OUT_FOR_DELIVERY, S::CANCELLED, A::BUSINESS],
+            [S::OUT_FOR_DELIVERY, S::CANCELLED, A::SYSTEM],
             [S::OUT_FOR_DELIVERY, S::REFUNDED, A::SYSTEM],
             [S::READY, S::COMPLETED, A::BUSINESS],
             [S::READY, S::CANCELLED, A::BUSINESS],
+            [S::READY, S::CANCELLED, A::SYSTEM],
             [S::READY, S::REFUNDED, A::SYSTEM],
             [S::DELIVERED, S::REFUNDED, A::SYSTEM],
             [S::COMPLETED, S::REFUNDED, A::SYSTEM],
@@ -629,9 +636,14 @@ class OrderTest extends TestCase
         $made = Order::query()->findOrFail($id);
         $this->businessMove($made, S::RECEIVED)->assertOk();
         $this->businessMove($made, S::PREPARING)->assertOk();
+        // Keeping the money is not an option once paid and before `ready` (REFUND_REQUIRED).
         $this->businessMove($made, S::CANCELLED, ['refund' => false])
+            ->assertStatus(422)
+            ->assertJsonPath('code', 'REFUND_REQUIRED')
+            ->assertJsonPath('status', S::PREPARING);
+        $this->businessMove($made, S::CANCELLED)
             ->assertOk()
-            ->assertJsonPath('order.refundRequested', false);
+            ->assertJsonPath('order.refundRequested', true);
         $this->assertSame(8, $this->stock($pizza));
 
         // An unpaid cancel never asks for a refund.
@@ -647,6 +659,51 @@ class OrderTest extends TestCase
         $pizza->fresh()->forceFill(['stock' => null])->save();
         $this->actingAs($this->customer)->postJson("/api/orders/{$id}/cancel")->assertOk();
         $this->assertNull($this->stock($pizza));
+    }
+
+    public function test_a_business_keeps_the_payment_only_after_a_failed_handover(): void
+    {
+        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
+
+        // Paid, and not handed over yet: a cancel must give the money back.
+        foreach ([S::PAID, S::RECEIVED, S::PREPARING] as $from) {
+            foreach (['delivery', 'pickup'] as $fulfilment) {
+                $order = $this->orderIn($from, $fulfilment);
+                $this->businessMove($order, S::CANCELLED, ['refund' => false])
+                    ->assertStatus(422)
+                    ->assertJsonPath('code', 'REFUND_REQUIRED')
+                    ->assertJsonPath('status', $from);
+                $this->assertSame($from, $order->fresh()->status);
+                $this->assertNull($order->fresh()->refund_requested_at);
+                $this->assertSame(0, CommerceTransition::query()->where('subject_id', $order->id)->count());
+
+                $this->businessMove($order, S::CANCELLED)->assertOk()->assertJsonPath('order.refundRequested', true);
+            }
+        }
+
+        // A pickup nobody collected, a delivery that failed at the door: the business may keep it.
+        foreach ([[S::READY, 'pickup'], [S::OUT_FOR_DELIVERY, 'delivery']] as [$from, $fulfilment]) {
+            $order = $this->orderIn($from, $fulfilment);
+            $this->businessMove($order, S::CANCELLED, ['refund' => false])
+                ->assertOk()
+                ->assertJsonPath('order.status', S::CANCELLED)
+                ->assertJsonPath('order.refundRequested', false);
+            $this->assertFalse($order->fresh()->needsRefund());
+
+            // The default is still to refund.
+            $order = $this->orderIn($from, $fulfilment);
+            $this->businessMove($order, S::CANCELLED)->assertOk()->assertJsonPath('order.refundRequested', true);
+        }
+
+        // Nothing was paid: there is nothing to keep or refund, so the flag does not matter.
+        $order = $this->orderIn(S::AWAITING_PAYMENT);
+        $this->businessMove($order, S::CANCELLED, ['refund' => false])
+            ->assertOk()->assertJsonPath('order.refundRequested', false);
+
+        // A finished order cannot be cancelled at all, with or without the flag.
+        $order = $this->orderIn(S::COMPLETED);
+        $this->businessMove($order, S::CANCELLED, ['refund' => false])
+            ->assertStatus(409)->assertJsonPath('code', 'INVALID_TRANSITION');
     }
 
     // ---- Expiry ----------------------------------------------------------
@@ -805,6 +862,73 @@ class OrderTest extends TestCase
         $bob = User::factory()->create();
         $other = $this->placeOrder($bob, $this->shop, $lines, $body)->assertCreated()->json('order.id');
         $this->assertNotSame($id, $other);
+    }
+
+    public function test_idempotency_keys_that_differ_only_in_case_are_two_keys(): void
+    {
+        $pizza = $this->product($this->shop, ['stock' => 5]);
+
+        $upper = $this->placeOrder($this->customer, $this->shop, [['itemId' => $pizza->id, 'quantity' => 1]], [
+            'idempotencyKey' => 'Checkout-Key-0001',
+        ])->assertCreated()->json('order.id');
+        // A different cart under the lower-case key is a new order, not a reuse of the first key.
+        $lower = $this->placeOrder($this->customer, $this->shop, [['itemId' => $pizza->id, 'quantity' => 2]], [
+            'idempotencyKey' => 'checkout-key-0001',
+        ])->assertCreated()->json('order.id');
+
+        $this->assertNotSame($upper, $lower);
+        $this->assertSame(2, $this->stock($pizza));
+        // Each key still replays its own order.
+        $this->placeOrder($this->customer, $this->shop, [['itemId' => $pizza->id, 'quantity' => 1]], [
+            'idempotencyKey' => 'Checkout-Key-0001',
+        ])->assertOk()->assertJsonPath('order.id', $upper);
+    }
+
+    public function test_refund_reasons_are_codes_from_a_fixed_set(): void
+    {
+        $order = $this->orderIn(S::PAID);
+
+        try {
+            $this->commerce()->markOrderRefunded($order->id, str_repeat('free text from a webhook ', 5));
+            $this->fail('Expected the reason to be refused.');
+        } catch (\InvalidArgumentException) {
+        }
+        $this->assertSame(S::PAID, $order->fresh()->status);
+
+        $this->assertSame(S::REFUNDED, $this->commerce()->markOrderRefunded($order->id, 'dispute_lost')->status);
+        $this->assertSame('dispute_lost', CommerceTransition::query()->where('subject_id', $order->id)->orderByDesc('id')->value('reason'));
+
+        // Every code fits the audit column.
+        foreach (\App\Support\CommerceReason::all() as $code) {
+            $this->assertLessThanOrEqual(48, strlen($code), $code);
+        }
+    }
+
+    public function test_submitting_a_draft_checks_the_business_and_blocks_again(): void
+    {
+        $pizza = $this->product($this->shop);
+        $draft = fn () => $this->placeOrder($this->customer, $this->shop, [['itemId' => $pizza->id, 'quantity' => 1]], ['draft' => true])
+            ->assertCreated()->json('order.id');
+        $submit = fn (int $id) => $this->actingAs($this->customer)->postJson("/api/orders/{$id}/submit");
+
+        // The business stopped taking orders since the draft was made.
+        $id = $draft();
+        $this->shop->forceFill(['status' => BusinessListingStatus::UNPUBLISHED])->save();
+        $submit($id)->assertStatus(409)->assertJsonPath('code', 'BUSINESS_UNAVAILABLE');
+        $this->assertSame(S::DRAFT, Order::query()->findOrFail($id)->status);
+        $this->shop->forceFill(['status' => BusinessListingStatus::APPROVED])->save();
+
+        // A block made since, either way.
+        foreach ([[$this->owner, $this->customer], [$this->customer, $this->owner]] as [$blocker, $blocked]) {
+            $id = $draft();
+            $block = UserBlock::query()->create(['blocker_user_id' => $blocker->id, 'blocked_user_id' => $blocked->id]);
+            $submit($id)->assertStatus(403)->assertJsonPath('code', 'FORBIDDEN');
+            $this->assertSame(S::DRAFT, Order::query()->findOrFail($id)->status);
+            $block->delete();
+        }
+
+        // Nothing in the way: it goes through.
+        $submit($draft())->assertOk()->assertJsonPath('order.status', S::AWAITING_PAYMENT);
     }
 
     public function test_creation_is_rate_limited_and_open_unpaid_orders_are_capped(): void

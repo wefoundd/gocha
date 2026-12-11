@@ -10,7 +10,9 @@ use App\Support\ReservationStatus as S;
  * is the only caller; nothing else writes `reservations.status`.
  *
  * System moves: `requested → cancelled` when the linked payment expired or the
- * business never answered before the start time.
+ * business never answered before the start time, and `requested` or
+ * `confirmed` → `cancelled` when the business's owner or the customer deletes
+ * their account.
  */
 final class ReservationTransitions
 {
@@ -24,7 +26,7 @@ final class ReservationTransitions
         S::CONFIRMED => [
             S::COMPLETED => [A::BUSINESS],
             S::NO_SHOW => [A::BUSINESS],
-            S::CANCELLED => [A::CUSTOMER, A::BUSINESS],
+            S::CANCELLED => [A::CUSTOMER, A::BUSINESS, A::SYSTEM],
         ],
         S::DECLINED => [],
         S::COMPLETED => [],

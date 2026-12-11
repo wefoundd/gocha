@@ -10,10 +10,12 @@ use App\Models\Conversation;
 use App\Models\Order;
 use App\Models\Reservation;
 use App\Models\User;
+use App\Models\UserBlock;
 use App\Services\Safety\ContentFilter;
 use App\Support\BusinessListingStatus;
 use App\Support\CatalogItemType;
 use App\Support\CatalogOptionSelection;
+use App\Support\CommerceReason;
 use App\Support\FulfilmentType;
 use App\Support\OrderActor;
 use App\Support\OrderKind;
@@ -39,11 +41,20 @@ use Throwable;
  * (`commerce_transitions`). Do not write `orders.status`,
  * `reservations.status` or `catalog_items.stock` for an order anywhere else.
  *
- * Lock order, always the same so two requests cannot deadlock:
- *   1. the reservation row (when one is involved),
- *   2. the order row,
- *   3. catalog item rows, in ascending id.
- * Creating takes only step 3, then inserts new rows.
+ * Lock order, always the same so two requests cannot deadlock (section 5 of
+ * the design note says why each step is where it is):
+ *   0. the conversation row, shared, when a create names a chat (a message
+ *      send locks the conversation, then its insert locks the sender's user
+ *      row; account deletion locks the user's conversations first too),
+ *   1. the acting user's row (customer or owner): every customer and owner
+ *      call takes it first, so the per-customer caps hold and the audit row's
+ *      user reference never waits behind an order lock,
+ *   2. the business listing row (shared when creating, exclusive when the
+ *      business or its owner's account is deleted),
+ *   3. the reservation row (when one is involved),
+ *   4. the order row,
+ *   5. catalog item rows, in ascending id.
+ * The system (payment webhook, expiry job) starts at step 3.
  *
  * Nothing here marks an order paid for a client. `markOrderPaid` and
  * `markOrderRefunded` are for the payment webhook (3-14) only.
@@ -106,18 +117,8 @@ class CommerceService
 
         $this->assertMayBuyFrom($customer, $business);
 
-        $open = Order::query()
-            ->where('customer_user_id', $customer->id)
-            ->where('kind', OrderKind::ORDER)
-            ->whereIn('status', OrderStatus::unpaid())
-            ->count();
-        if ($open >= (int) config('orders.max_open_unpaid_per_customer')) {
-            throw new OrderException(
-                'TOO_MANY_OPEN_ORDERS',
-                'Pay or cancel one of your open orders first.',
-            );
-        }
-
+        // The open-orders cap is checked inside the transaction, under the
+        // customer's lock: two orders sent at once cannot both slip under it.
         try {
             $order = DB::transaction(
                 fn () => $this->createOrder($customer, (int) $business->id, $key, $hash, $input),
@@ -138,10 +139,21 @@ class CommerceService
     public function submitOrder(Order $order, User $customer): Order
     {
         return $this->freshOrder(DB::transaction(function () use ($order, $customer) {
+            $this->lockUser($customer);
             [$locked] = $this->lockOrder((int) $order->id);
             $this->assertCustomer($locked->customer_user_id, $customer);
 
-            $this->moveOrder($locked, OrderStatus::AWAITING_PAYMENT, OrderActor::CUSTOMER, $customer, 'submitted');
+            // Submitting is placing the order: the same checks as creating it.
+            // A draft can sit for a while; the business may have closed or a
+            // block been made since.
+            if ($locked->status === OrderStatus::DRAFT) {
+                $business = $this->approvedBusiness((int) $locked->business_listing_id);
+                if (UserBlock::existsBetween((int) $customer->id, (int) $business->owner_user_id)) {
+                    throw new OrderException('FORBIDDEN', 'You cannot order from this business.', 403);
+                }
+            }
+
+            $this->moveOrder($locked, OrderStatus::AWAITING_PAYMENT, OrderActor::CUSTOMER, $customer, CommerceReason::SUBMITTED);
             $this->settleIfFree($locked);
 
             return $locked;
@@ -152,6 +164,7 @@ class CommerceService
     public function cancelOrderAsCustomer(Order $order, User $customer, ?string $note = null): Order
     {
         return $this->freshOrder(DB::transaction(function () use ($order, $customer, $note) {
+            $this->lockUser($customer);
             [$locked] = $this->lockOrder((int) $order->id);
             $this->assertCustomer($locked->customer_user_id, $customer);
             $this->assertOrdinaryOrder($locked);
@@ -161,7 +174,7 @@ class CommerceService
                 OrderStatus::CANCELLED,
                 OrderActor::CUSTOMER,
                 $customer,
-                'customer_cancelled',
+                CommerceReason::CUSTOMER_CANCELLED,
                 $this->text($note),
             );
 
@@ -176,7 +189,10 @@ class CommerceService
     /**
      * A fulfilment step, or a cancel / decline. `$refund` applies to a cancel
      * of an order that was paid: true (the default) asks for the money to go
-     * back; 3-14 makes the refund and then calls markOrderRefunded.
+     * back; 3-14 makes the refund and then calls markOrderRefunded. `false`
+     * (the business keeps the payment) is accepted only from `ready` (a pickup
+     * nobody collected) or `out_for_delivery` (a delivery that failed);
+     * anywhere else it is refused with 422 REFUND_REQUIRED.
      */
     public function transitionOrderAsBusiness(
         Order $order,
@@ -186,13 +202,30 @@ class CommerceService
         ?string $note = null,
     ): Order {
         return $this->freshOrder(DB::transaction(function () use ($order, $owner, $to, $refund, $note) {
+            $this->lockUser($owner);
             [$locked] = $this->lockOrder((int) $order->id);
             $this->assertOwner($locked->business_listing_id, $owner);
             $this->assertOrdinaryOrder($locked);
 
             $cancel = $to === OrderStatus::CANCELLED;
-            if ($cancel && $locked->paid_at !== null && ($refund ?? true)) {
-                $locked->refund_requested_at = now();
+            if ($cancel && $locked->paid_at !== null) {
+                $keep = $refund === false;
+                $from = (string) $locked->status;
+                if (
+                    $keep
+                    && ! in_array($from, OrderTransitions::businessMayKeepPayment(), true)
+                    && OrderTransitions::allows($locked->kind, $from, OrderStatus::CANCELLED, OrderActor::BUSINESS)
+                ) {
+                    throw new OrderException(
+                        'REFUND_REQUIRED',
+                        'A paid order can be cancelled only with a refund at this stage.',
+                        422,
+                        ['status' => $from],
+                    );
+                }
+                if (! $keep) {
+                    $locked->refund_requested_at = now();
+                }
             }
 
             $this->moveOrder(
@@ -200,7 +233,7 @@ class CommerceService
                 $to,
                 OrderActor::BUSINESS,
                 $owner,
-                $cancel ? 'business_cancelled' : 'business_update',
+                $cancel ? CommerceReason::BUSINESS_CANCELLED : CommerceReason::BUSINESS_UPDATE,
                 $this->text($note),
             );
 
@@ -273,8 +306,16 @@ class CommerceService
 
             $order->payment_intent_id = $paymentIntentId;
 
+            // The business is gone (deleted, or its owner deleted their
+            // account): nobody can fulfil the order, so it is never marked
+            // paid. Close it if it was still open, then record the money as a
+            // late payment to refund.
+            if ($this->businessGone($order) && in_array($order->status, OrderStatus::unpaid(), true)) {
+                $this->moveOrder($order, OrderStatus::CANCELLED, OrderActor::SYSTEM, null, CommerceReason::BUSINESS_DELETED);
+            }
+
             if ($order->status === OrderStatus::AWAITING_PAYMENT) {
-                $this->moveOrder($order, OrderStatus::PAID, OrderActor::SYSTEM, null, 'payment_succeeded');
+                $this->moveOrder($order, OrderStatus::PAID, OrderActor::SYSTEM, null, CommerceReason::PAYMENT_SUCCEEDED);
 
                 return $order;
             }
@@ -290,7 +331,7 @@ class CommerceService
                     null,
                     $order->status,
                     $order->status,
-                    'late_payment',
+                    CommerceReason::LATE_PAYMENT,
                 );
 
                 return $order;
@@ -303,9 +344,14 @@ class CommerceService
     /**
      * The whole payment went back. Called only by the payment webhook (3-14);
      * safe to call again. A partial refund does not change the status.
+     * `$reason` is one of CommerceReason::refund().
      */
-    public function markOrderRefunded(int $orderId, string $reason = 'refunded'): Order
+    public function markOrderRefunded(int $orderId, string $reason = CommerceReason::REFUNDED): Order
     {
+        if (! in_array($reason, CommerceReason::refund(), true)) {
+            throw new \InvalidArgumentException('Unknown refund reason: '.substr($reason, 0, 48));
+        }
+
         return $this->freshOrder(DB::transaction(function () use ($orderId, $reason) {
             [$order] = $this->lockOrder($orderId);
 
@@ -363,7 +409,7 @@ class CommerceService
                 return false;
             }
 
-            $this->moveOrder($order, OrderStatus::EXPIRED, OrderActor::SYSTEM, null, 'payment_window_passed');
+            $this->moveOrder($order, OrderStatus::EXPIRED, OrderActor::SYSTEM, null, CommerceReason::PAYMENT_WINDOW_PASSED);
 
             if ($reservation && $reservation->status === ReservationStatus::REQUESTED) {
                 $this->moveReservation(
@@ -371,7 +417,7 @@ class CommerceService
                     ReservationStatus::CANCELLED,
                     OrderActor::SYSTEM,
                     null,
-                    'payment_expired',
+                    CommerceReason::PAYMENT_EXPIRED,
                 );
             }
 
@@ -417,17 +463,7 @@ class CommerceService
 
         $this->assertMayBuyFrom($customer, $business);
 
-        $pending = Reservation::query()
-            ->where('customer_user_id', $customer->id)
-            ->where('status', ReservationStatus::REQUESTED)
-            ->count();
-        if ($pending >= (int) config('orders.max_pending_reservations_per_customer')) {
-            throw new OrderException(
-                'TOO_MANY_OPEN_RESERVATIONS',
-                'You have too many reservation requests waiting for an answer.',
-            );
-        }
-
+        // The pending cap is checked inside the transaction, under the customer's lock.
         try {
             $reservation = DB::transaction(
                 fn () => $this->createReservation($customer, (int) $business->id, $key, $hash, $input, $startsAt),
@@ -450,6 +486,7 @@ class CommerceService
     public function cancelReservationAsCustomer(Reservation $reservation, User $customer, ?string $note = null): Reservation
     {
         return $this->freshReservation(DB::transaction(function () use ($reservation, $customer, $note) {
+            $this->lockUser($customer);
             [$locked, $order] = $this->lockReservation((int) $reservation->id);
             $this->assertCustomer($locked->customer_user_id, $customer);
             $this->assertReservationMove($locked, ReservationStatus::CANCELLED, OrderActor::CUSTOMER);
@@ -464,13 +501,13 @@ class CommerceService
                 );
             }
 
-            $this->closeReservationPayment($order, OrderActor::CUSTOMER, $customer, 'reservation_cancelled', ! $wasConfirmed);
+            $this->closeReservationPayment($order, OrderActor::CUSTOMER, $customer, CommerceReason::RESERVATION_CANCELLED, ! $wasConfirmed);
             $this->moveReservation(
                 $locked,
                 ReservationStatus::CANCELLED,
                 OrderActor::CUSTOMER,
                 $customer,
-                'customer_cancelled',
+                CommerceReason::CUSTOMER_CANCELLED,
                 $this->text($note),
             );
 
@@ -491,11 +528,12 @@ class CommerceService
         ?string $note = null,
     ): Reservation {
         return $this->freshReservation(DB::transaction(function () use ($reservation, $owner, $to, $refund, $note) {
+            $this->lockUser($owner);
             [$locked, $order] = $this->lockReservation((int) $reservation->id);
             $this->assertOwner($locked->business_listing_id, $owner);
             $this->assertReservationMove($locked, $to, OrderActor::BUSINESS);
 
-            $reason = 'business_update';
+            $reason = CommerceReason::BUSINESS_UPDATE;
             switch ($to) {
                 case ReservationStatus::CONFIRMED:
                     if ($order && $order->status !== OrderStatus::PAID) {
@@ -509,13 +547,13 @@ class CommerceService
                     break;
 
                 case ReservationStatus::DECLINED:
-                    $reason = 'business_declined';
-                    $this->closeReservationPayment($order, OrderActor::BUSINESS, $owner, 'reservation_declined', true);
+                    $reason = CommerceReason::BUSINESS_DECLINED;
+                    $this->closeReservationPayment($order, OrderActor::BUSINESS, $owner, CommerceReason::RESERVATION_DECLINED, true);
                     break;
 
                 case ReservationStatus::CANCELLED:
-                    $reason = 'business_cancelled';
-                    $this->closeReservationPayment($order, OrderActor::BUSINESS, $owner, 'reservation_cancelled', $refund ?? true);
+                    $reason = CommerceReason::BUSINESS_CANCELLED;
+                    $this->closeReservationPayment($order, OrderActor::BUSINESS, $owner, CommerceReason::RESERVATION_CANCELLED, $refund ?? true);
                     break;
 
                 case ReservationStatus::COMPLETED:
@@ -530,7 +568,7 @@ class CommerceService
                     }
                     // The service was delivered, or the customer did not come: the business keeps the payment.
                     if ($order && $order->status === OrderStatus::PAID) {
-                        $this->moveOrder($order, OrderStatus::COMPLETED, OrderActor::BUSINESS, $owner, 'reservation_'.$to);
+                        $this->moveOrder($order, OrderStatus::COMPLETED, OrderActor::BUSINESS, $owner, $to === ReservationStatus::COMPLETED ? CommerceReason::RESERVATION_COMPLETED : CommerceReason::RESERVATION_NO_SHOW);
                     }
                     break;
             }
@@ -565,8 +603,8 @@ class CommerceService
                         return 0;
                     }
 
-                    $this->closeReservationPayment($order, OrderActor::SYSTEM, null, 'reservation_unanswered', true);
-                    $this->moveReservation($locked, ReservationStatus::CANCELLED, OrderActor::SYSTEM, null, 'unanswered');
+                    $this->closeReservationPayment($order, OrderActor::SYSTEM, null, CommerceReason::RESERVATION_UNANSWERED, true);
+                    $this->moveReservation($locked, ReservationStatus::CANCELLED, OrderActor::SYSTEM, null, CommerceReason::UNANSWERED);
 
                     return 1;
                 });
@@ -576,6 +614,135 @@ class CommerceService
         }
 
         return $closed;
+    }
+
+    // ---------------------------------------------------------------------
+    // Account and business deletion (docs/design/orders.md section 9)
+    // ---------------------------------------------------------------------
+
+    /**
+     * Settle the commerce of a user who is deleting their account, before the
+     * database cascade runs. Call inside the deletion transaction, after
+     * locking the user's conversations (step 0), with no plain read before it
+     * in that transaction: like a create (see lockItems), the rows to settle
+     * are found with locking reads and MySQL's view for plain reads must be
+     * taken after them, or the stock of an order committed a moment earlier
+     * would be missed. As the system:
+     *
+     * - every open order (`draft` to `ready`) and open reservation
+     *   (`requested`, `confirmed`) of the businesses they own is cancelled
+     *   with reason `business_deleted`, a refund requested on anything paid;
+     * - their own unpaid orders and open reservations are cancelled with
+     *   reason `customer_deleted`, a refund requested if a reservation was
+     *   paid. Their paid orders being fulfilled stay: the business still
+     *   delivers them, and the address is cleared when they finish (moveOrder).
+     *
+     * The store rules require deletion to be possible, so this never refuses.
+     */
+    public function settleAccountDeletion(User $user): void
+    {
+        // Step 1, then step 2: no new order can start for this customer or at
+        // these businesses until the deletion commits.
+        User::query()->whereKey($user->id)->lockForUpdate()->first(['id']);
+        $listingIds = BusinessListing::query()->where('owner_user_id', $user->id)->lockForUpdate()->pluck('id')
+            ->map(fn ($id) => (int) $id)->sort()->values()->all();
+        foreach ($listingIds as $listingId) {
+            BusinessListing::query()->whereKey($listingId)->lockForUpdate()->first(['id']);
+        }
+
+        $this->settleDeletion($listingIds, (int) $user->id);
+    }
+
+    /**
+     * The same for one business its owner deletes (BusinessListingService::delete):
+     * its open orders and reservations are cancelled with reason
+     * `business_deleted`. Call inside the deletion transaction, after locking
+     * the business's chats, with no plain read before it (as above).
+     */
+    public function settleBusinessDeletion(BusinessListing $business): void
+    {
+        User::query()->whereKey($business->owner_user_id)->lockForUpdate()->first(['id']);
+        BusinessListing::query()->whereKey($business->id)->lockForUpdate()->first(['id']);
+
+        $this->settleDeletion([(int) $business->id], null);
+    }
+
+    /**
+     * @param  list<int>  $listingIds  businesses being deleted
+     * @param  int|null  $customerId  the customer deleting their account
+     */
+    private function settleDeletion(array $listingIds, ?int $customerId): void
+    {
+        // Steps 3 and 4 for every row the cascade will touch: all the
+        // reservations, then all the orders, of these businesses and of this
+        // customer. Locking reads see the latest rows; nothing new can appear
+        // while the user and business locks above are held, and the plain
+        // reads below (lockOrder, releaseStock) see every row locked here.
+        // Item locks (step 5) come only after all of them, when an order
+        // gives its stock back.
+        $reservations = collect();
+        $orders = collect();
+        foreach ($listingIds as $listingId) {
+            $reservations = $reservations->merge(
+                Reservation::query()->where('business_listing_id', $listingId)->lockForUpdate()->get(['id']),
+            );
+        }
+        if ($customerId !== null) {
+            $reservations = $reservations->merge(
+                Reservation::query()->where('customer_user_id', $customerId)->lockForUpdate()->get(['id']),
+            );
+        }
+        foreach ($listingIds as $listingId) {
+            $orders = $orders->merge(
+                Order::query()->where('business_listing_id', $listingId)->lockForUpdate()->get(['id']),
+            );
+        }
+        if ($customerId !== null) {
+            $orders = $orders->merge(
+                Order::query()->where('customer_user_id', $customerId)->lockForUpdate()->get(['id']),
+            );
+        }
+
+        $closingBusiness = fn (mixed $listingId) => $listingId !== null
+            && in_array((int) $listingId, $listingIds, true);
+
+        foreach ($reservations->pluck('id')->map(fn ($id) => (int) $id)->unique()->sort() as $id) {
+            [$reservation, $payment] = $this->lockReservation($id);
+            if (! in_array($reservation->status, ReservationStatus::holdingSlot(), true)) {
+                continue;
+            }
+
+            $reason = $closingBusiness($reservation->business_listing_id)
+                ? CommerceReason::BUSINESS_DELETED
+                : CommerceReason::CUSTOMER_DELETED;
+            $this->closeReservationPayment($payment, OrderActor::SYSTEM, null, $reason, true);
+            $this->moveReservation($reservation, ReservationStatus::CANCELLED, OrderActor::SYSTEM, null, $reason);
+        }
+
+        foreach ($orders->pluck('id')->map(fn ($id) => (int) $id)->unique()->sort() as $id) {
+            [$order] = $this->lockOrder($id);
+            // A reservation's payment moved with its reservation above.
+            if ($order->isReservationPayment()) {
+                continue;
+            }
+
+            if ($closingBusiness($order->business_listing_id)) {
+                if (! in_array($order->status, OrderStatus::open(), true)) {
+                    continue;
+                }
+                $reason = CommerceReason::BUSINESS_DELETED;
+            } elseif (in_array($order->status, OrderStatus::unpaid(), true)) {
+                $reason = CommerceReason::CUSTOMER_DELETED;
+            } else {
+                // The customer's paid order: the business still fulfils it.
+                continue;
+            }
+
+            if ($order->paid_at !== null) {
+                $order->refund_requested_at = now();
+            }
+            $this->moveOrder($order, OrderStatus::CANCELLED, OrderActor::SYSTEM, null, $reason);
+        }
     }
 
     /** Bookings of one service that may overlap. The one place to add a per-business setting. */
@@ -612,9 +779,21 @@ class CommerceService
         }
 
         // Lock, then check, then decrement (catalog.md section 4). The locks
-        // are the first statement of the transaction on purpose: see lockItems.
-        $items = $this->lockItems(array_keys($wanted));
-        $business = $this->approvedBusiness($businessId);
+        // are the first statements of the transaction on purpose: see lockItems.
+        [$business, $items] = $this->lockForCreate($customer, $businessId, $input['conversationId'], array_keys($wanted));
+
+        $open = Order::query()
+            ->where('customer_user_id', $customer->id)
+            ->where('kind', OrderKind::ORDER)
+            ->whereIn('status', OrderStatus::unpaid())
+            ->count();
+        if ($open >= (int) config('orders.max_open_unpaid_per_customer')) {
+            throw new OrderException(
+                'TOO_MANY_OPEN_ORDERS',
+                'Pay or cancel one of your open orders first.',
+            );
+        }
+
         $conversationId = $this->conversationFor($customer, $business, $input['conversationId']);
         $currency = null;
         foreach ($wanted as $itemId => $quantity) {
@@ -684,7 +863,7 @@ class CommerceService
         ]);
         $order->lines()->createMany($rows);
 
-        $this->audit(CommerceTransition::ORDER, (int) $order->id, OrderActor::CUSTOMER, $customer, null, $status, 'created');
+        $this->audit(CommerceTransition::ORDER, (int) $order->id, OrderActor::CUSTOMER, $customer, null, $status, CommerceReason::CREATED);
         $this->settleIfFree($order);
 
         return $order;
@@ -702,14 +881,25 @@ class CommerceService
         CarbonImmutable $startsAt,
     ): Reservation {
         // The service row is the lock for its slots: bookings of one service
-        // are counted and inserted one at a time. It must be the first
-        // statement of the transaction, or the count below could miss a
+        // are counted and inserted one at a time. The locks must be the first
+        // statements of the transaction, or the count below could miss a
         // booking committed a moment ago: see lockItems.
         $itemId = $input['itemId'];
-        $locked = $this->lockItems([$itemId])->get($itemId);
-        $business = $this->approvedBusiness($businessId);
+        [$business, $items] = $this->lockForCreate($customer, $businessId, $input['conversationId'], [$itemId]);
+
+        $pending = Reservation::query()
+            ->where('customer_user_id', $customer->id)
+            ->where('status', ReservationStatus::REQUESTED)
+            ->count();
+        if ($pending >= (int) config('orders.max_pending_reservations_per_customer')) {
+            throw new OrderException(
+                'TOO_MANY_OPEN_RESERVATIONS',
+                'You have too many reservation requests waiting for an answer.',
+            );
+        }
+
         $conversationId = $this->conversationFor($customer, $business, $input['conversationId']);
-        $item = $this->sellable($locked, $business, CatalogItemType::SERVICE, $itemId);
+        $item = $this->sellable($items->get($itemId), $business, CatalogItemType::SERVICE, $itemId);
         if (! $item->duration_minutes) {
             throw $this->itemUnavailable($itemId);
         }
@@ -719,9 +909,16 @@ class CommerceService
         }
         $endsAt = $startsAt->addMinutes((int) $item->duration_minutes);
 
+        // A booking overlaps when it starts before this one ends and ends after
+        // it starts. No booking is longer than the longest service allowed,
+        // so one that started more than that before cannot reach this one:
+        // the lower bound keeps the scan on the (item, status, starts_at)
+        // index short however many past bookings the service has.
+        $longest = max((int) config('catalog.limits.max_duration_minutes', 1440), (int) $item->duration_minutes);
         $busy = Reservation::query()
             ->where('catalog_item_id', $item->id)
             ->whereIn('status', ReservationStatus::holdingSlot())
+            ->where('starts_at', '>', $startsAt->subMinutes($longest))
             ->where('starts_at', '<', $endsAt)
             ->where('ends_at', '>', $startsAt)
             ->get(['starts_at', 'ends_at']);
@@ -763,7 +960,7 @@ class CommerceService
                 $customer,
                 null,
                 OrderStatus::AWAITING_PAYMENT,
-                'reservation_requested',
+                CommerceReason::RESERVATION_REQUESTED,
             );
         }
 
@@ -794,7 +991,7 @@ class CommerceService
             $customer,
             null,
             ReservationStatus::REQUESTED,
-            'created',
+            CommerceReason::CREATED,
         );
 
         return $reservation;
@@ -848,6 +1045,14 @@ class CommerceService
         $closed = in_array($to, [OrderStatus::CANCELLED, OrderStatus::EXPIRED, OrderStatus::REFUNDED], true);
         if ($closed && in_array($from, OrderStatus::restockable(), true)) {
             $this->releaseStock($order);
+        }
+
+        // The customer deleted their account while the order was being
+        // fulfilled: the business needed the address until now, and no longer.
+        if ($order->customer_user_id === null && in_array($to, OrderStatus::terminal(), true)) {
+            $order->delivery_address = null;
+            $order->pickup_note = null;
+            $order->customer_note = null;
         }
 
         $order->save();
@@ -933,7 +1138,7 @@ class CommerceService
     private function settleIfFree(Order $order): void
     {
         if ($order->status === OrderStatus::AWAITING_PAYMENT && (int) $order->total_minor === 0) {
-            $this->moveOrder($order, OrderStatus::PAID, OrderActor::SYSTEM, null, 'nothing_to_pay');
+            $this->moveOrder($order, OrderStatus::PAID, OrderActor::SYSTEM, null, CommerceReason::NOTHING_TO_PAY);
         }
     }
 
@@ -997,13 +1202,15 @@ class CommerceService
     /**
      * Lock catalog rows one by one in ascending id, deleted ones included.
      *
-     * When creating, call this before any other query of the transaction.
-     * MySQL (REPEATABLE READ) fixes what plain SELECTs can see at the first
-     * plain SELECT; taken after the lock, that view includes everything the
-     * previous holder of the lock committed (its bookings, its option edits).
-     * Taken before, the overlap count would be stale and a slot could be
-     * booked twice. For the same reason these methods must not be called
-     * inside an outer transaction that has already read.
+     * When creating, this and the locks before it (lockForCreate) come
+     * before any plain query of the transaction. MySQL (REPEATABLE READ)
+     * fixes what plain SELECTs can see at the first plain SELECT; locking
+     * reads do not fix it. Taken after the locks, that view includes
+     * everything the previous holder committed (its bookings, its orders
+     * counted by the cap, its option edits). Taken before, the overlap count
+     * or the cap would be stale and a slot could be booked twice. For the same
+     * reason the create methods must not be called inside an outer transaction
+     * that has already read.
      *
      * @param  array<int, int>  $ids
      * @return Collection<int, CatalogItem> keyed by id; a missing id has no entry
@@ -1027,6 +1234,47 @@ class CommerceService
     // ---------------------------------------------------------------------
     // Checks
     // ---------------------------------------------------------------------
+
+    /**
+     * The locks of a create, in the order of the class comment, before any
+     * plain read of the transaction: the chat (shared), the customer, the
+     * business (shared), then the items.
+     *
+     * @param  array<int, int>  $itemIds
+     * @return array{0: BusinessListing, 1: Collection<int, CatalogItem>}
+     */
+    private function lockForCreate(User $customer, int $businessId, ?int $conversationId, array $itemIds): array
+    {
+        if ($conversationId !== null) {
+            Conversation::query()->whereKey($conversationId)->sharedLock()->first();
+        }
+        $this->lockUser($customer);
+
+        $business = BusinessListing::query()->whereKey($businessId)->sharedLock()->first();
+        if (! $business || $business->status !== BusinessListingStatus::APPROVED) {
+            throw new OrderException('BUSINESS_UNAVAILABLE', 'This business is not taking orders.', 409);
+        }
+
+        return [$business, $this->lockItems($itemIds)];
+    }
+
+    /**
+     * Lock the acting customer's or owner's row: step 1 of the lock order.
+     * Gone means the account was deleted while this request was in flight.
+     */
+    private function lockUser(User $user): void
+    {
+        if (! User::query()->whereKey($user->id)->lockForUpdate()->first(['id'])) {
+            throw new OrderException('FORBIDDEN', 'This account no longer exists.', 403);
+        }
+    }
+
+    /** The order's business was deleted, or its owner deleted their account. */
+    private function businessGone(Order $order): bool
+    {
+        return $order->business_listing_id === null
+            || ! BusinessListing::query()->whereKey($order->business_listing_id)->exists();
+    }
 
     private function approvedBusiness(int $businessId): BusinessListing
     {
@@ -1289,6 +1537,10 @@ class CommerceService
         string $reason,
         ?string $note = null,
     ): void {
+        if (! CommerceReason::isValid($reason)) {
+            throw new \LogicException('Unknown commerce reason code: '.substr($reason, 0, 48));
+        }
+
         CommerceTransition::query()->create([
             'subject_type' => $subject,
             'subject_id' => $subjectId,

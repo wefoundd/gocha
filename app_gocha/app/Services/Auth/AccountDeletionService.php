@@ -11,17 +11,19 @@ use App\Models\ConversationParticipant;
 use App\Models\LoginOtp;
 use App\Models\Message;
 use App\Models\ProfileCard;
-use App\Models\StatusItem;
 use App\Models\Order;
 use App\Models\Reservation;
+use App\Models\StatusItem;
 use App\Models\User;
 use App\Models\VerificationSubmission;
 use App\Services\Business\CatalogService;
 use App\Services\Chat\ChatMediaStorage;
+use App\Services\Commerce\CommerceService;
 use App\Services\Media\PrivateMedia;
 use App\Services\Push\PushTokenRegistry;
 use App\Support\CommunityGroupMembershipStatus;
 use App\Support\MessagePreview;
+use App\Support\OrderStatus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -40,11 +42,29 @@ class AccountDeletionService
     {
         $files = $this->collectFiles($user);
 
-        DB::transaction(function () use ($user) {
-            $conversationIds = ConversationParticipant::query()
-                ->where('user_id', $user->id)
-                ->pluck('conversation_id')
-                ->all();
+        // Read before the transaction on purpose: inside it, the first plain
+        // read fixes what later plain reads see (MySQL REPEATABLE READ), and
+        // that must come after the locks below (CommerceService::settleAccountDeletion).
+        $conversationIds = ConversationParticipant::query()
+            ->where('user_id', $user->id)
+            ->pluck('conversation_id')
+            ->all();
+        $listingIds = BusinessListing::query()->where('owner_user_id', $user->id)->pluck('id')->all();
+        $businessChatIds = $listingIds === []
+            ? []
+            : Conversation::query()->whereIn('business_listing_id', $listingIds)->pluck('id')->all();
+
+        DB::transaction(function () use ($user, $conversationIds, $businessChatIds) {
+            // Lock order (docs/design/orders.md section 5): the conversations
+            // first, as a message send does, then the user. A sender in one of
+            // these chats, or an order placed in a business chat, waits for
+            // the deletion instead of deadlocking with it.
+            $this->lockConversations(array_merge($conversationIds, $businessChatIds));
+
+            // Orders and reservations: open ones of the user's businesses, and
+            // the user's own unpaid ones, are cancelled by the system (refund
+            // requested where paid) before anything cascades.
+            app(CommerceService::class)->settleAccountDeletion($user);
 
             $this->handOverCommunityGroups($user);
 
@@ -59,12 +79,18 @@ class AccountDeletionService
             CatchUpBrief::query()->whereIn('conversation_id', $conversationIds)->delete();
 
             // Orders and reservations stay as records of a sale (their user
-            // link becomes NULL); what the customer typed does not.
-            Order::query()->where('customer_user_id', $user->id)->update([
-                'delivery_address' => null,
-                'pickup_note' => null,
-                'customer_note' => null,
-            ]);
+            // link becomes NULL); what the customer typed does not. A paid
+            // order still being fulfilled keeps its address until it finishes
+            // (delivered, completed, cancelled, refunded): CommerceService
+            // clears it then. Every reservation is closed by now.
+            Order::query()
+                ->where('customer_user_id', $user->id)
+                ->whereIn('status', OrderStatus::terminal())
+                ->update([
+                    'delivery_address' => null,
+                    'pickup_note' => null,
+                    'customer_note' => null,
+                ]);
             Reservation::query()->where('customer_user_id', $user->id)->update(['customer_note' => null]);
 
             $user->delete();
@@ -76,6 +102,20 @@ class AccountDeletionService
         $this->deleteFiles($user, $files);
 
         Log::info('gocha.account.deleted', ['user_id' => $user->id]);
+    }
+
+    /**
+     * Exclusive locks on conversation rows, in ascending id.
+     *
+     * @param  array<int, int|string>  $ids
+     */
+    private function lockConversations(array $ids): void
+    {
+        $ids = array_values(array_unique(array_map('intval', $ids)));
+        sort($ids);
+        foreach ($ids as $id) {
+            Conversation::query()->whereKey($id)->lockForUpdate()->first(['id']);
+        }
     }
 
     /**

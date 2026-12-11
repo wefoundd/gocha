@@ -121,6 +121,7 @@ class ReservationTest extends TestCase
             [S::CONFIRMED, S::NO_SHOW, A::BUSINESS],
             [S::CONFIRMED, S::CANCELLED, A::CUSTOMER],
             [S::CONFIRMED, S::CANCELLED, A::BUSINESS],
+            [S::CONFIRMED, S::CANCELLED, A::SYSTEM],
         ];
 
         foreach (S::all() as $from) {
@@ -335,6 +336,38 @@ class ReservationTest extends TestCase
         $this->book($guest(), $table, $this->at('08:00'))->assertCreated();   // 8-10 touches, does not overlap
 
         $this->assertSame(5, Reservation::query()->count());
+    }
+
+    public function test_the_overlap_search_reaches_back_exactly_one_longest_service(): void
+    {
+        config(['catalog.limits.max_duration_minutes' => 120]);
+        $bob = User::factory()->create();
+        $treatment = $this->service($this->salon, ['name' => 'Treatment', 'duration_minutes' => 120]);
+
+        // 08:01 to 10:01, booked while the treatment took two hours.
+        $this->book($this->customer, $treatment, $this->at('08:01'))->assertCreated();
+        // The owner shortens it to 30 minutes; the booking keeps its two hours.
+        app(CatalogService::class)->update($treatment->fresh(), ['durationMinutes' => 30]);
+
+        // 10:00 starts 119 minutes after it: inside the window, one minute of overlap.
+        $this->book($bob, $treatment, $this->at('10:00'))->assertStatus(409)->assertJsonPath('code', 'SLOT_FULL');
+        // 10:01 touches its end: free.
+        $this->book($bob, $treatment, $this->at('10:01'))->assertCreated();
+
+        // A booking that starts exactly one longest service before ends where the new one starts.
+        $massage = $this->service($this->salon, ['name' => 'Long massage', 'duration_minutes' => 120]);
+        $this->book($this->customer, $massage, $this->at('13:00'))->assertCreated();   // 13:00 to 15:00
+        $this->book($bob, $massage, $this->at('15:00'))->assertCreated();
+        $this->book($bob, $massage, $this->at('14:59'))->assertStatus(409);
+    }
+
+    public function test_reservation_keys_that_differ_only_in_case_are_two_keys(): void
+    {
+        $first = $this->book($this->customer, $this->haircut, $this->at('10:00'), ['idempotencyKey' => 'Booking-Key-01'])
+            ->assertCreated()->json('reservation.id');
+        $second = $this->book($this->customer, $this->haircut, $this->at('12:00'), ['idempotencyKey' => 'booking-key-01'])
+            ->assertCreated()->json('reservation.id');
+        $this->assertNotSame($first, $second);
     }
 
     // ---- Free and paid (PLAN Q12) ---------------------------------------

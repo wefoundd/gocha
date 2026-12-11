@@ -2,6 +2,8 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Database\Schema\ColumnDefinition;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 /**
@@ -35,7 +37,8 @@ return new class extends Migration
             // One PaymentIntent per order (3-14).
             $table->string('payment_intent_id')->nullable()->unique();
             // Client-supplied, per customer. NULL for the order of a paid reservation.
-            $table->string('idempotency_key', 64)->nullable();
+            // Compared byte for byte: `Key-1` and `key-1` are two keys.
+            $this->binary($table->string('idempotency_key', 64)->nullable());
             $table->char('request_hash', 64)->nullable();
             $table->dateTime('expires_at')->nullable();
             $table->dateTime('paid_at')->nullable();
@@ -88,7 +91,7 @@ return new class extends Migration
             $table->char('currency', 3);
             // The order that carries the payment, when payment_mode is not `none`.
             $table->foreignId('order_id')->nullable()->unique()->constrained('orders')->nullOnDelete();
-            $table->string('idempotency_key', 64);
+            $this->binary($table->string('idempotency_key', 64));
             $table->char('request_hash', 64);
             $table->dateTime('confirmed_at')->nullable();
             $table->dateTime('cancelled_at')->nullable();
@@ -114,6 +117,19 @@ return new class extends Migration
 
             $table->index(['subject_type', 'subject_id', 'id']);
         });
+    }
+
+    /**
+     * MySQL / MariaDB compare strings case-insensitively by default, so two
+     * idempotency keys differing only in case would hit the unique index or
+     * replay each other's order. Keys are ASCII (IdempotencyKey allows
+     * [A-Za-z0-9._:-]), so ascii_bin. SQLite already compares bytes.
+     */
+    private function binary(ColumnDefinition $column): void
+    {
+        if (in_array(DB::connection($this->getConnection())->getDriverName(), ['mysql', 'mariadb'], true)) {
+            $column->charset('ascii')->collation('ascii_bin');
+        }
     }
 
     public function down(): void

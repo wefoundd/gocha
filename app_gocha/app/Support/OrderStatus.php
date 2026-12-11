@@ -41,6 +41,28 @@ final class OrderStatus
     }
 
     /**
+     * Nothing more happens to the order except, possibly, a refund webhook
+     * (`refunded` from any of them). What a deleted customer typed is cleared
+     * when an order reaches one of these (docs/design/orders.md section 9).
+     *
+     * @return list<string>
+     */
+    public static function terminal(): array
+    {
+        return [self::DELIVERED, self::COMPLETED, self::CANCELLED, self::EXPIRED, self::REFUNDED];
+    }
+
+    /**
+     * Not finished: still unpaid, or paid and not yet handed over.
+     *
+     * @return list<string>
+     */
+    public static function open(): array
+    {
+        return array_values(array_diff(self::all(), self::terminal()));
+    }
+
+    /**
      * An order closed from one of these gives its stock back. From `preparing`
      * on the goods may already be made, so the owner recounts instead.
      *

@@ -11,7 +11,10 @@ use App\Support\OrderStatus as S;
  * caller; nothing else writes `orders.status`.
  *
  * `paid`, `expired` and `refunded` are system moves: the payment webhook
- * (3-14) and the expiry job. No client request can make them.
+ * (3-14) and the expiry job. No client request can make them. The system also
+ * cancels any open order when an account is deleted (AccountDeletionService):
+ * the business's owner (`business_deleted`) or an unpaid order's customer
+ * (`customer_deleted`).
  */
 final class OrderTransitions
 {
@@ -19,38 +22,38 @@ final class OrderTransitions
     private const ORDER = [
         S::DRAFT => [
             S::AWAITING_PAYMENT => [A::CUSTOMER],
-            S::CANCELLED => [A::CUSTOMER],
+            S::CANCELLED => [A::CUSTOMER, A::SYSTEM],
             S::EXPIRED => [A::SYSTEM],
         ],
         S::AWAITING_PAYMENT => [
             S::PAID => [A::SYSTEM],
-            S::CANCELLED => [A::CUSTOMER, A::BUSINESS],
+            S::CANCELLED => [A::CUSTOMER, A::BUSINESS, A::SYSTEM],
             S::EXPIRED => [A::SYSTEM],
         ],
         S::PAID => [
             S::RECEIVED => [A::BUSINESS],
-            S::CANCELLED => [A::BUSINESS],
+            S::CANCELLED => [A::BUSINESS, A::SYSTEM],
             S::REFUNDED => [A::SYSTEM],
         ],
         S::RECEIVED => [
             S::PREPARING => [A::BUSINESS],
-            S::CANCELLED => [A::BUSINESS],
+            S::CANCELLED => [A::BUSINESS, A::SYSTEM],
             S::REFUNDED => [A::SYSTEM],
         ],
         S::PREPARING => [
             S::OUT_FOR_DELIVERY => [A::BUSINESS],
             S::READY => [A::BUSINESS],
-            S::CANCELLED => [A::BUSINESS],
+            S::CANCELLED => [A::BUSINESS, A::SYSTEM],
             S::REFUNDED => [A::SYSTEM],
         ],
         S::OUT_FOR_DELIVERY => [
             S::DELIVERED => [A::BUSINESS],
-            S::CANCELLED => [A::BUSINESS],
+            S::CANCELLED => [A::BUSINESS, A::SYSTEM],
             S::REFUNDED => [A::SYSTEM],
         ],
         S::READY => [
             S::COMPLETED => [A::BUSINESS],
-            S::CANCELLED => [A::BUSINESS],
+            S::CANCELLED => [A::BUSINESS, A::SYSTEM],
             S::REFUNDED => [A::SYSTEM],
         ],
         S::DELIVERED => [S::REFUNDED => [A::SYSTEM]],
@@ -119,6 +122,19 @@ final class OrderTransitions
         }
 
         return $next;
+    }
+
+    /**
+     * A business cancelling a paid order must give the money back, except from
+     * these: a pickup nobody collected (`ready`) or a delivery that failed at
+     * the door (`out_for_delivery`). Anywhere else `refund: false` is refused
+     * with REFUND_REQUIRED.
+     *
+     * @return list<string>
+     */
+    public static function businessMayKeepPayment(): array
+    {
+        return [S::READY, S::OUT_FOR_DELIVERY];
     }
 
     /**
