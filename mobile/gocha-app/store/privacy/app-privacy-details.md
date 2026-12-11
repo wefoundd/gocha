@@ -1,4 +1,4 @@
-# App Store privacy details (Gocha iOS, Phase 1A build)
+# App Store privacy details (Gocha iOS, Phase 1A build; Phase 3 changes below)
 
 Answer sheet for **App Store Connect → App Privacy**. A person fills in the form;
 this file says what to pick and why. Checked against the code on `phase/1a`
@@ -67,15 +67,15 @@ websites, and the app has no `NSPrivacyTrackingDomains`.
 
 | Category | Why not |
 |---|---|
-| Contact Info: Phone Number | The iOS app has no phone sign-in or phone entry yet (web only). Changes with native phone sign-in (1A-21), see below. |
-| Contact Info: Physical Address, Other Contact Info | Not asked for. Business or group addresses are content the user publishes, declared as Other User Content. |
+| Contact Info: Phone Number | The iOS app has no phone sign-in or phone entry yet (web only). Changes with native phone sign-in (1A-21), and with Phase 3 (business phone), see below. |
+| Contact Info: Physical Address, Other Contact Info | Not asked for. Business or group addresses are content the user publishes, declared as Other User Content. Phase 3 adds Physical Address for delivery orders, see below. |
 | Health and Fitness, Financial Info, Sensitive Info | Not collected. |
 | Location (Precise, Coarse) | The app never reads device location. |
 | Contacts | No access to the address book. |
 | User Content: Gameplay Content, Customer Support | Not collected in the app (support is by email). |
 | Browsing History, Search History | Search terms are sent to our API to run the search and are not stored. |
 | Identifiers: Device ID | No device identifier is sent today. Changes with push (1A-08), see below. |
-| Purchases | No purchases in Phase 1A. |
+| Purchases | No purchases in Phase 1A. Phase 3 adds Purchase History (orders and reservations), see below. |
 | Usage Data: Advertising Data, Other Usage Data | Not collected. |
 | Diagnostics (Crash Data, Performance Data, Other) | No crash or performance SDK. Server error logs do not count as collected app data. |
 | Other Data | Settings switches and chat flags are part of the account, not a separate data type. |
@@ -171,6 +171,124 @@ changes because WebRTC brings its own encryption (same file, section 3.4).
 SDK is in the app and which processes data for us only. Name it in the privacy
 policy.
 
+## Phase 3 (Gocha Business): answers for the release built from `phase/3`
+
+Checked against `origin/phase/3` at `73a8c8e` on 2026-12-12 (3-01 to 3-17 merged,
+3-15 web part only). **(3-17)** marks what the admin pages added.
+Use this section, together with the Calls section if calls ship in the same
+release, for the first store build from `phase/3`. The release checklist is
+`docs/ops/release-3-18.md`; the policy and terms input is
+`policy-and-terms-phase-3.md` in this folder.
+
+**What the iOS app does with data in Phase 3**
+
+- **Business listings (owner).** Name, category, description, address (typed;
+  Google Places autocomplete runs on our server), website, and since 3-05 a
+  business **phone number**, **email** and opening hours. Public once an admin
+  approves the listing. A sole trader's phone or email can be personal data.
+- **Business photos (owner, 3-07).** Cover and gallery photos from the photo
+  library or camera, re-encoded on our server without EXIF or GPS, public on the
+  listing. Each photo stores who ticked the rights statement, when, and its
+  wording version. With the website reader on (off by default), the owner can
+  also pick images found on their own website; our server downloads them.
+- **Catalog (owner, 3-09).** Products and services with prices, options, stock
+  and item photos. Public.
+- **AI business draft (owner, 3-05/3-06; built, off by default,
+  `GOCHA_BUSINESS_EXTRACTION_ENABLED`).** Only for owners who allowed AI
+  features. The owner gives their website address and/or menu or price-list
+  photos and PDFs (on our private disk). Our server reads the public website
+  (`GochaBot`, obeys robots.txt) and sends the page text and the menu files to
+  **OpenAI** to draft the listing and catalog. Nothing is published until the
+  owner reviews and applies it. Drafts and uploads are deleted after apply, or
+  after 30 days.
+- **Verification documents (owner, 3-03).** A photo or PDF that shows the person
+  runs the business (licence, registration certificate). Private disk, never on
+  the listing, seen only by Gocha admins (signed links; **(3-17)** the web admin
+  logs every view).
+- **Orders and reservations (customer, 3-10/3-11/3-12).** What the customer
+  orders or books from a business's catalog: items, options, quantities, prices,
+  total, pickup or **delivery address**, a note, or the service, date, time and
+  party size. Stored on our server, linked to the customer's account, shown to
+  that business and to the customer (cards in the business chat, Order history,
+  the owner's Orders screen), with a status history.
+- **Business chats (3-02).** Messages between a customer and a business work like
+  any chat (already declared under messages).
+- **Payments (3-14/3-15): none in the iOS app.** The native app has no payment
+  sheet and no Stripe SDK in this build; Pay answers "Payments are coming soon".
+  Payments are also switched off on the server. On the **web** app, when payments
+  are switched on, card details are typed into Stripe's own form (loaded from
+  `js.stripe.com`) and go **only to Stripe**; our server never sees them. We
+  store Stripe ids and amounts (payment, refund, dispute, payout) and the
+  ledger, never card data. A business owner sets up payments on Stripe's hosted
+  pages in the system browser; what they enter there (identity, bank account) is
+  collected by Stripe, not by the app. We send Stripe the business name, website,
+  the owner's account email and our business id to create the Stripe account.
+- **Admin moderation (3-16, 3-17).** Admins approve, reject and **(3-17)**
+  suspend listings with a reason the owner sees; review verification documents;
+  resolve reports with a note; **(3-17)** disable a user account (all sign-ins
+  revoked, sign-in refused). Every admin action is in an append-only audit log.
+  No new data is collected from the app for this; it uses data already declared.
+
+**Changes in App Store Connect** (purpose App Functionality, linked to the user,
+not used for tracking, for every row)
+
+| App Store category | Data type | Change | Why |
+|---|---|---|---|
+| Contact Info | **Phone Number** | **Add** | Business contact phone on a listing (optional field). Was "not collected" because iOS had no phone entry |
+| Contact Info | **Physical Address** | **Add** | Delivery address on a delivery order (optional; pickup orders have none). Business and group addresses stay under Other User Content |
+| Purchases | **Purchase History** | **Add** | Orders and reservations the customer places with businesses, linked to the account. Recorded even while payments are off |
+| Contact Info | Email Address | Already declared; now also the business contact email | |
+| User Content | Photos or Videos | Already declared; now also business, gallery and catalog photos, and menu photos for the AI draft | |
+| User Content | Other User Content | Already declared; now also catalog items, opening hours, order and booking notes, menu PDFs and **business verification documents** | |
+| User Content | Emails or Text Messages | Already declared; business chats and the order and reservation cards in them | |
+| Usage Data | Product Interaction | Unchanged | |
+| Financial Info | Payment Info | **Not collected** in this build: no card entry in the iOS app. Re-decide when the native Stripe sheet ships (table below) | |
+| Financial Info | Other Financial Info | **Not collected**: payout figures shown to an owner are read from Stripe by our server, not collected from the device | Lawyer to confirm |
+| Identifiers | Device ID | Unchanged by Phase 3 (the Calls section adds it) | |
+
+**Changes in `PrivacyInfo.xcprivacy`:** add
+`NSPrivacyCollectedDataTypePhoneNumber`, `NSPrivacyCollectedDataTypePhysicalAddress`
+and `NSPrivacyCollectedDataTypePurchaseHistory` (each linked, App Functionality,
+not tracking). Owner, in the same build as the version bump; not done in the
+docs task. No new SDK, so no new required-reason API.
+
+**Third parties in Phase 3**
+
+- **Stripe** (web only in this build, and only once payments are on): card
+  payments for the business's own Stripe account (direct charges; the business is
+  the seller and Stripe charges its fees to the business; Gocha takes its fee as
+  an application fee). Receives the card details from Stripe's own form, plus the
+  amount, currency, our order id and business id. Hosts business onboarding.
+  Stripe's own privacy policy applies to what Stripe collects. Name it in the
+  privacy policy.
+- **OpenAI** (only with AI extraction on, and only for owners who allowed AI):
+  website text and menu photos/PDFs for the AI draft. Service provider; name the
+  new use in the privacy policy before the switch is turned on.
+- **Google Places** (unchanged): address text for autocomplete, from our server.
+- **The business itself** is another user, not a third party: the customer sends
+  it their order, address and note by placing the order.
+
+**Account deletion in Phase 3** (Settings → Delete account, `AccountDeletionService`)
+
+- First, open orders and reservations at the user's businesses, and the user's
+  own unpaid orders and open reservations, are cancelled (a refund is requested
+  on anything paid). The user's businesses, catalogs, photos, drafts, menu
+  uploads and verification documents are deleted.
+- **Kept, unlinked:** orders and reservations stay as records of the sale with
+  the customer link removed, and what the customer typed (delivery address,
+  notes) is cleared. A paid order still being fulfilled keeps its address until
+  it is finished. The payment ledger, refunds, disputes and payouts stay (no
+  card data). A deleted business's Stripe account stays at Stripe under the
+  owner's control. The admin audit log is never deleted. Reports stay for
+  moderation. The privacy policy must say this; how long sale records are kept
+  is a lawyer decision (`policy-and-terms-phase-3.md`).
+- **(3-17)** A disabled account cannot sign in, so it cannot use in-app deletion;
+  deletion is by email to support@gocha.ai. Say so on the delete-account page.
+
+**Age rating:** no change from Phase 3 (physical goods and services from
+businesses; no gambling, no digital goods). Owner to re-answer if Apple adds a
+question about commerce.
+
 ## Answers that change when later features ship
 
 | When this ships | Change in App Store Connect | Change in `PrivacyInfo.xcprivacy` |
@@ -180,12 +298,16 @@ policy.
 | **Calls (Phase 1B)** | See the "Calls" section above: add Device ID; live media is not collected; call records fall under Product Interaction and messages. | Add Device ID. Camera and microphone strings already cover calls (1B-05). 1B-03 adds `voip` and `audio` to `UIBackgroundModes`. |
 | **AI transcription (2-08, built, off) and Phase 4 AI** | Voice audio goes to OpenAI when transcription is on. Audio Data is already declared (App Functionality); no new type. The privacy policy must say voice messages of opted-in users are sent to OpenAI for transcription before the switch is turned on. If AI output is used to tailor what a user sees, add the **Product Personalization** purpose to the affected types. | Same purpose change. |
 | **Any analytics or crash SDK** | Add Diagnostics (and Usage Data if it records taps). | Check the SDK's manifest; add only what it does not declare. |
-| **Payments (Phase 3)** | Add Purchases / Financial Info as the payment flow requires. | Same. |
+| **Phase 3 (Gocha Business)** | See the "Phase 3" section above: add Phone Number, Physical Address and Purchase History. | Add the same three types. |
+| **Native Stripe payment sheet (3-15 native, waits on the owner-approved build check)** | Re-check **Financial Info → Payment Info** against Stripe's published App Store privacy guidance for the `@stripe/stripe-react-native` version added (card details are typed in Stripe's sheet and never reach our server). Apple Pay: no extra data type. | Check the Stripe pods' own privacy manifests after `pod install`; add only what they do not declare. Apple Pay needs the Merchant ID capability. |
 
 ## Other App Store Connect answers
 
 - **Privacy Policy URL:** https://gocha.ai/privacy. It must mention voice
   messages, files, photos and videos, read receipts, and OpenAI for AI features.
+  From Phase 3 also business listings, verification documents, orders and
+  reservations, Stripe, the AI business draft and admin moderation
+  (`policy-and-terms-phase-3.md`).
 - **Support URL:** https://gocha.ai (support@gocha.ai)
 - **Account deletion:** in the app at Settings → Delete account (guideline
   5.1.1(v)). It deletes the account, messages, statuses, profile cards, listings,
