@@ -35,9 +35,9 @@ Planned next: in-chat commerce (orders, bookings, payments), a full AI assistant
 - **Validation** is inline with `$request->validate()`. There is no `app/Http/Requests` and no `app/Http/Resources`.
 - **Payloads** are built by model methods (`toPayload`, `toAuthPayload`, `toSummaryPayload`, `toPublicPayload`, `toOwnerPayload`) or by private `toXPayload` methods in controllers.
 - **Enum-like constants** are final classes with string constants and `all()` in `app/Support/` (not PHP enums). Examples: `MessageType`, `ConversationType`, `AppLanguage`, `BusinessListingStatus`, `GroupPrivacy`, `StatusType`, `VerificationStatus`, the `ProfileCard*` classes, `CorrelationId`.
-- **Services** live in `app/Services/<Area>/XService.php`. Areas: Ai, Alerts, Auth, Business, CatchUp, Chat, GochaAi, Groups, Locale, Mail, Media, Places, Profile, Push, Safety, Status, Verification, and Calls (1B-02). Queued jobs are in `app/Jobs` (`Push/SendMessagePushes`, `Calls/ExpireCallRing`, `Calls/EndDroppedParticipant`, `QueuePing`); broadcast events in `app/Events/Chat` and `app/Events/Calls`.
+- **Services** live in `app/Services/<Area>/XService.php`. Areas: Ai, Alerts, Auth, Business, CatchUp, Chat, GochaAi, Groups, Locale, Mail, Media, Places, Profile, Push, Safety, Status, Verification, and Calls (1B-02). Queued jobs are in `app/Jobs` (`Push/SendMessagePushes`, `Calls/ExpireCallRing`, `Calls/EndDroppedParticipant`, `Chat/TranscribeVoiceMessage`, `Chat/TranslateVoiceTranscript`, `Chat/PurgeSenderTranscripts`, `QueuePing`); broadcast events in `app/Events/Chat` and `app/Events/Calls`.
 - **Config:**
-  - `config/gocha.php`: realtime (public socket address), auth/OTP limits and `auth.device_tokens` (rotation), moderation, review_login, firebase, push, calls (kill switch, provider, LiveKit keys, timeouts, `e2ee` for end-to-end media encryption, off), resend, google_places, openai (model, hourly budget), private_media, chat_media (upload limits), voice (transcoding), gocha_ai, catch_up, alerts, ai style rules.
+  - `config/gocha.php`: realtime (public socket address), auth/OTP limits and `auth.device_tokens` (rotation), moderation, review_login, firebase, push, calls (kill switch, provider, LiveKit keys, timeouts, `e2ee` for end-to-end media encryption, off), resend, google_places, openai (model, hourly budget), transcription (2-08: kill switch, model, own budget, daily cap), private_media, chat_media (upload limits), voice (transcoding), gocha_ai, catch_up, alerts, ai style rules.
   - `config/reverb.php` and `config/broadcasting.php` (`reverb` connection): realtime. `BROADCAST_DRIVER=log` is forced to `null` outside `local` and `testing`, because it would write message text to the log.
   - `config/business.php`: the industry list, validated with `Rule::in`.
 - **Exceptions:** `app/Exceptions/Handler.php` plus the domain exceptions `GroupPostException`, `CallException`, `OtpRequestException` and `OtpVerificationException`.
@@ -124,6 +124,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - `verification_submissions`: ID documents.
 - **Status:** `status_items` (expires_at) and `status_views`.
 - **AI:** `catch_up_briefs` (summary, attention, plans, priority, source_message_id) and `pipeline_heartbeats`.
+- **Transcripts** (2-08): `message_transcripts` (message_id unique, cascade; status `pending|processing|done|failed|unavailable`; `text` and `translations` encrypted, `longText`; `language`; `reason` code).
 - **Profile cards:** `profile_cards` and `profile_card_accesses`.
 - **Auth and safety:** `login_otps`, `personal_access_tokens` (plus `rotated_from_id`, `rotated_via`, `rotated_at` from 1A-17), `account_links`, `user_blocks`, `content_reports`.
 - **Push:** `device_push_tokens`, one row per (device id, account), tied to the Sanctum token that registered it (1A-08).
@@ -152,7 +153,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - Polls support `vote|multi` and an anonymous option. RSVP choices are `going|maybe|cant`.
   - The payload exposes `message.post` with viewer flags (`canClaim`, `canClose`, `canUnclaim`). These fields are pinned for shipped builds (`StructuredCardTest`).
   - **Structured card (2-02, `docs/design/structured-card.md`):** offer, poll and rsvp messages also carry `message.card`, slots resolved per viewer (`media`, `title`, `body`, `rows`, `choices`, `primaryAction`/`secondaryAction` with `labelKey` + English `label`, `statusBadge`, `footnote`, `compact`, `version`). One presenter per type in `app/Services/Chat/Cards/`, registered in `StructuredCardFactory`, reading the same `post` flags. Additive; actions still go only through `act`.
-- **Message payload** (`toMessagePayload`): id (string), type, text, originalText, isTranslated, sourceLanguage, sentAt, senderUserId, senderName, isOutgoing, status (`sent|delivered|read`), post, card (interactive types only), plus mediaUrl, fileName and mimeType for image, voice and file. Voice and file add `fileSize` (bytes) and voice adds `durationSec`. Built in `MessagePayloadFactory`.
+- **Message payload** (`toMessagePayload`): id (string), type, text, originalText, isTranslated, sourceLanguage, sentAt, senderUserId, senderName, isOutgoing, status (`sent|delivered|read`), post, card (interactive types only), plus mediaUrl, fileName and mimeType for image, voice and file. Voice and file add `fileSize` (bytes) and voice adds `durationSec` and `transcript` (2-08: `{status, text, originalText, isTranslated, language}` or null; text only for viewers allowed to see it). Built in `MessagePayloadFactory`.
 - **Receipts:**
   - `delivered_at` is set when messages are fetched; `POST /read` sets `read_at` and resets unread to zero.
   - There are no per-reader receipts in groups.
@@ -172,7 +173,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
     - Capability header: an encrypted call refuses start, accept and token without `X-Gocha-Call-E2EE: 1` (`426 CALL_UPDATE_REQUIRED`), before any state change. An encrypted call without its key gives no token (`409 CALL_ENCRYPTION_UNAVAILABLE`).
     - Wording limit: the server holds the key during the call, so never claim "only the participants can read it".
   - **Built, not live:** off by default (`GOCHA_CALLS_ENABLED=false`), no LiveKit project, no ringing push. The 1:1 client (1B-05) ran web ↔ web against a local LiveKit server only.
-- **Deleting** (`MessageDeletionService`): `scope=me` hides the message for the viewer; `scope=everyone` is allowed for the sender only.
+- **Deleting** (`MessageDeletionService`): `scope=me` hides the message for the viewer; `scope=everyone` is allowed for the sender only and also deletes the voice-note transcript.
 - **Typing:** a cache key with a 6-second TTL. The app polls it only while its socket is down; otherwise `typing` events carry it.
 - **Translation** (`Locale/MessageTranslationService`):
   - Runs inside `toMessagePayload` for each viewer, through OpenAI.
@@ -198,6 +199,10 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - `CatchUpBriefValidator` checks the result, which is upserted into `catch_up_briefs`.
   - `gocha:catch-up-watchdog` (every 10 minutes) alerts if the heartbeat is stale.
   - `GET /catch-up` reads the stored briefs.
+- **Voice-note transcription** (2-08, `docs/design/transcription.md`). **Built, off** (`GOCHA_TRANSCRIPTION_ENABLED=false`).
+  - `Chat/VoiceTranscriptionService`: `queue` after a voice upload writes a `pending` row and dispatches `Jobs/Chat/TranscribeVoiceMessage` (id only, after commit). The job reads the file from the private disk, calls `MeteredOpenAiClient::transcribe` (model `gocha.transcription.model`, default `gpt-transcribe`; own hourly key and budget 120; per-sender cap of 3600 s of audio, measured with ffprobe or estimated from size, and 200 notes a day, reserved before the call; one attempt, job timeout 85 s; the row is claimed `pending` -> `processing` so only one worker calls OpenAI), stores text + language, broadcasts `message.updated` (`reason: transcript`), then, when a language was detected, queues one `TranslateVoiceTranscript` per audience language (max 4) through `MessageTranslationService::translateTranscript`, which uses its own hourly budget that never opens the shared circuit. Turning AI off (`POST /profile/ai-consent`) queues `PurgeSenderTranscripts`, which wipes that sender's transcripts and announces them. `MeteredOpenAiClient` takes every hourly budget with an atomic increment, then compares.
+  - Gates: kill switch; sender `allowsAiProcessing()` (at queue, job and read time); viewer `allowsAiProcessing()` at read time, otherwise `unavailable` with no text; broadcast lists are not transcribed; a `sync` queue outside local/testing skips it (never OpenAI inside a request). Budget, cap and errors end softly (`unavailable` / `failed`).
+  - Never in push previews, logs, the queue or `failed_jobs` (`VoiceTranscriptionTest`).
 - **Gocha AI chat** (`GochaAi/GochaAiChatService`): a stateless general assistant over the history the client sends. It has no tools, no database access and stores nothing.
 
 ### Other services
@@ -381,6 +386,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 | DM, group and broadcast text chat, receipts, typing, delete, translation | Real (socket when the server publishes one, polling otherwise) |
 | Images in chat | Real on web, iOS and Android (native picking since 1A-12) |
 | Voice notes and files in chat | Real on all three. Uploaded with progress; a failed upload stays in the chat with "Try again" (`ChatContext.deliverUpload`, `retryMessage`). Browser WebM voice notes are converted to `.m4a` when `ffmpeg` is on the server |
+| Voice-note transcripts (2-08) | Built, off (`GOCHA_TRANSCRIPTION_ENABLED=false`). "Transcribing…" then a collapsible "Show transcript" under the player (`components/chat/VoiceTranscriptView.tsx`, state mapping `src/chat/voiceTranscript.ts`), translated when the viewer reads another language. Never run against the real OpenAI API |
 | Chat media URLs | Signed and short-lived (1A-16); existing files move to the private disk only after `gocha:media-make-private` runs on the server |
 | Offer, poll and RSVP group posts | Real |
 | Catch Up | Real |
@@ -447,6 +453,7 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
   |---|---|
   | Realtime | 1A-02 runtime applied, `QUEUE_CONNECTION=redis` and `gocha:queue-ping` passing, then `BROADCAST_DRIVER=reverb`, then `REVERB_CLIENT_HOST` (server-runtime.md section 6). Until then `/api/meta` says `realtime: null` and the apps poll |
   | Push | Firebase project, APNs key, the 1A-10 client, the queue worker, then `GOCHA_PUSH_ENABLED=true` with driver `fcm` (`docs/design/push.md`) |
+  | Transcription | Queue worker, `OPENAI_API_KEY`, privacy policy names OpenAI for voice audio, then `GOCHA_TRANSCRIPTION_ENABLED=true` (`docs/design/transcription.md` section 7) |
   | Private media | New uploads are private as soon as the code deploys. Existing files: `gocha:media-make-private`, then `--delete-public` a week later (`docs/ops/private-media.md`) |
   | Google photos cleanup | `gocha:purge-google-import-photos --dry-run`, then without `--dry-run`, once after deploy |
   | Data migrations | Message sequences, token rotation columns, chat flags, settings columns, push tokens, Google reviews cleared. Rehearse on staging with a production copy first (PLAN release gate) |
@@ -462,6 +469,7 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
   - Realtime: `BROADCAST_DRIVER` (now `null` by default), `REVERB_APP_ID`, `REVERB_APP_KEY`, `REVERB_APP_SECRET`, `REVERB_HOST`, `REVERB_PORT`, `REVERB_SCHEME`, `REVERB_SERVER_HOST`, `REVERB_SERVER_PORT`, `REVERB_ALLOWED_ORIGINS`, `REVERB_CLIENT_HOST`, `REVERB_CLIENT_PORT`, `REVERB_CLIENT_SCHEME`, `REVERB_CLIENT_PATH`, plus Redis `REDIS_DB`, `REDIS_CACHE_DB`, `REDIS_PREFIX`, `CACHE_PREFIX` on the shared server.
   - Tokens: `GOCHA_TOKEN_ROTATION_ENABLED`, `GOCHA_SWITCH_REQUIRES_DEVICE_TOKEN`.
   - Media: `GOCHA_MEDIA_URL_TTL_MINUTES`, `GOCHA_VOICE_TRANSCODE`, `GOCHA_FFMPEG_PATH`.
+  - Transcription: `GOCHA_TRANSCRIPTION_ENABLED` (false), `GOCHA_TRANSCRIPTION_MODEL`, `GOCHA_TRANSCRIPTION_HOURLY_BUDGET`, `GOCHA_TRANSCRIPTION_DAILY_SECONDS`.
   - Push: `GOCHA_PUSH_ENABLED`, `GOCHA_PUSH_DRIVER`, `GOCHA_PUSH_PRODUCTION_HOST`, `FIREBASE_SERVICE_ACCOUNT_JSON`.
 - **Secrets** live only in Infisical (project `gocha`, env `prod`). Names: `OPENAI_API_KEY`, `GOOGLE_PLACES_API_KEY`, `FIREBASE_WEB_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_APP_ID`, `GOCHA_REVIEW_LOGIN_EMAIL`, `GOCHA_REVIEW_LOGIN_PASSWORD`, `GOCHA_REVIEW_LOGIN_NAME`, `RESEND_*`, `CONTABO_PRIVATE_SSH_KEY`, `GOCHA_ANDROID_KEYSTORE*`, `GOCHA_PLAY_SERVICE_ACCOUNT_JSON`. To add when 1A goes live: `REVERB_APP_KEY` and `REVERB_APP_SECRET` (generated by `provision-runtime.sh` or passed in, then stored in Infisical; never Rydit's), and `FIREBASE_SERVICE_ACCOUNT_JSON` when push is turned on. The deploy script does not inject these yet; they are set in the server `.env` by the runbook. Never commit secrets. The gitignored `info.txt` holds keystore credentials: never copy from it.
 - **Post-deploy smoke checks** (README "Smoke checks"; required before reporting done):

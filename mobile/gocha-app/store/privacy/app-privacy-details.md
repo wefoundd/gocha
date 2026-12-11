@@ -27,7 +27,12 @@ The same list is declared in the app's privacy manifest,
   chat lists and theme in local storage.
 - **AI (opt-in, off by default):** when a user turns on AI features, message text
   (with sender display names and file names) is sent to **OpenAI** for Catch Up
-  summaries, translation and Gocha AI replies. Text only: no audio, photos or files.
+  summaries, translation and Gocha AI replies. No photos or files. Once voice-note
+  transcription is switched on (2-08, server switch `GOCHA_TRANSCRIPTION_ENABLED`,
+  off by default), the **audio of voice messages** sent by an opted-in user is
+  also sent to OpenAI to make a transcript, shown only to opted-in readers. A
+  transcript is kept as long as its voice message and deleted with it, and all of a
+  user's transcripts are wiped when they turn AI features off.
 - **Not present:** no analytics, crash reporting, advertising or attribution SDKs;
   no device location; no device contacts or address book; no Firebase on iPhone
   (phone sign-in is web-only for now); no push notifications yet; no device
@@ -77,7 +82,8 @@ websites, and the app has no `NSPrivacyTrackingDomains`.
 
 ## Third parties
 
-- **OpenAI** processes message text for users who opted in to AI features. It
+- **OpenAI** processes message text, and (once transcription is on) the audio of
+  voice messages, for users who opted in to AI features. It
   acts as our service provider, so there is no separate answer in this form, but
   the privacy policy at https://gocha.ai/privacy must name it.
 - **Google Places** receives the address text a user types (from our server, not
@@ -172,7 +178,7 @@ policy.
 | **Push notifications (1A-08, 1A-10):** the app registers an APNs device token with our API | Add **Identifiers → Device ID**: App Functionality, linked, no tracking. Push content goes through Apple (APNs) and Google (FCM) as service providers; hidden or locked chats send no sender or text. | Add `NSPrivacyCollectedDataTypeDeviceID` (linked, App Functionality). Check the Firebase Messaging pod's own manifest and do not repeat its entries. Push needs `UIBackgroundModes` `remote-notification` in Info.plist at that point. |
 | **Native phone sign-in (1A-21):** Firebase Auth on iOS | Add **Contact Info → Phone Number**: App Functionality, linked. Firebase acts as our service provider. | Add `NSPrivacyCollectedDataTypePhoneNumber`. Firebase Auth brings its own manifest. |
 | **Calls (Phase 1B)** | See the "Calls" section above: add Device ID; live media is not collected; call records fall under Product Interaction and messages. | Add Device ID. Camera and microphone strings already cover calls (1B-05). 1B-03 adds `voip` and `audio` to `UIBackgroundModes`. |
-| **AI transcription (2-08) and Phase 4 AI** | If voice audio is sent to an AI provider, Audio Data is already declared; update the privacy policy to name the provider. If AI output is used to tailor what a user sees, add the **Product Personalization** purpose to the affected types. | Same purpose change. |
+| **AI transcription (2-08, built, off) and Phase 4 AI** | Voice audio goes to OpenAI when transcription is on. Audio Data is already declared (App Functionality); no new type. The privacy policy must say voice messages of opted-in users are sent to OpenAI for transcription before the switch is turned on. If AI output is used to tailor what a user sees, add the **Product Personalization** purpose to the affected types. | Same purpose change. |
 | **Any analytics or crash SDK** | Add Diagnostics (and Usage Data if it records taps). | Check the SDK's manifest; add only what it does not declare. |
 | **Payments (Phase 3)** | Add Purchases / Financial Info as the payment flow requires. | Same. |
 

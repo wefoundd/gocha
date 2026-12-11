@@ -22,6 +22,7 @@ class MessagePayloadFactory
         private readonly GroupPostService $groupPosts,
         private readonly ChatMediaStorage $media,
         private readonly StructuredCardFactory $cards,
+        private readonly VoiceTranscriptionService $transcripts,
     ) {}
 
     /**
@@ -57,6 +58,7 @@ class MessagePayloadFactory
             'post' => $post,
             ...$this->cardPayload($message, $viewer, $post),
             ...$this->mediaPayload($message),
+            ...$this->transcriptPayload($message, $viewer),
             ...$this->callPayload($message),
         ];
     }
@@ -97,6 +99,22 @@ class MessagePayloadFactory
             'isTranslated' => false,
             'call' => CallLog::payload($message),
         ];
+    }
+
+    /**
+     * Voice notes only (2-08): `transcript` {status, text, originalText,
+     * isTranslated, language}, or null when the note was never transcribed.
+     * Additive; builds that do not know it ignore it.
+     *
+     * @return array<string, mixed>
+     */
+    private function transcriptPayload(Message $message, User $viewer): array
+    {
+        if ((string) $message->type !== MessageType::VOICE) {
+            return [];
+        }
+
+        return ['transcript' => $this->transcripts->payload($message, $viewer)];
     }
 
     public static function avatarLabel(string $name): string

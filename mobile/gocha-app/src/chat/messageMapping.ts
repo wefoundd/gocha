@@ -3,6 +3,7 @@ import type { ChatMessage } from './types';
 import { formatIsoClockTime } from '../utils/formatDateTime';
 import { formatVoiceDuration } from './attachments';
 import { parseStructuredCard } from '../components/ui/structuredCardModel';
+import { mapTranscript } from './voiceTranscript';
 
 function formatTimeLabel(iso: string | null | undefined): string {
   return formatIsoClockTime(iso);
@@ -79,6 +80,7 @@ export function mapMessageRecord(
     mimeType: record.mimeType ?? undefined,
     fileSize: record.fileSize ?? undefined,
     durationSec: record.durationSec ?? undefined,
+    ...(record.transcript ? { transcript: mapTranscript(record.transcript) } : {}),
     post: record.post,
     ...(card ? { card } : {}),
     ...(record.call ? { call: record.call } : {}),
@@ -167,6 +169,7 @@ export function sameMessageList(previous: ChatMessage[], next: ChatMessage[]): b
       message.isTranslated === other.isTranslated &&
       message.status === other.status &&
       message.mediaUrl === other.mediaUrl &&
+      JSON.stringify(message.transcript ?? null) === JSON.stringify(other.transcript ?? null) &&
       JSON.stringify(message.post ?? null) === JSON.stringify(other.post ?? null) &&
       JSON.stringify(message.card ?? null) === JSON.stringify(other.card ?? null)
     );

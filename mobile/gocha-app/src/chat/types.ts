@@ -97,6 +97,8 @@ export type ChatMessage = {
   /** Size in bytes of a voice note or file. */
   fileSize?: number;
   durationSec?: number;
+  /** Voice notes only (2-08): absent when there is nothing to show. */
+  transcript?: import('./voiceTranscript').VoiceTranscript;
   /**
    * Only on a message this device is still uploading (or failed to). Absent on
    * everything that came from the server.

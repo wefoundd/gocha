@@ -191,7 +191,35 @@ return [
     'voice' => [
         'transcode' => env('GOCHA_VOICE_TRANSCODE', true),
         'ffmpeg_path' => env('GOCHA_FFMPEG_PATH', 'ffmpeg'),
+        'ffprobe_path' => env('GOCHA_FFPROBE_PATH', 'ffprobe'),
         'transcode_timeout_seconds' => 20,
+    ],
+
+    // Voice-note transcription (2-08, docs/design/transcription.md). Off by default.
+    // Runs only on a real queue (never inside a request) and only when the sender
+    // and the viewer allow AI processing.
+    'transcription' => [
+        'enabled' => (bool) env('GOCHA_TRANSCRIPTION_ENABLED', false),
+        // https://developers.openai.com/api/docs/guides/speech-to-text (read 2026-12-11):
+        // gpt-transcribe is the recommended model and returns the detected language.
+        'model' => env('GOCHA_TRANSCRIPTION_MODEL', 'gpt-transcribe'),
+        // One attempt; the job (85 s) must end inside the queue's retry_after (90 s).
+        'timeout' => 60,
+        // Own budget, separate from the chat completions one.
+        'hourly_budget' => (int) env('GOCHA_TRANSCRIPTION_HOURLY_BUDGET', 120),
+        // Per sender per day: seconds of audio (measured on the server with
+        // ffprobe, or estimated from the file size) and number of notes.
+        'daily_seconds_per_user' => (int) env('GOCHA_TRANSCRIPTION_DAILY_SECONDS', 3600),
+        'daily_notes_per_user' => (int) env('GOCHA_TRANSCRIPTION_DAILY_NOTES', 200),
+        // Without ffprobe the duration is estimated at this many bytes per second
+        // (32 kbps; phone and browser voice notes are 32-64 kbps, so this overestimates).
+        'estimate_bytes_per_second' => 4000,
+        // Translations of transcripts: own hourly budget, never opens the shared circuit.
+        'translation_hourly_budget' => (int) env('GOCHA_TRANSCRIPTION_TRANSLATION_HOURLY_BUDGET', 120),
+        // OpenAI refuses files above 25 MB; voice notes are capped at 10 MB anyway.
+        'max_bytes' => 25 * 1024 * 1024,
+        // Translations made ahead in the job for the audience's languages.
+        'max_translation_languages' => 4,
     ],
 
     'gocha_ai' => [

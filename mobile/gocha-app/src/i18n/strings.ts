@@ -36,6 +36,9 @@ export type StringKey =
   | 'language.couldNotSave'
   | 'chat.showOriginal'
   | 'chat.showTranslation'
+  | 'chat.showTranscript'
+  | 'chat.hideTranscript'
+  | 'chat.transcribing'
   | 'chat.placeholder'
   | 'chat.typingOne'
   | 'chat.typingTwo'
@@ -182,6 +185,9 @@ const en: Dictionary = {
   'language.couldNotSave': 'Could not save language.',
   'chat.showOriginal': 'Show original',
   'chat.showTranslation': 'Show translation',
+  'chat.showTranscript': 'Show transcript',
+  'chat.hideTranscript': 'Hide transcript',
+  'chat.transcribing': 'Transcribing…',
   'chat.placeholder': 'Message',
   'chat.typingOne': '{name} is typing',
   'chat.typingTwo': '{name1} and {name2} are typing',
@@ -328,6 +334,9 @@ const he: Dictionary = {
   'language.couldNotSave': 'לא ניתן לשמור את השפה.',
   'chat.showOriginal': 'הצג מקור',
   'chat.showTranslation': 'הצג תרגום',
+  'chat.showTranscript': 'הצג תמלול',
+  'chat.hideTranscript': 'הסתר תמלול',
+  'chat.transcribing': 'מתמלל…',
   'chat.placeholder': 'הודעה',
   'auth.tagline': 'התחברו. תתעדכנו. תגלו.',
   'auth.signInNote': 'התחברות עם אימייל או טלפון.',
@@ -462,6 +471,9 @@ const es: Dictionary = {
   'language.couldNotSave': 'No se pudo guardar el idioma.',
   'chat.showOriginal': 'Ver original',
   'chat.showTranslation': 'Ver traducción',
+  'chat.showTranscript': 'Ver transcripción',
+  'chat.hideTranscript': 'Ocultar transcripción',
+  'chat.transcribing': 'Transcribiendo…',
   'chat.placeholder': 'Mensaje',
   'auth.tagline': 'Conecta. Ponte al día. Descubre.',
   'auth.signInNote': 'Entra con email o teléfono.',
@@ -569,6 +581,9 @@ const fr: Dictionary = {
   'language.couldNotSave': 'Impossible d’enregistrer la langue.',
   'chat.showOriginal': 'Voir l’original',
   'chat.showTranslation': 'Voir la traduction',
+  'chat.showTranscript': 'Afficher la transcription',
+  'chat.hideTranscript': 'Masquer la transcription',
+  'chat.transcribing': 'Transcription…',
   'chat.placeholder': 'Message',
   'auth.tagline': 'Connectez-vous. Rattrapez. Découvrez.',
   'auth.signInNote': 'Connexion par e-mail ou téléphone.',
@@ -676,6 +691,9 @@ const ar: Dictionary = {
   'language.couldNotSave': 'تعذر حفظ اللغة.',
   'chat.showOriginal': 'عرض الأصل',
   'chat.showTranslation': 'عرض الترجمة',
+  'chat.showTranscript': 'عرض النص',
+  'chat.hideTranscript': 'إخفاء النص',
+  'chat.transcribing': 'جارٍ التفريغ…',
   'chat.placeholder': 'رسالة',
   'auth.tagline': 'تواصل. تابع. اكتشف.',
   'auth.signInNote': 'تسجيل الدخول بالبريد أو الهاتف.',
@@ -783,6 +801,9 @@ const ru: Dictionary = {
   'language.couldNotSave': 'Не удалось сохранить язык.',
   'chat.showOriginal': 'Показать оригинал',
   'chat.showTranslation': 'Показать перевод',
+  'chat.showTranscript': 'Показать расшифровку',
+  'chat.hideTranscript': 'Скрыть расшифровку',
+  'chat.transcribing': 'Расшифровка…',
   'chat.placeholder': 'Сообщение',
   'auth.tagline': 'Общайтесь. Будьте в курсе. Открывайте.',
   'auth.signInNote': 'Вход по почте или телефону.',
@@ -890,6 +911,9 @@ const de: Dictionary = {
   'language.couldNotSave': 'Sprache konnte nicht gespeichert werden.',
   'chat.showOriginal': 'Original anzeigen',
   'chat.showTranslation': 'Übersetzung anzeigen',
+  'chat.showTranscript': 'Transkript anzeigen',
+  'chat.hideTranscript': 'Transkript ausblenden',
+  'chat.transcribing': 'Wird transkribiert…',
   'chat.placeholder': 'Nachricht',
   'auth.tagline': 'Verbinden. Aufholen. Entdecken.',
   'auth.signInNote': 'Mit E-Mail oder Telefon anmelden.',
@@ -997,6 +1021,9 @@ const pt: Dictionary = {
   'language.couldNotSave': 'Não foi possível salvar o idioma.',
   'chat.showOriginal': 'Ver original',
   'chat.showTranslation': 'Ver tradução',
+  'chat.showTranscript': 'Ver transcrição',
+  'chat.hideTranscript': 'Ocultar transcrição',
+  'chat.transcribing': 'Transcrevendo…',
   'chat.placeholder': 'Mensagem',
   'auth.tagline': 'Conecte. Atualize. Descubra.',
   'auth.signInNote': 'Entre com e-mail ou telefone.',

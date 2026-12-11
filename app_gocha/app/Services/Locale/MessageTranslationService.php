@@ -108,6 +108,37 @@ class MessageTranslationService
         ];
     }
 
+    /**
+     * Translate a voice-note transcript (2-08). Called from a queued job only,
+     * never inside a request; the caller has already checked consent. Returns
+     * null when there is nothing to translate or the call failed. Logs carry
+     * ids only.
+     */
+    public function translateTranscript(Message $message, string $text, string $target): ?string
+    {
+        if (trim($text) === '' || preg_match('/\p{L}/u', $text) !== 1) {
+            return null;
+        }
+
+        try {
+            // Own hourly budget that never opens the shared circuit: transcripts cannot
+            // starve Catch Up or text translation.
+            $remote = $this->translateRemote($text, $target, 'transcript-'.$message->id, 'transcript_translation');
+        } catch (Throwable $e) {
+            Log::warning('gocha.transcript.translate_failed', [
+                'message_id' => $message->id,
+                'target' => $target,
+                'error' => class_basename($e),
+            ]);
+
+            return null;
+        }
+
+        $translated = trim($remote['text']);
+
+        return $translated !== '' && $translated !== trim($text) ? $translated : null;
+    }
+
     private function senderAllowsAi(Message $message): bool
     {
         $sender = $message->relationLoaded('sender') ? $message->sender : $message->sender()->first();
@@ -206,7 +237,7 @@ class MessageTranslationService
     /**
      * @return array{source: string|null, text: string}
      */
-    private function translateRemote(string $body, string $target, string $correlationId): array
+    private function translateRemote(string $body, string $target, string $correlationId, ?string $budget = null): array
     {
         $maxTokens = min(2000, max(240, (int) ceil(strlen($body) / 2) + 80));
 
@@ -222,7 +253,7 @@ class MessageTranslationService
                 'role' => 'user',
                 'content' => "Target language: {$target}\nMessage:\n{$body}",
             ],
-        ], 'msg-'.$correlationId, 'message-translate', $maxTokens);
+        ], 'msg-'.$correlationId, 'message-translate', $maxTokens, $budget);
 
         $text = $decoded['text'] ?? $decoded['translation'] ?? $body;
         $source = $decoded['source'] ?? $decoded['language'] ?? null;

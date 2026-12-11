@@ -9,6 +9,7 @@ import { useLanguage } from '../../i18n/LanguageContext';
 import { FileAttachment } from './FileAttachment';
 import { OfferCard, PollCard, RsvpCard } from './GroupPostCards';
 import { VoiceMessagePlayer } from './VoiceMessagePlayer';
+import { VoiceTranscriptView } from './VoiceTranscriptView';
 import { CallLogRow } from '../calls/CallLogRow';
 import { StructuredCard } from '../ui/StructuredCard';
 import { useGochaTheme } from '../../theme';
@@ -56,12 +57,15 @@ function ChatBubble({ message, replyPreview, onLongPress, showSender, onAct, onR
     switch (message.type) {
       case 'voice':
         return (
-          <VoiceMessagePlayer
-            mediaUrl={message.mediaUrl}
-            durationSec={message.durationSec}
-            onLoadError={onMediaError}
-            outgoing={outgoing}
-          />
+          <View>
+            <VoiceMessagePlayer
+              mediaUrl={message.mediaUrl}
+              durationSec={message.durationSec}
+              onLoadError={onMediaError}
+              outgoing={outgoing}
+            />
+            <VoiceTranscriptView transcript={message.transcript} outgoing={outgoing} />
+          </View>
         );
       case 'video':
         if (message.mediaUrl) {
