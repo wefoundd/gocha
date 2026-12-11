@@ -47,14 +47,14 @@ import { StatusHeaderButton } from '../../components/status/StatusHeaderButton';
 import { openStatusComposer, openStatusFeed, openStatusViewer } from '../../navigation/rootNavigation';
 import { statusPlaylistUserIds, statusRingTone } from '../../status/statusLogic';
 import { useGochaTheme } from '../../theme';
+import { EmptyState, ListRow } from '../../components/ui';
+import { useIsRtl } from '../../components/ui/internal';
 import type { ChatsStackParamList, RootTabParamList } from '../../navigation/types';
 
 type ChatsNavigationProp = CompositeNavigationProp<
   NativeStackNavigationProp<ChatsStackParamList, 'ChatsList'>,
   BottomTabNavigationProp<RootTabParamList>
 >;
-
-const SEARCH_VERTICAL_PADDING = 10;
 
 const LIST_POLL_MS = 8_000;
 /** Safety net while the realtime socket is live. */
@@ -71,6 +71,7 @@ export function ChatsScreen() {
   const { accounts, activeAccountId, switchAccount, beginAddAccount } = useAccounts();
   const { user, refresh } = useAuth();
   const { t } = useLanguage();
+  const rtl = useIsRtl();
   const otherUnreadIds = useOtherAccountUnread(accounts, activeAccountId);
   const showAccountBadge = shouldShowAccountLogoBadge(otherUnreadIds);
   const searchRef = useRef<TextInput>(null);
@@ -88,7 +89,7 @@ export function ChatsScreen() {
   const [statusMine, setStatusMine] = useState<StatusAuthorRecord | null>(null);
   const [statusRecent, setStatusRecent] = useState<StatusAuthorRecord[]>([]);
 
-  const accountMenuTop = insets.top + 12 + 44;
+  const accountMenuTop = insets.top + theme.spacing.sm + theme.sizes.header;
   const trimmedQuery = query.trim();
   const isSearching = trimmedQuery.length > 0;
 
@@ -301,7 +302,7 @@ export function ChatsScreen() {
   const headerMenuItems: DropdownMenuItem[] = [
     {
       id: 'new-chat',
-      label: 'New Chat',
+      label: t('chats.menu.newChat'),
       icon: 'chatbubble-outline',
       onPress: () => {
         setHeaderMenuOpen(false);
@@ -310,7 +311,7 @@ export function ChatsScreen() {
     },
     {
       id: 'new-group',
-      label: 'New Group',
+      label: t('chats.menu.newGroup'),
       icon: 'people-outline',
       onPress: () => {
         setHeaderMenuOpen(false);
@@ -319,7 +320,7 @@ export function ChatsScreen() {
     },
     {
       id: 'new-broadcast',
-      label: 'New Broadcast',
+      label: t('chats.menu.newBroadcast'),
       icon: 'megaphone-outline',
       onPress: () => {
         setHeaderMenuOpen(false);
@@ -332,41 +333,41 @@ export function ChatsScreen() {
     const items: ActionSheetItem[] = [
       {
         id: 'profile',
-        label: 'View Profile',
+        label: t('chats.action.viewProfile'),
         onPress: () => navigation.navigate('ChatInfo', { chatId: record.id }),
       },
       record.markedUnread || record.unreadCount > 0
-        ? { id: 'read', label: 'Mark as Read', onPress: () => chat.markChatRead(record.id) }
-        : { id: 'unread', label: 'Mark as Unread', onPress: () => chat.markChatUnread(record.id) },
+        ? { id: 'read', label: t('chats.action.markRead'), onPress: () => chat.markChatRead(record.id) }
+        : { id: 'unread', label: t('chats.action.markUnread'), onPress: () => chat.markChatUnread(record.id) },
       record.locked
-        ? { id: 'unlock', label: 'Unlock Chat', onPress: () => chat.unlockChat(record.id) }
-        : { id: 'lock', label: 'Lock Chat', onPress: () => chat.lockChat(record.id) },
+        ? { id: 'unlock', label: t('chats.action.unlock'), onPress: () => chat.unlockChat(record.id) }
+        : { id: 'lock', label: t('chats.action.lock'), onPress: () => chat.lockChat(record.id) },
       record.favorite
-        ? { id: 'unfav', label: 'Remove from Favorites', onPress: () => chat.unfavoriteChat(record.id) }
-        : { id: 'fav', label: 'Add to Favorites', onPress: () => chat.favoriteChat(record.id) },
+        ? { id: 'unfav', label: t('chats.action.unfavorite'), onPress: () => chat.unfavoriteChat(record.id) }
+        : { id: 'fav', label: t('chats.action.favorite'), onPress: () => chat.favoriteChat(record.id) },
       record.hidden
-        ? { id: 'unhide', label: 'Unhide chat', onPress: () => chat.unhideChat(record.id) }
-        : { id: 'hide', label: 'Hide chat', onPress: () => chat.hideChat(record.id) },
+        ? { id: 'unhide', label: t('chats.action.unhide'), onPress: () => chat.unhideChat(record.id) }
+        : { id: 'hide', label: t('chats.action.hide'), onPress: () => chat.hideChat(record.id) },
       record.pinned
-        ? { id: 'unpin', label: 'Unpin', onPress: () => chat.unpinChat(record.id) }
-        : { id: 'pin', label: 'Pin', onPress: () => chat.pinChat(record.id) },
+        ? { id: 'unpin', label: t('chats.action.unpin'), onPress: () => chat.unpinChat(record.id) }
+        : { id: 'pin', label: t('chats.action.pin'), onPress: () => chat.pinChat(record.id) },
       record.archived
-        ? { id: 'unarchive', label: 'Unarchive', onPress: () => chat.unarchiveChat(record.id) }
-        : { id: 'archive', label: 'Archive', onPress: () => chat.archiveChat(record.id) },
+        ? { id: 'unarchive', label: t('chats.action.unarchive'), onPress: () => chat.unarchiveChat(record.id) }
+        : { id: 'archive', label: t('chats.action.archive'), onPress: () => chat.archiveChat(record.id) },
       {
         id: 'lists',
-        label: 'Add to List',
+        label: t('chats.action.addToList'),
         onPress: () => setListPickerChat(record),
       },
       {
         id: 'clear',
-        label: 'Clear Chat',
+        label: t('chats.action.clear'),
         destructive: true,
         onPress: () => setClearTarget(record),
       },
       record.blocked
-        ? { id: 'unblock', label: 'Unblock', onPress: () => chat.unblockChat(record.id) }
-        : { id: 'block', label: 'Block', onPress: () => chat.blockChat(record.id) },
+        ? { id: 'unblock', label: t('chats.action.unblock'), onPress: () => chat.unblockChat(record.id) }
+        : { id: 'block', label: t('chats.action.block'), onPress: () => chat.blockChat(record.id) },
     ];
 
     return items;
@@ -376,8 +377,8 @@ export function ChatsScreen() {
     ? chat.lists.map((list) => ({
         id: list.id,
         label: listPickerChat.listIds.includes(list.id)
-          ? `Remove from ${list.name}`
-          : `Add to ${list.name}`,
+          ? t('chats.list.removeFrom').replace('{name}', list.name)
+          : t('chats.list.addTo').replace('{name}', list.name),
         onPress: () => {
           if (listPickerChat.listIds.includes(list.id)) {
             chat.removeChatFromList(listPickerChat.id, list.id);
@@ -388,20 +389,41 @@ export function ChatsScreen() {
       }))
     : [];
 
+  const { colors, spacing, sizes } = theme;
+  const archivedView = chat.activeFilter === 'archived';
+  const showEmpty =
+    !isSearching && listData.length === 0 && !chat.conversationsLoading && chat.chatsAccountId !== null;
+
   return (
-    <View style={[styles.root, { backgroundColor: theme.colors.background }]}>
-      <View style={[styles.topSection, { paddingTop: insets.top + 12 }]}>
+    <View style={[styles.root, { backgroundColor: colors.background }]}>
+      <View
+        style={[
+          styles.topSection,
+          { paddingTop: insets.top + spacing.sm, paddingHorizontal: spacing.lg, backgroundColor: colors.background },
+        ]}>
         <View
           style={[
             styles.header,
+            { minHeight: sizes.header, gap: spacing.sm },
             accountMenuOpen
               ? { position: 'relative', zIndex: theme.overlayMenu.headerZIndex + 2 }
               : null,
           ]}>
-          {chat.activeFilter === 'archived' ? (
-            <Pressable onPress={() => chat.setActiveFilter('all')} style={styles.archiveBack}>
-              <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-              <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>All chats</Text>
+          {archivedView ? (
+            <Pressable
+              onPress={() => chat.setActiveFilter('all')}
+              accessibilityRole="button"
+              accessibilityLabel={t('chats.allChats')}
+              hitSlop={spacing.sm}
+              style={({ pressed }) => [styles.archiveBack, { minHeight: sizes.touch, opacity: pressed ? 0.6 : 1 }]}>
+              <Ionicons
+                name={rtl ? 'chevron-forward' : 'chevron-back'}
+                size={sizes.iconLg}
+                color={colors.primaryText}
+              />
+              <Text style={[theme.text.body, { color: colors.primaryText, fontFamily: theme.typography.sans }]}>
+                {t('chats.allChats')}
+              </Text>
             </Pressable>
           ) : (
             <AccountLogoButton
@@ -418,8 +440,14 @@ export function ChatsScreen() {
               }
             />
           )}
-          <View style={styles.headerActions}>
-            {chat.activeFilter !== 'archived' ? (
+          <Text
+            accessibilityRole="header"
+            numberOfLines={1}
+            style={[theme.text.largeTitle, styles.title, { color: colors.text, fontFamily: theme.typography.sans }]}>
+            {archivedView ? t('chats.archivedTitle') : t('tabs.chats')}
+          </Text>
+          <View style={[styles.headerActions, { gap: spacing.xs }]}>
+            {!archivedView ? (
               <StatusHeaderButton
                 mine={statusMine}
                 onOpenMine={() => user?.id && openStatusViewer(user.id)}
@@ -432,30 +460,25 @@ export function ChatsScreen() {
               items={headerMenuItems}
               onPress={() => setHeaderMenuOpen((value) => !value)}
               onClose={() => setHeaderMenuOpen(false)}
-              strokeColor={theme.colors.primary}
+              accessibilityLabel={t('chats.newMenu')}
+              icon="create-outline"
+              size={sizes.touch}
             />
           </View>
         </View>
 
-        <View style={styles.searchBlock}>
+        <View style={{ paddingTop: spacing.xs, paddingBottom: spacing.sm }}>
           <SearchField
             ref={searchRef}
             value={query}
             onChangeText={setQuery}
-            placeholder="Search chats, messages, people, or @username"
+            placeholder={t('chats.searchPlaceholder')}
+            clearLabel={t('chats.clearSearch')}
           />
         </View>
       </View>
 
-      {!isSearching && chat.activeFilter === 'archived' ? (
-        <View style={styles.filterBanner}>
-          <Text style={{ color: theme.colors.mutedForeground, fontFamily: theme.typography.sans }}>
-            Archived conversations
-          </Text>
-        </View>
-      ) : null}
-
-      {!isSearching && chat.activeFilter !== 'archived' ? (
+      {!isSearching && !archivedView ? (
         <ChatFilterBar
           onManageLists={() => navigation.navigate('ChatListsSettings')}
           onOpenHidden={() => navigation.navigate('HiddenChats')}
@@ -478,21 +501,29 @@ export function ChatsScreen() {
           onStartChatWithPerson={startChatWithUser}
           onLongPressChat={setContextChat}
         />
+      ) : showEmpty ? (
+        <EmptyState
+          icon={archivedView ? 'archive-outline' : 'chatbubbles-outline'}
+          title={archivedView ? t('chats.emptyArchivedTitle') : t('chats.emptyTitle')}
+          message={archivedView ? undefined : t('chats.emptyBody')}
+          actionLabel={archivedView ? undefined : t('chats.menu.newChat')}
+          onAction={archivedView ? undefined : () => searchRef.current?.focus()}
+        />
       ) : (
         <FlatList
           data={listData}
           keyExtractor={(item) => item.id}
-          style={{ backgroundColor: theme.colors.card, flex: 1 }}
-          contentContainerStyle={styles.list}
+          style={{ backgroundColor: colors.surface, flex: 1 }}
+          contentContainerStyle={{ paddingBottom: spacing.sm }}
           ListHeaderComponent={
             chat.archivedChats.length > 0 && chat.activeFilter === 'all' ? (
-              <Pressable
+              <ListRow
+                icon="archive-outline"
+                title={t('chats.archivedRow')}
+                value={String(chat.archivedChats.length)}
+                chevron
                 onPress={() => chat.setActiveFilter('archived')}
-                style={styles.archiveBanner}>
-                <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>
-                  Archived ({chat.archivedChats.length})
-                </Text>
-              </Pressable>
+              />
             ) : null
           }
           renderItem={({ item }) => (
@@ -549,16 +580,16 @@ export function ChatsScreen() {
 
       <ActionSheet
         visible={listPickerChat !== null}
-        title="Add to list"
+        title={t('chats.action.addToList')}
         items={listPickerItems}
         onClose={() => setListPickerChat(null)}
       />
 
       <ConfirmDialog
         visible={clearTarget !== null}
-        title="Clear chat?"
-        message="This permanently deletes all messages in this conversation. This cannot be undone."
-        confirmLabel="Clear permanently"
+        title={t('chats.clearTitle')}
+        message={t('chats.clearBody')}
+        confirmLabel={t('chats.clearConfirm')}
         destructive
         onConfirm={() => {
           if (clearTarget) {
@@ -573,36 +604,20 @@ export function ChatsScreen() {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
-  topSection: {
-    paddingHorizontal: 16,
-  },
+  topSection: {},
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: 40,
+  },
+  title: {
+    flex: 1,
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-  },
-  searchBlock: {
-    paddingVertical: SEARCH_VERTICAL_PADDING,
   },
   archiveBack: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    flex: 1,
-  },
-  filterBanner: {
-    paddingHorizontal: 16,
-    paddingBottom: 8,
-  },
-  list: { paddingBottom: 8 },
-  archiveBanner: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
   },
 });

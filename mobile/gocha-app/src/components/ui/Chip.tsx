@@ -10,6 +10,8 @@ export type ChipProps = {
   /** Filter or choice chips: shows the selected state and announces it. */
   selected?: boolean;
   onPress?: () => void;
+  /** Secondary action, e.g. manage the list a filter chip stands for. Needs `onPress`. */
+  onLongPress?: () => void;
   /** Leading Ionicon (outline). */
   icon?: IconName;
   /** Adds a trailing remove button (input chips, e.g. a picked contact). */
@@ -30,6 +32,7 @@ export function Chip({
   label,
   selected = false,
   onPress,
+  onLongPress,
   icon,
   onRemove,
   removeLabel,
@@ -96,6 +99,7 @@ export function Chip({
       disabled={disabled}
       hitSlop={slop}
       onPress={onPress}
+      onLongPress={onLongPress}
       testID={remove ? undefined : testID}
       style={({ pressed }) => [
         styles.chip,

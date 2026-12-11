@@ -18,8 +18,12 @@ import { useGochaTheme } from '../../theme';
 type Props = {
   message: ChatMessage;
   replyPreview?: string;
+  /** Who wrote the quoted message ("You" or a name). */
+  replySender?: string;
   onLongPress?: () => void;
   showSender?: boolean;
+  /** Follows a message from the same sender: less space above, no repeated name. */
+  grouped?: boolean;
   /** A card button or choice was tapped; the promise settles when the server answered. */
   onAct?: (request: CardActRequest) => Promise<unknown> | void;
   /** Sends again a photo, voice note or file whose upload failed. */
@@ -37,12 +41,24 @@ export function MessageBubble(props: Props) {
   return <ChatBubble {...props} />;
 }
 
-function ChatBubble({ message, replyPreview, onLongPress, showSender, onAct, onRetry, onMediaError }: Props) {
+function ChatBubble({
+  message,
+  replyPreview,
+  replySender,
+  onLongPress,
+  showSender,
+  grouped,
+  onAct,
+  onRetry,
+  onMediaError,
+}: Props) {
   const { theme } = useGochaTheme();
+  const { colors, spacing, radii, sizes } = theme;
   const { t } = useLanguage();
   const { stickerEmoji } = useChat();
   const [showOriginal, setShowOriginal] = useState(false);
   const outgoing = message.isOutgoing;
+  const font = { fontFamily: theme.typography.sans };
   // An upload in progress or failed has not been sent, so it gets no receipt tick.
   const ticks = outgoing && !message.sendState ? receiptTicks(message.status) : null;
   const uploadPercent = Math.round((message.uploadProgress ?? 0) * 100);
@@ -52,6 +68,8 @@ function ChatBubble({ message, replyPreview, onLongPress, showSender, onAct, onR
     Boolean(message.originalText) &&
     message.originalText !== message.text;
   const displayText = canToggleOriginal && showOriginal ? message.originalText : message.text;
+  // Text on the bubble: white on the brand fill (outgoing), normal text on the surface (incoming).
+  const onBubble = outgoing ? colors.onPrimary : colors.text;
 
   const bubbleContent = (() => {
     switch (message.type) {
@@ -76,73 +94,60 @@ function ChatBubble({ message, replyPreview, onLongPress, showSender, onAct, onR
                 controls
                 onError={() => message.mediaUrl && onMediaError?.(message.mediaUrl)}
                 style={{
-                  width: 220,
+                  width: MEDIA_SIZE,
                   maxWidth: '100%',
-                  borderRadius: 12,
+                  borderRadius: radii.card,
                   display: 'block',
                 }}
               />
             );
           }
           return (
-            <View style={styles.mediaBox}>
-              <Ionicons name="videocam" size={32} color={theme.colors.primaryForeground} />
-              <Text
-                numberOfLines={1}
-                style={{ color: theme.colors.primaryForeground, fontSize: 13 }}>
-                {message.fileName ?? 'Video'}
+            <View style={[styles.mediaBox, { gap: spacing.xs, borderRadius: radii.card, backgroundColor: colors.primary }]}>
+              <Ionicons name="videocam" size={sizes.avatarSm} color={colors.onPrimary} />
+              <Text numberOfLines={1} style={[theme.text.caption, font, { color: colors.onPrimary }]}>
+                {message.fileName ?? t('chat.video')}
               </Text>
             </View>
           );
         }
         return (
-          <View style={styles.mediaBox}>
-            <Ionicons name="videocam" size={32} color={theme.colors.primaryForeground} />
-            <Text style={{ color: theme.colors.primaryForeground, fontSize: 13 }}>Video</Text>
+          <View style={[styles.mediaBox, { gap: spacing.xs, borderRadius: radii.card, backgroundColor: colors.primary }]}>
+            <Ionicons name="videocam" size={sizes.avatarSm} color={colors.onPrimary} />
+            <Text style={[theme.text.caption, font, { color: colors.onPrimary }]}>{t('chat.video')}</Text>
           </View>
         );
       case 'image': {
         const caption = message.text?.trim();
         if (message.mediaUrl) {
           return (
-            <View style={styles.mediaCard}>
+            <View
+              style={[
+                styles.mediaCard,
+                {
+                  borderRadius: radii.card,
+                  backgroundColor: outgoing ? colors.primary : colors.surface,
+                },
+              ]}>
               <Image
-                accessibilityLabel={message.fileName ?? 'Photo'}
+                accessibilityLabel={message.fileName ?? t('chat.photo')}
                 source={{ uri: message.mediaUrl }}
                 onError={() => message.mediaUrl && onMediaError?.(message.mediaUrl)}
-                style={[styles.mediaImage, caption ? styles.mediaImageWithCaption : null]}
+                style={[styles.mediaImage, { backgroundColor: colors.surfaceAlt }]}
                 resizeMode="cover"
               />
               {caption ? (
-                <View
-                  style={[
-                    styles.mediaCaption,
-                    {
-                      backgroundColor: outgoing
-                        ? theme.colors.primary
-                        : theme.colors.muted,
-                    },
-                  ]}>
-                  <Text
-                    style={{
-                      color: outgoing
-                        ? theme.colors.primaryForeground
-                        : theme.colors.cardForeground,
-                      fontFamily: theme.typography.sans,
-                      fontSize: 15,
-                      lineHeight: 21,
-                    }}>
-                    {caption}
-                  </Text>
+                <View style={{ paddingHorizontal: spacing.md, paddingVertical: spacing.sm }}>
+                  <Text style={[theme.text.body, font, { color: onBubble }]}>{caption}</Text>
                 </View>
               ) : null}
             </View>
           );
         }
         return (
-          <View style={[styles.mediaBox, { backgroundColor: theme.colors.secondary }]}>
-            <Ionicons name="image" size={32} color={theme.colors.primaryForeground} />
-            <Text style={{ color: theme.colors.primaryForeground, fontSize: 13 }}>Photo</Text>
+          <View style={[styles.mediaBox, { gap: spacing.xs, borderRadius: radii.card, backgroundColor: colors.surfaceAlt }]}>
+            <Ionicons name="image-outline" size={sizes.avatarSm} color={colors.textSecondary} />
+            <Text style={[theme.text.caption, font, { color: colors.textSecondary }]}>{t('chat.photo')}</Text>
           </View>
         );
       }
@@ -159,12 +164,12 @@ function ChatBubble({ message, replyPreview, onLongPress, showSender, onAct, onR
         );
       case 'sticker':
         return (
-          <Text style={{ fontSize: 48 }}>
+          <Text style={styles.sticker}>
             {stickerEmoji[message.stickerKey ?? ''] ?? '⭐'}
           </Text>
         );
       case 'emoji':
-        return <Text style={{ fontSize: 40 }}>{message.text}</Text>;
+        return <Text style={styles.bigEmoji}>{message.text}</Text>;
       default:
         // Every post with a server card (offer, poll, RSVP, and types this
         // build does not know, which get the read-only fallback) is drawn by
@@ -185,40 +190,43 @@ function ChatBubble({ message, replyPreview, onLongPress, showSender, onAct, onR
             : <RsvpCard message={message} onAct={legacyAct} />;
         }
         return (
-          <Text
-            style={{
-              color: outgoing
-                ? theme.colors.primaryForeground
-                : theme.colors.cardForeground,
-              fontFamily: theme.typography.sans,
-              fontSize: 16,
-              lineHeight: 22,
-            }}>
+          <Text selectable={Platform.OS === 'web'} style={[theme.text.body, font, { color: onBubble }]}>
             {displayText}
           </Text>
         );
     }
   })();
 
+  const isBare = message.type === 'sticker' || message.type === 'emoji';
   const isMediaPreview =
     (message.type === 'image' || message.type === 'video') && Boolean(message.mediaUrl);
   const isPost =
     message.type === 'offer' || message.type === 'poll' || message.type === 'rsvp' || Boolean(message.card);
+  const filled = !isBare && !isMediaPreview && !isPost;
+  // The corner nearest the sender is tighter, like a speech tail. The list is
+  // always laid out left to right (outgoing on the right), so physical corners are right here.
+  const tail = outgoing ? { borderBottomRightRadius: spacing.xs } : { borderBottomLeftRadius: spacing.xs };
+  const metaColor = colors.textSecondary;
 
   return (
-    <View style={[styles.row, outgoing ? styles.rowOutgoing : styles.rowIncoming]}>
+    <View
+      style={[
+        styles.row,
+        outgoing ? styles.rowOutgoing : styles.rowIncoming,
+        { marginTop: grouped ? spacing.xs / 2 : spacing.sm },
+      ]}>
     <Pressable
       onLongPress={onLongPress}
-      style={styles.wrap}>
+      accessibilityHint={onLongPress ? t('chat.msg.hint') : undefined}
+      style={[styles.wrap, outgoing ? styles.wrapOutgoing : null]}>
       {showSender && !outgoing && message.senderName ? (
         <Text
-          style={{
-            color: theme.colors.primary,
-            fontFamily: theme.typography.sans,
-            fontSize: 12,
-            marginBottom: 4,
-            paddingHorizontal: 4,
-          }}>
+          numberOfLines={1}
+          style={[
+            theme.text.small,
+            font,
+            { color: colors.primaryText, marginBottom: spacing.xs / 2, paddingHorizontal: spacing.xs },
+          ]}>
           {message.senderName}
         </Text>
       ) : null}
@@ -227,37 +235,33 @@ function ChatBubble({ message, replyPreview, onLongPress, showSender, onAct, onR
           style={[
             styles.reply,
             {
-              backgroundColor: theme.colors.background,
-              borderColor: theme.colors.border,
+              gap: spacing.xs / 2,
+              marginBottom: spacing.xs,
+              paddingHorizontal: spacing.sm,
+              paddingVertical: spacing.xs,
+              borderRadius: radii.control,
+              backgroundColor: colors.surfaceAlt,
+              borderStartColor: colors.primaryText,
             },
           ]}>
-          <Text
-            numberOfLines={1}
-            style={{
-              color: theme.colors.mutedForeground,
-              fontFamily: theme.typography.sans,
-              fontSize: 12,
-            }}>
+          {replySender ? (
+            <Text numberOfLines={1} style={[theme.text.small, font, { color: colors.primaryText }]}>
+              {replySender}
+            </Text>
+          ) : null}
+          <Text numberOfLines={1} style={[theme.text.caption, font, { color: colors.textSecondary }]}>
             {replyPreview}
           </Text>
         </View>
       ) : null}
       <View
         style={[
-          styles.bubble,
-          message.type === 'sticker' || message.type === 'emoji'
-            ? styles.stickerBubble
-            : null,
-          isMediaPreview || isPost ? styles.mediaBubble : null,
+          filled ? { paddingHorizontal: spacing.md, paddingVertical: spacing.sm } : null,
           {
-            backgroundColor:
-              message.type === 'sticker' || message.type === 'emoji' || isMediaPreview || isPost
-                ? 'transparent'
-                : outgoing
-                  ? theme.colors.primary
-                  : theme.colors.muted,
-            borderRadius: theme.radii.card,
+            backgroundColor: filled ? (outgoing ? colors.primary : colors.surface) : 'transparent',
+            borderRadius: radii.card,
           },
+          filled ? tail : null,
         ]}>
         {bubbleContent}
       </View>
@@ -265,13 +269,9 @@ function ChatBubble({ message, replyPreview, onLongPress, showSender, onAct, onR
         <Pressable
           onPress={() => setShowOriginal((value) => !value)}
           accessibilityRole="button"
-          style={styles.originalToggle}>
-          <Text
-            style={{
-              color: theme.colors.primary,
-              fontFamily: theme.typography.sans,
-              fontSize: 12,
-            }}>
+          hitSlop={spacing.sm}
+          style={{ marginTop: spacing.xs, paddingHorizontal: spacing.xs, alignSelf: 'flex-start' }}>
+          <Text style={[theme.text.small, font, { color: colors.primaryText }]}>
             {showOriginal ? t('chat.showTranslation') : t('chat.showOriginal')}
           </Text>
         </Pressable>
@@ -281,61 +281,55 @@ function ChatBubble({ message, replyPreview, onLongPress, showSender, onAct, onR
           accessibilityLiveRegion="polite"
           style={[
             theme.text.caption,
-            styles.sendStatus,
-            { color: theme.colors.mutedForeground, fontFamily: theme.typography.sans },
+            font,
+            { marginTop: spacing.xs, paddingHorizontal: spacing.xs, color: colors.textSecondary },
           ]}>
-          {uploadPercent > 0 ? `Sending… ${uploadPercent}%` : 'Sending…'}
+          {uploadPercent > 0
+            ? t('chat.sendingPercent').replace('{percent}', String(uploadPercent))
+            : t('chat.sending')}
         </Text>
       ) : null}
       {message.sendState === 'failed' ? (
-        <View style={styles.sendStatus}>
-          <Text
-            style={[
-              theme.text.caption,
-              { color: theme.colors.destructive, fontFamily: theme.typography.sans },
-            ]}>
-            {message.sendError ?? 'Not sent.'}
+        <View style={{ marginTop: spacing.xs, paddingHorizontal: spacing.xs, gap: spacing.xs }}>
+          <Text style={[theme.text.caption, font, { color: colors.dangerText }]}>
+            {message.sendError ?? t('chat.notSent')}
           </Text>
           {message.canRetry !== false && onRetry ? (
             <Pressable
               onPress={onRetry}
-              hitSlop={8}
+              hitSlop={spacing.sm}
               accessibilityRole="button"
-              accessibilityLabel="Try sending again"
-              style={styles.retry}>
-              <Ionicons name="refresh" size={14} color={theme.colors.primaryText} />
-              <Text
-                style={[
-                  theme.text.caption,
-                  { color: theme.colors.primaryText, fontFamily: theme.typography.sans, fontWeight: '600' },
-                ]}>
-                Try again
+              accessibilityLabel={t('chat.retryLabel')}
+              style={[styles.retry, { gap: spacing.xs }]}>
+              <Ionicons name="refresh" size={sizes.icon - 6} color={colors.primaryText} />
+              <Text style={[theme.text.caption, font, { color: colors.primaryText, fontWeight: '600' }]}>
+                {t('chat.retry')}
               </Text>
             </Pressable>
           ) : null}
         </View>
       ) : null}
-      <View style={styles.meta}>
+      <View
+        style={[
+          styles.meta,
+          {
+            gap: spacing.xs,
+            marginTop: spacing.xs / 2,
+            paddingHorizontal: spacing.xs,
+            alignSelf: outgoing ? 'flex-end' : 'flex-start',
+          },
+        ]}>
         {message.starred ? (
-          <Ionicons name="star" size={12} color={theme.colors.accent} />
+          <Ionicons name="star" size={sizes.icon - 8} color={colors.warning} />
         ) : null}
-        <Text
-          style={{
-            color: theme.colors.mutedForeground,
-            fontFamily: theme.typography.sans,
-            fontSize: 11,
-          }}>
+        <Text style={[theme.text.small, font, { color: metaColor, fontWeight: '400' }]}>
           {message.sentAt}
         </Text>
         {ticks ? (
           <Ionicons
             name={ticks.icon}
-            size={14}
-            color={
-              ticks.tone === 'highlight'
-                ? theme.colors.primary
-                : theme.colors.mutedForeground
-            }
+            size={sizes.icon - 6}
+            color={ticks.tone === 'highlight' ? colors.primaryText : metaColor}
           />
         ) : null}
       </View>
@@ -344,11 +338,13 @@ function ChatBubble({ message, replyPreview, onLongPress, showSender, onAct, onR
   );
 }
 
+/** Photo and video previews in a bubble. */
+const MEDIA_SIZE = 220;
+
 const styles = StyleSheet.create({
   row: {
     width: '100%',
     flexDirection: 'row',
-    marginBottom: 12,
   },
   rowIncoming: {
     justifyContent: 'flex-start',
@@ -359,86 +355,43 @@ const styles = StyleSheet.create({
   wrap: {
     maxWidth: '82%',
   },
+  wrapOutgoing: {
+    alignItems: 'flex-end',
+  },
   reply: {
-    borderLeftWidth: 3,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    marginBottom: 4,
-    borderRadius: 4,
+    borderStartWidth: 3,
+    alignSelf: 'stretch',
   },
-  bubble: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+  // Big emoji and stickers are pictures, not text, so they keep fixed sizes.
+  sticker: {
+    fontSize: 48,
   },
-  stickerBubble: {
-    paddingHorizontal: 0,
-    paddingVertical: 0,
-  },
-  mediaBubble: {
-    paddingHorizontal: 0,
-    paddingVertical: 0,
-  },
-  originalToggle: {
-    marginTop: 4,
-    paddingHorizontal: 4,
+  bigEmoji: {
+    fontSize: 40,
   },
   meta: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    marginTop: 4,
-    paddingHorizontal: 4,
-  },
-  voiceRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    minWidth: 140,
-  },
-  waveform: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    flex: 1,
   },
   mediaBox: {
     width: 160,
     height: 100,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 6,
-    backgroundColor: '#1B00D8',
-    borderRadius: 12,
   },
   mediaCard: {
     overflow: 'hidden',
-    borderRadius: 12,
     maxWidth: '100%',
+    width: MEDIA_SIZE,
   },
   mediaImage: {
-    width: 220,
+    width: MEDIA_SIZE,
     maxWidth: '100%',
-    height: 220,
-    borderRadius: 12,
-    backgroundColor: '#1B00D8',
-  },
-  mediaImageWithCaption: {
-    borderBottomLeftRadius: 0,
-    borderBottomRightRadius: 0,
-  },
-  mediaCaption: {
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  sendStatus: {
-    marginTop: 4,
-    paddingHorizontal: 4,
-    gap: 4,
+    height: MEDIA_SIZE,
   },
   retry: {
     flexDirection: 'row',
     alignItems: 'center',
     alignSelf: 'flex-start',
-    gap: 4,
   },
 });

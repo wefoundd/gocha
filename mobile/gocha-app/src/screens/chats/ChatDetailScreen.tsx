@@ -1,12 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   FlatList,
+  Platform,
   Pressable,
   ScrollView,
   Text,
   TextInput,
   View,
   StyleSheet,
+  type TextStyle,
 } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
@@ -56,6 +58,10 @@ import { ORDER_ASSISTANT_SUGGESTIONS } from '../../chat/orderAssistant';
 import type { ChatMessage } from '../../chat/types';
 import { copyText } from '../../utils/copyText';
 import { formatLongDate } from '../../utils/formatDateTime';
+import { Button, Chip, IconButton } from '../../components/ui';
+import { useIsRtl } from '../../components/ui/internal';
+import type { ChatRecord } from '../../chat/types';
+import type { StringKey } from '../../i18n/strings';
 import { useGochaTheme } from '../../theme';
 import type { ChatsStackParamList, RootTabParamList } from '../../navigation/types';
 
@@ -63,6 +69,66 @@ const MESSAGE_POLL_MS = 4_000;
 const TYPING_POLL_MS = 2_000;
 /** Safety net while the realtime socket is live. */
 const LIVE_MESSAGE_POLL_MS = 45_000;
+
+/** Local calendar day of a timestamp, for date separators. */
+function dayKey(ms: number): string {
+  const date = new Date(ms);
+  return `${date.getFullYear()}-${date.getMonth()}-${date.getDate()}`;
+}
+
+/** "Today", "Yesterday" or the long date, above the first message of each day. */
+function daySeparatorLabel(ms: number, t: (key: StringKey) => string): string {
+  const now = new Date();
+  if (dayKey(ms) === dayKey(now.getTime())) {
+    return t('chat.today');
+  }
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (dayKey(ms) === dayKey(yesterday.getTime())) {
+    return t('chat.yesterday');
+  }
+  return formatLongDate(new Date(ms));
+}
+
+function DateSeparator({ label }: { label: string }) {
+  const { theme } = useGochaTheme();
+  const { colors, spacing, radii } = theme;
+  return (
+    <View style={[styles.datePillWrap, { marginVertical: spacing.md }]}>
+      <View
+        style={{
+          paddingHorizontal: spacing.md,
+          paddingVertical: spacing.xs,
+          backgroundColor: colors.surface,
+          borderColor: colors.border,
+          borderWidth: StyleSheet.hairlineWidth,
+          borderRadius: radii.pill,
+        }}>
+        <Text
+          accessibilityRole="header"
+          style={[theme.text.small, { color: colors.textSecondary, fontFamily: theme.typography.sans }]}>
+          {label}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+/** Subtitle under the chat name: members, recipients or what tapping does. */
+function chatSubtitle(chat: ChatRecord, t: (key: StringKey) => string): string {
+  if (chat.isBroadcast) {
+    return t('chat.recipients').replace('{count}', String(chat.groupCount ?? chat.members?.length ?? 0));
+  }
+  if (chat.isGroup) {
+    return t('chat.members').replace('{count}', String(chat.groupCount ?? 0));
+  }
+  if (chat.isSecret) {
+    return t('chat.secretChat');
+  }
+  if (chat.isOrderAssistant) {
+    return t('chat.aiAssistant');
+  }
+  return t('chat.contactInfo');
+}
 
 export function ChatDetailScreen() {
   const navigation = useNavigation();
@@ -72,6 +138,9 @@ export function ChatDetailScreen() {
   const { theme } = useGochaTheme();
   const { t } = useLanguage();
   const insets = useSafeAreaInsets();
+  const rtl = useIsRtl();
+  const { colors, spacing, sizes } = theme;
+  const backIcon = rtl ? 'chevron-forward' : 'chevron-back';
   const chatApi = useChat();
   const chatId = route.params.chatId;
   const chat = chatApi.getChat(chatId);
@@ -201,33 +270,29 @@ export function ChatDetailScreen() {
           style={[
             styles.header,
             {
-              backgroundColor: theme.colors.card,
-              borderBottomColor: theme.colors.border,
-              paddingTop: insets.top + 6,
+              minHeight: sizes.header + insets.top,
+              backgroundColor: colors.surface,
+              borderBottomColor: colors.border,
+              paddingTop: insets.top,
+              paddingHorizontal: spacing.xs,
+              gap: spacing.xs,
             },
           ]}>
-          <Pressable onPress={() => navigation.goBack()} hitSlop={12}>
-            <Ionicons name="chevron-back" size={26} color={theme.colors.primary} />
-          </Pressable>
+          <IconButton icon={backIcon} accessibilityLabel={t('common.back')} onPress={() => navigation.goBack()} />
           <Text
-            style={{
-              color: theme.colors.cardForeground,
-              fontFamily: theme.typography.sans,
-              fontSize: 17,
-              fontWeight: '600',
-            }}>
-            {openFailed ? 'Conversation' : 'Opening…'}
+            accessibilityRole="header"
+            style={[theme.text.title, { color: colors.text, fontFamily: theme.typography.sans }]}>
+            {openFailed ? t('chat.conversation') : t('chat.opening')}
           </Text>
         </View>
-        <View style={styles.openState}>
+        <View style={[styles.openState, { paddingHorizontal: spacing.xl }]}>
           {openFailed ? (
             <Text
-              style={{
-                color: theme.colors.mutedForeground,
-                fontFamily: theme.typography.sans,
-                textAlign: 'center',
-              }}>
-              Couldn't open this conversation.
+              style={[
+                theme.text.body,
+                { color: colors.textSecondary, fontFamily: theme.typography.sans, textAlign: 'center' },
+              ]}>
+              {t('chat.openFailed')}
             </Text>
           ) : (
             <UniversalLoader size={0.3} />
@@ -250,23 +315,23 @@ export function ChatDetailScreen() {
       const message = await reportContent({ reason, ...target });
       setReportNotice(message);
     } catch (err) {
-      setReportNotice(formatApiError(err, 'Could not send your report. Please try again.'));
+      setReportNotice(formatApiError(err, t('report.failed')));
     }
   }
 
   const reportReasonItems: ActionSheetItem[] = (
     [
-      ['spam', 'Spam'],
-      ['harassment', 'Harassment or bullying'],
-      ['hate', 'Hate speech'],
-      ['sexual', 'Sexual content'],
-      ['violence', 'Violence or threats'],
-      ['scam', 'Scam or fraud'],
-      ['other', 'Something else'],
+      ['spam', 'report.spam'],
+      ['harassment', 'report.harassment'],
+      ['hate', 'report.hate'],
+      ['sexual', 'report.sexual'],
+      ['violence', 'report.violence'],
+      ['scam', 'report.scam'],
+      ['other', 'report.other'],
     ] as const
-  ).map(([reason, label]) => ({
+  ).map(([reason, labelKey]) => ({
     id: `report-${reason}`,
-    label,
+    label: t(labelKey),
     onPress: () => void submitReport(reason),
   }));
 
@@ -304,18 +369,18 @@ export function ChatDetailScreen() {
     setReplyTo(null);
   }
 
-  const headerMenuTop = insets.top + 56;
+  const headerMenuTop = insets.top + sizes.header;
 
   const chatMenuItems: DropdownMenuItem[] = [
     {
       id: 'search',
-      label: 'Search in chat',
+      label: t('chat.menu.search'),
       icon: 'search-outline',
       onPress: () => setSearchOpen(true),
     },
     {
       id: 'clear',
-      label: 'Clear chat',
+      label: t('chat.menu.clear'),
       icon: 'trash-outline',
       onPress: () => chatApi.clearChat(route.params.chatId),
     },
@@ -325,13 +390,13 @@ export function ChatDetailScreen() {
           chat.pinned
             ? {
                 id: 'unpin',
-                label: 'Unpin',
+                label: t('chats.action.unpin'),
                 icon: 'pin-outline',
                 onPress: () => chatApi.unpinChat(chat.id),
               }
             : {
                 id: 'pin',
-                label: 'Pin',
+                label: t('chats.action.pin'),
                 icon: 'pin-outline',
                 onPress: () => chatApi.pinChat(chat.id),
               },
@@ -339,39 +404,39 @@ export function ChatDetailScreen() {
     chat.muted
       ? {
           id: 'unmute',
-          label: 'Unmute',
+          label: t('chat.menu.unmute'),
           icon: 'volume-high-outline',
           onPress: () => chatApi.unmuteChat(chat.id),
         }
       : {
           id: 'mute',
-          label: 'Mute notifications',
+          label: t('chat.menu.mute'),
           icon: 'volume-mute-outline',
           onPress: () => setMutePickerOpen(true),
         },
     chat.isSecret
       ? {
           id: 'regular',
-          label: 'Switch to regular chat',
+          label: t('chat.menu.regular'),
           icon: 'lock-open-outline',
           onPress: () => chatApi.toggleSecretChat(chat.id),
         }
       : {
           id: 'secret',
-          label: 'Start secret chat',
+          label: t('chat.menu.secret'),
           icon: 'lock-closed-outline',
           onPress: () => chatApi.toggleSecretChat(chat.id),
         },
     chat.hidden
       ? {
           id: 'unhide',
-          label: 'Unhide chat',
+          label: t('chats.action.unhide'),
           icon: 'eye-outline',
           onPress: () => chatApi.unhideChat(chat.id),
         }
       : {
           id: 'hide',
-          label: 'Hide chat',
+          label: t('chats.action.hide'),
           icon: 'eye-off-outline',
           onPress: () => chatApi.hideChat(chat.id),
         },
@@ -380,9 +445,12 @@ export function ChatDetailScreen() {
       label: (() => {
         const effective = chatApi.getEffectiveDisappearingTimer(chat.id);
         if (effective) {
-          return `Disappearing: ${formatDurationLabelShort(effective)}`;
+          return t('chat.menu.disappearing').replace('{value}', formatDurationLabelShort(effective));
         }
-        return `Disappearing: ${disappearingSettingSummary(chat.disappearingOverride, chatApi.preferences.defaultDisappearingTimerSec)}`;
+        return t('chat.menu.disappearing').replace(
+          '{value}',
+          disappearingSettingSummary(chat.disappearingOverride, chatApi.preferences.defaultDisappearingTimerSec),
+        );
       })(),
       icon: 'timer-outline',
       onPress: () => setDisappearPickerOpen(true),
@@ -391,7 +459,7 @@ export function ChatDetailScreen() {
       ? [
           {
             id: 'report',
-            label: 'Report',
+            label: t('report.dialogTitle'),
             icon: 'flag-outline',
             onPress: () =>
               setReportTarget({ conversationId: serverChatId, userId: chat.otherUserId }),
@@ -400,7 +468,7 @@ export function ChatDetailScreen() {
       : []),
     {
       id: 'block',
-      label: chat.blocked ? 'Unblock' : 'Block',
+      label: chat.blocked ? t('chats.action.unblock') : t('chats.action.block'),
       icon: 'ban-outline',
       onPress: () =>
         chat.blocked ? chatApi.unblockChat(chat.id) : chatApi.blockChat(chat.id),
@@ -410,7 +478,7 @@ export function ChatDetailScreen() {
       : [
           {
             id: 'delete',
-            label: 'Delete chat',
+            label: t('chat.menu.delete'),
             icon: 'trash-outline',
             destructive: true,
             onPress: () => {
@@ -428,13 +496,13 @@ export function ChatDetailScreen() {
           : [
               {
                 id: 'reply',
-                label: 'Reply',
+                label: t('chat.msg.reply'),
                 onPress: () => setReplyTo(messageMenu),
               },
             ]),
         {
           id: 'copy',
-          label: 'Copy',
+          label: t('chat.msg.copy'),
           onPress: () => {
             const text =
               messageMenu.text ??
@@ -445,13 +513,13 @@ export function ChatDetailScreen() {
         messageMenu.starred
           ? {
               id: 'unstar',
-              label: 'Unstar',
+              label: t('chat.msg.unstar'),
               onPress: () =>
                 chatApi.unstarMessage(route.params.chatId, messageMenu.id),
             }
           : {
               id: 'star',
-              label: 'Star',
+              label: t('chat.msg.star'),
               onPress: () =>
                 chatApi.starMessage(route.params.chatId, messageMenu.id),
             },
@@ -459,7 +527,7 @@ export function ChatDetailScreen() {
           ? [
               {
                 id: 'report-message',
-                label: 'Report message',
+                label: t('chat.msg.report'),
                 destructive: true,
                 onPress: () => setReportTarget({ messageId: Number(messageMenu.id) }),
               },
@@ -470,12 +538,12 @@ export function ChatDetailScreen() {
           ? [
               {
                 id: 'block-sender',
-                label: `Block ${messageMenu.senderName ?? 'sender'}`,
+                label: t('chat.msg.blockSender').replace('{name}', messageMenu.senderName ?? t('chat.msg.sender')),
                 destructive: true,
                 onPress: () => {
                   const senderUserId = messageMenu.senderUserId as number;
                   chatApi.blockSender(chat.id, senderUserId).catch((err: unknown) => {
-                    setReportNotice(formatApiError(err, 'Could not block this person.'));
+                    setReportNotice(formatApiError(err, t('chat.blockFailed')));
                   });
                 },
               },
@@ -483,13 +551,13 @@ export function ChatDetailScreen() {
           : []),
         {
           id: 'delete-me',
-          label: 'Delete for me',
+          label: t('chat.msg.deleteMe'),
           onPress: () =>
             chatApi.deleteMessage(route.params.chatId, messageMenu.id),
         },
         {
           id: 'delete-all',
-          label: 'Delete for everyone',
+          label: t('chat.msg.deleteAll'),
           destructive: true,
           onPress: () =>
             chatApi.deleteMessage(route.params.chatId, messageMenu.id, true),
@@ -503,17 +571,19 @@ export function ChatDetailScreen() {
         style={[
           styles.header,
           {
-            backgroundColor: theme.colors.card,
-            borderBottomColor: theme.colors.border,
-            paddingTop: insets.top + 6,
+            minHeight: sizes.header + insets.top,
+            backgroundColor: colors.surface,
+            borderBottomColor: colors.border,
+            paddingTop: insets.top,
+            paddingStart: spacing.xs,
+            paddingEnd: spacing.xs,
+            gap: spacing.xs,
           },
           menuOpen
             ? { position: 'relative', zIndex: theme.overlayMenu.headerZIndex + 2 }
             : null,
         ]}>
-        <Pressable onPress={() => navigation.goBack()} hitSlop={12}>
-          <Ionicons name="chevron-back" size={26} color={theme.colors.primary} />
-        </Pressable>
+        <IconButton icon={backIcon} accessibilityLabel={t('common.back')} onPress={() => navigation.goBack()} />
         <Pressable
           onPress={() => {
             if (chat.hasStatus && chat.otherUserId) {
@@ -522,53 +592,52 @@ export function ChatDetailScreen() {
             }
             navigation.navigate('ChatInfo', { chatId: chat.id });
           }}
-          accessibilityRole="button">
-          <StatusRing tone={statusRingTone(Boolean(chat.hasStatus), Boolean(chat.statusUnseen))} size={40}>
-            <Avatar label={chat.avatarLabel} color={chat.avatarColor} size={40} />
+          accessibilityRole="button"
+          accessibilityLabel={
+            chat.hasStatus && chat.otherUserId
+              ? t('chats.viewStatus').replace('{name}', chat.name)
+              : t('chat.contactInfo')
+          }>
+          <StatusRing tone={statusRingTone(Boolean(chat.hasStatus), Boolean(chat.statusUnseen))} size={sizes.avatarMd}>
+            <Avatar label={chat.avatarLabel} color={chat.avatarColor} size={sizes.avatarMd} />
           </StatusRing>
         </Pressable>
         <Pressable
-          style={styles.headerText}
+          style={({ pressed }) => [
+            styles.headerText,
+            { minHeight: sizes.touch, paddingStart: spacing.xs, opacity: pressed ? 0.6 : 1 },
+          ]}
+          accessibilityRole="button"
+          accessibilityLabel={`${chat.name}, ${chatSubtitle(chat, t)}`}
           onPress={() => navigation.navigate('ChatInfo', { chatId: chat.id })}>
           <Text
-            style={{
-              color: theme.colors.cardForeground,
-              fontFamily: theme.typography.sans,
-              fontSize: 17,
-              fontWeight: '600',
-            }}>
+            numberOfLines={1}
+            style={[theme.text.label, { color: colors.text, fontFamily: theme.typography.sans }]}>
             {chat.name}
           </Text>
           <Text
-            style={{
-              color: theme.colors.mutedForeground,
-              fontFamily: theme.typography.sans,
-              fontSize: 12,
-            }}>
-            {chat.isBroadcast
-              ? `${chat.groupCount ?? chat.members?.length ?? 0} recipients`
-              : chat.isGroup
-              ? `${chat.groupCount ?? 0} members`
-              : chat.isSecret
-                ? 'Secret chat'
-                : chat.isOrderAssistant
-                  ? 'AI assistant'
-                  : 'Tap for contact info'}
+            numberOfLines={1}
+            style={[theme.text.small, { color: colors.textSecondary, fontFamily: theme.typography.sans, fontWeight: '400' }]}>
+            {chatSubtitle(chat, t)}
           </Text>
         </Pressable>
         <View style={styles.headerActions}>
           <ChatCallButtons chat={chat} />
-          <Pressable onPress={() => setSearchOpen((value) => !value)} hitSlop={8}>
-            <Ionicons name="search" size={22} color={theme.colors.primary} />
-          </Pressable>
+          <IconButton
+            icon="search-outline"
+            variant={searchOpen ? 'selected' : 'ghost'}
+            accessibilityLabel={t('chat.menu.search')}
+            onPress={() => setSearchOpen((value) => !value)}
+          />
           <HeaderOverflowMenu
             open={menuOpen}
             menuTop={headerMenuTop}
             items={chatMenuItems}
             onPress={() => setMenuOpen((value) => !value)}
             onClose={() => setMenuOpen(false)}
-            accessibilityLabel="Chat options"
-            strokeColor={theme.colors.primary}
+            accessibilityLabel={t('chat.options')}
+            icon="ellipsis-vertical"
+            size={sizes.touch}
           />
         </View>
       </View>
@@ -576,21 +645,50 @@ export function ChatDetailScreen() {
       <GroupCallBanner chat={chat} />
 
       {searchOpen ? (
-        <View style={[styles.searchBar, { backgroundColor: theme.colors.muted }]}>
-          <TextInput
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-            placeholder="Search messages"
-            placeholderTextColor={theme.colors.mutedForeground}
-            style={{
-              flex: 1,
-              color: theme.colors.cardForeground,
-              fontFamily: theme.typography.sans,
-            }}
+        <View
+          style={[
+            styles.searchBar,
+            {
+              gap: spacing.sm,
+              paddingHorizontal: spacing.md,
+              paddingVertical: spacing.sm,
+              backgroundColor: colors.surface,
+              borderBottomColor: colors.border,
+            },
+          ]}>
+          <View
+            style={[
+              styles.searchField,
+              {
+                minHeight: sizes.controlSm,
+                gap: spacing.sm,
+                paddingHorizontal: spacing.md,
+                backgroundColor: colors.surfaceAlt,
+                borderRadius: theme.radii.control,
+              },
+            ]}>
+            <Ionicons name="search" size={sizes.icon - 4} color={colors.textSecondary} />
+            <TextInput
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+              placeholder={t('chat.searchPlaceholder')}
+              placeholderTextColor={colors.textSecondary}
+              selectionColor={colors.primaryText}
+              accessibilityLabel={t('chat.searchPlaceholder')}
+              style={[
+                theme.text.body,
+                styles.searchInput,
+                { color: colors.text, fontFamily: theme.typography.sans },
+                webNoOutline,
+              ]}
+            />
+          </View>
+          <Button
+            label={t('common.cancel')}
+            variant="ghost"
+            size="small"
+            onPress={() => setSearchOpen(false)}
           />
-          <Pressable onPress={() => setSearchOpen(false)}>
-            <Ionicons name="close" size={20} color={theme.colors.mutedForeground} />
-          </Pressable>
         </View>
       ) : null}
 
@@ -598,8 +696,8 @@ export function ChatDetailScreen() {
         ref={listRef}
         data={visibleMessages}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.messages}
-        style={{ flex: 1, backgroundColor: theme.colors.card, direction: 'ltr' } as object}
+        contentContainerStyle={{ paddingHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: spacing.lg }}
+        style={{ flex: 1, backgroundColor: colors.background, direction: 'ltr' } as object}
         onContentSizeChange={() => {
           if (!searchOpen) {
             listRef.current?.scrollToEnd({ animated: false });
@@ -608,77 +706,64 @@ export function ChatDetailScreen() {
         ListFooterComponent={
           showTypingIndicator ? <TypingIndicator label={typingLabel} /> : null
         }
-        renderItem={({ item }) => {
+        renderItem={({ item, index }) => {
           const replySource = item.replyToId
             ? messages.find((message) => message.id === item.replyToId)
             : null;
+          const previous = index > 0 ? visibleMessages[index - 1] : undefined;
+          const showDay =
+            item.sentAtMs !== undefined &&
+            (previous?.sentAtMs === undefined || dayKey(previous.sentAtMs) !== dayKey(item.sentAtMs));
+          // Consecutive messages from the same person in a group show the name once.
+          const sameSender =
+            previous !== undefined &&
+            !showDay &&
+            previous.isOutgoing === item.isOutgoing &&
+            previous.senderUserId === item.senderUserId &&
+            previous.type !== 'call';
           return (
-            <MessageBubble
-              message={item}
-              replyPreview={replySource?.text ?? replySource?.stickerKey}
-              showSender={Boolean(chat?.isGroup)}
-              onAct={(request) =>
-                chatApi
-                  .actOnMessage(chatId, item.id, request.action, request.choice, request.selected)
-                  .catch(() => undefined)
-              }
-              onRetry={() => chatApi.retryMessage(chatId, item.id)}
-              onMediaError={(mediaUrl) => chatApi.refreshExpiredMedia(chatId, mediaUrl)}
-              onLongPress={() => setMessageMenu(item)}
-              onCallBack={canCallBack ? (kind) => calls.start(Number(chat.id), kind, chat.name) : undefined}
-            />
+            <>
+              {showDay && item.sentAtMs !== undefined ? (
+                <DateSeparator label={daySeparatorLabel(item.sentAtMs, t)} />
+              ) : null}
+              <MessageBubble
+                message={item}
+                replyPreview={replySource?.text ?? replySource?.stickerKey}
+                replySender={
+                  replySource
+                    ? replySource.isOutgoing
+                      ? t('chat.you')
+                      : replySource.senderName ?? chat.name
+                    : undefined
+                }
+                showSender={Boolean(chat?.isGroup) && !sameSender}
+                grouped={sameSender}
+                onAct={(request) =>
+                  chatApi
+                    .actOnMessage(chatId, item.id, request.action, request.choice, request.selected)
+                    .catch(() => undefined)
+                }
+                onRetry={() => chatApi.retryMessage(chatId, item.id)}
+                onMediaError={(mediaUrl) => chatApi.refreshExpiredMedia(chatId, mediaUrl)}
+                onLongPress={() => setMessageMenu(item)}
+                onCallBack={canCallBack ? (kind) => calls.start(Number(chat.id), kind, chat.name) : undefined}
+              />
+            </>
           );
         }}
-        ListHeaderComponent={
-          <View style={styles.datePillWrap}>
-            <View
-              style={[
-                styles.datePill,
-                {
-                  backgroundColor: theme.colors.muted,
-                  borderRadius: theme.radii.pill,
-                },
-              ]}>
-              <Text
-                style={{
-                  color: theme.colors.mutedForeground,
-                  fontFamily: theme.typography.sans,
-                  fontSize: 12,
-                }}>
-                {formatLongDate(new Date())}
-              </Text>
-            </View>
-          </View>
-        }
       />
 
       {chat.isOrderAssistant ? (
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          style={styles.suggestionScroll}
-          contentContainerStyle={styles.suggestionRow}>
+          style={[styles.suggestionScroll, { backgroundColor: colors.background }]}
+          contentContainerStyle={[
+            styles.suggestionRow,
+            { gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.sm },
+          ]}>
           {ORDER_ASSISTANT_SUGGESTIONS.map((suggestion) => (
-            <Pressable
-              key={suggestion}
-              onPress={() => handleSend(suggestion)}
-              style={[
-                styles.suggestionChip,
-                {
-                  borderColor: theme.colors.border,
-                  backgroundColor: theme.colors.muted,
-                  borderRadius: theme.radii.pill,
-                },
-              ]}>
-              <Text
-                style={{
-                  color: theme.colors.cardForeground,
-                  fontFamily: theme.typography.sans,
-                  fontSize: 13,
-                }}>
-                {suggestion}
-              </Text>
-            </Pressable>
+            <Chip key={suggestion} label={suggestion} onPress={() => handleSend(suggestion)} />
           ))}
         </ScrollView>
       ) : null}
@@ -688,19 +773,23 @@ export function ChatDetailScreen() {
           style={[
             styles.blockedBar,
             {
-              backgroundColor: theme.colors.card,
-              borderTopColor: theme.colors.border,
-              paddingBottom: insets.bottom + 12,
+              gap: spacing.md,
+              paddingHorizontal: spacing.lg,
+              paddingTop: spacing.md,
+              backgroundColor: colors.surface,
+              borderTopColor: colors.border,
+              paddingBottom: insets.bottom + spacing.md,
             },
           ]}>
-          <Text style={{ color: theme.colors.mutedForeground, fontFamily: theme.typography.sans, flex: 1 }}>
-            You blocked this contact. Unblock to send messages.
+          <Text style={[theme.text.caption, { color: colors.textSecondary, fontFamily: theme.typography.sans, flex: 1 }]}>
+            {t('chat.blockedNotice')}
           </Text>
-          <Pressable onPress={() => chatApi.unblockChat(chat.id)} accessibilityRole="button" hitSlop={8}>
-            <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans, fontWeight: '600' }}>
-              Unblock
-            </Text>
-          </Pressable>
+          <Button
+            label={t('chats.action.unblock')}
+            variant="secondary"
+            size="small"
+            onPress={() => chatApi.unblockChat(chat.id)}
+          />
         </View>
       ) : (
       <ChatComposer
@@ -718,17 +807,18 @@ export function ChatDetailScreen() {
         onSendVoice={(voice) => chatApi.sendVoiceMessage(chatId, voice)}
         onOpenGroupPosts={chat.isGroup ? () => setPostMenuOpen(true) : undefined}
         replyLabel={replyTo?.text ?? replyTo?.stickerKey}
+        replySender={replyTo ? (replyTo.isOutgoing ? t('chat.you') : replyTo.senderName ?? chat.name) : undefined}
         onCancelReply={() => setReplyTo(null)}
       />
       )}
 
       <ActionSheet
         visible={postMenuOpen}
-        title="Post"
+        title={t('chat.post.title')}
         items={[
-          { id: 'offer', label: 'Offer item', onPress: () => setPostKind('offer') },
-          { id: 'poll', label: 'Poll', onPress: () => setPostKind('poll') },
-          { id: 'rsvp', label: 'RSVP', onPress: () => setPostKind('rsvp') },
+          { id: 'offer', label: t('chat.post.offer'), icon: 'gift-outline', onPress: () => setPostKind('offer') },
+          { id: 'poll', label: t('chat.post.poll'), icon: 'stats-chart-outline', onPress: () => setPostKind('poll') },
+          { id: 'rsvp', label: t('chat.post.rsvp'), icon: 'calendar-outline', onPress: () => setPostKind('rsvp') },
         ]}
         onClose={() => setPostMenuOpen(false)}
       />
@@ -760,27 +850,27 @@ export function ChatDetailScreen() {
 
       <ActionSheet
         visible={messageMenu !== null}
-        title="Message"
+        title={t('chat.msg.title')}
         items={messageMenuItems}
         onClose={() => setMessageMenu(null)}
       />
 
       <ActionSheet
         visible={reportTarget !== null}
-        title="Why are you reporting this?"
+        title={t('chat.reportTitle')}
         items={reportReasonItems}
         onClose={() => setReportTarget(null)}
       />
 
       <ConfirmDialog
         visible={reportNotice !== null}
-        title="Report"
+        title={t('report.dialogTitle')}
         message={
           chat.otherUserId && !chat.blocked
-            ? `${reportNotice ?? ''} You can also block this person so they can't message you.`
+            ? `${reportNotice ?? ''} ${t('chat.reportCanBlock')}`
             : (reportNotice ?? '')
         }
-        confirmLabel={chat.otherUserId && !chat.blocked ? 'Block' : 'OK'}
+        confirmLabel={chat.otherUserId && !chat.blocked ? t('report.block') : t('chat.ok')}
         destructive={Boolean(chat.otherUserId && !chat.blocked)}
         onConfirm={() => {
           if (chat.otherUserId && !chat.blocked) {
@@ -793,7 +883,7 @@ export function ChatDetailScreen() {
 
       <DurationPickerSheet
         visible={mutePickerOpen}
-        title="Mute notifications"
+        title={t('chat.menu.mute')}
         showOff={false}
         onClose={() => setMutePickerOpen(false)}
         onSelect={(seconds) => {
@@ -805,14 +895,14 @@ export function ChatDetailScreen() {
 
       <DurationPickerSheet
         visible={disappearPickerOpen}
-        title="Disappearing messages"
+        title={t('settings.disappearing')}
         showInherit
         inheritLabel={disappearingSettingSummary(
           undefined,
           chatApi.preferences.defaultDisappearingTimerSec,
         )}
         showOff
-        offLabel="Turn off for this chat"
+        offLabel={t('chat.disappearingOff')}
         onClose={() => setDisappearPickerOpen(false)}
         onSelect={(selection) => chatApi.setDisappearingTimer(chat.id, selection)}
       />
@@ -820,36 +910,40 @@ export function ChatDetailScreen() {
   );
 }
 
+// The rounded fill marks the field; no browser focus ring on web.
+const webNoOutline =
+  Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as TextStyle) : null;
+
 const styles = StyleSheet.create({
   blockedBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingTop: 12,
     borderTopWidth: StyleSheet.hairlineWidth,
   },
   root: { flex: 1, width: '100%', maxWidth: '100%', overflow: 'hidden' },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 12,
-    paddingBottom: 10,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  headerText: { flex: 1 },
-  headerActions: { flexDirection: 'row', gap: 12, alignItems: 'center' },
+  headerText: { flex: 1, minWidth: 0, justifyContent: 'center' },
+  headerActions: { flexDirection: 'row', alignItems: 'center' },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    gap: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  messages: { paddingHorizontal: 16, paddingBottom: 16 },
-  datePillWrap: { alignItems: 'center', marginVertical: 12 },
-  datePill: { paddingHorizontal: 12, paddingVertical: 6 },
+  searchField: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  searchInput: {
+    flex: 1,
+    minWidth: 0,
+    paddingVertical: 0,
+  },
+  datePillWrap: { alignItems: 'center' },
   suggestionScroll: {
     flexGrow: 0,
     flexShrink: 0,
@@ -857,20 +951,10 @@ const styles = StyleSheet.create({
   suggestionRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-  },
-  suggestionChip: {
-    borderWidth: 1,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    alignSelf: 'flex-start',
   },
   openState: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 24,
   },
 });

@@ -12,6 +12,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { useGochaTheme } from '../../theme';
 import type { SwipeAction } from '../../chat/types';
+import type { StringKey } from '../../i18n/strings';
 
 const SWIPE_THRESHOLD = 72;
 const MAX_SWIPE = 96;
@@ -77,28 +78,38 @@ export function SwipeableRow({
   style,
 }: Props) {
   const { theme } = useGochaTheme();
+  const { colors, spacing, sizes, radii } = theme;
   const { translateX, panHandlers } = useSwipeHandlers(onSwipeRight, onSwipeLeft);
+  const actionText = [theme.text.small, { fontFamily: theme.typography.sans }];
 
   return (
-    <View style={[styles.wrap, style]}>
-      <View style={styles.actions} pointerEvents="none">
-        <View style={[styles.action, { backgroundColor: theme.colors.secondary }]}>
-          <Ionicons name={rightIcon} size={18} color={theme.colors.secondaryForeground} />
-          <Text style={[styles.actionText, { color: theme.colors.secondaryForeground }]}>
-            {rightLabel}
-          </Text>
+    <View style={[styles.wrap, { backgroundColor: colors.surface }, style]}>
+      <View
+        style={[styles.actions, { paddingHorizontal: spacing.md }]}
+        pointerEvents="none"
+        importantForAccessibility="no-hide-descendants"
+        accessibilityElementsHidden>
+        <View
+          style={[
+            styles.action,
+            { gap: spacing.xs, padding: spacing.sm, borderRadius: radii.control, backgroundColor: colors.primary },
+          ]}>
+          <Ionicons name={rightIcon} size={sizes.icon - 2} color={colors.onPrimary} />
+          <Text style={[actionText, { color: colors.onPrimary }]}>{rightLabel}</Text>
         </View>
-        <View style={[styles.action, { backgroundColor: theme.colors.muted }]}>
-          <Ionicons name={leftIcon} size={18} color={theme.colors.cardForeground} />
-          <Text style={[styles.actionText, { color: theme.colors.cardForeground }]}>
-            {leftLabel}
-          </Text>
+        <View
+          style={[
+            styles.action,
+            { gap: spacing.xs, padding: spacing.sm, borderRadius: radii.control, backgroundColor: colors.surfaceAlt },
+          ]}>
+          <Ionicons name={leftIcon} size={sizes.icon - 2} color={colors.text} />
+          <Text style={[actionText, { color: colors.text }]}>{leftLabel}</Text>
         </View>
       </View>
       <Animated.View
         style={[
           styles.foreground,
-          { backgroundColor: theme.colors.card, transform: [{ translateX }] },
+          { backgroundColor: colors.surface, transform: [{ translateX }] },
         ]}
         {...panHandlers}>
         {children}
@@ -107,20 +118,20 @@ export function SwipeableRow({
   );
 }
 
-export function swipeLabelFor(action: SwipeAction): string {
+/** The `t()` key for a swipe action's label. */
+export function swipeLabelKeyFor(action: SwipeAction): StringKey {
   switch (action) {
     case 'pin':
-      return 'Pin';
+      return 'chats.swipe.pin';
     case 'read':
-      return 'Read';
+      return 'chats.swipe.read';
     case 'archive':
-      return 'Archive';
+      return 'chats.swipe.archive';
     case 'mute':
-      return 'Mute';
+      return 'chats.swipe.mute';
     case 'delete':
-      return 'Delete';
     default:
-      return action;
+      return 'chats.swipe.delete';
   }
 }
 
@@ -150,7 +161,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 12,
   },
   foreground: {
     width: '100%',
@@ -158,13 +168,5 @@ const styles = StyleSheet.create({
   action: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 8,
-  },
-  actionText: {
-    fontSize: 12,
-    fontWeight: '600',
   },
 });
