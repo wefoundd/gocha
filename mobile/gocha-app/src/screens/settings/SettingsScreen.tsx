@@ -3,6 +3,7 @@ import { Linking, Platform, Pressable, ScrollView, Text, View, StyleSheet } from
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { ConfirmDialog, ProfileAvatar, SectionLabel, SettingsToggleRow } from '../../components/app';
+import { ListRow } from '../../components/ui';
 import { formatApiError } from '../../api/formatApiError';
 import { LEGAL_URLS } from '../../config/api';
 import { useNavigation } from '@react-navigation/native';
@@ -450,6 +451,27 @@ export function SettingsScreen() {
           onValueChange={(enabled) => setMode(enabled ? 'light' : 'dark')}
         />
       </View>
+
+      {__DEV__ ? (
+        // Dev builds only; never in release navigation. Not translated on purpose.
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: theme.colors.card,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radii.card,
+            },
+          ]}>
+          <ListRow
+            title="Component gallery (dev)"
+            icon="color-palette-outline"
+            chevron
+            divider={false}
+            onPress={() => navigation.navigate('ComponentGallery')}
+          />
+        </View>
+      ) : null}
 
       <SectionLabel>LEGAL & SUPPORT</SectionLabel>
       <View

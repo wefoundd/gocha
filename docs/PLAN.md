@@ -164,7 +164,7 @@ Call service such as LiveKit Cloud (usage-based, check provider pricing). APNs V
 ### Tasks
 
 Design (order matters: system first, screens after)
-- [ ] 2-01 `[Opus]` Design system foundation (6.1): final tokens for light and dark, light default, type scale, the remaining base components, accessibility and RTL rules, a component gallery screen for visual QA.
+- [x] 2-01 `[Opus]` Design system foundation (6.1): final tokens for light and dark, light default, type scale, the remaining base components, accessibility and RTL rules, a component gallery screen for visual QA. **Done (branch `feature/2-01-design-system`):** semantic palette with WCAG AA checked by `__tests__/themePalette.test.ts`, old neon names kept as `@deprecated` aliases, light default for people who never chose (saved choice kept), `Avatar`, `Badge`, `Chip`, `EmptyState`, `Banner`, `SegmentedControl`, `Skeleton`, dev-only gallery (Settings, `__DEV__`). Rules: `docs/design/design-system.md`. Found while checking screens, left for 2-03: see the PR's "For 2-03" list.
 - [ ] 2-02 `[Opus]` The reusable structured card (6.2) and its server contract: one `message.post` shape with slots, used by every interactive type. Existing `offer`/`poll`/`rsvp` payloads keep working for shipped app versions.
 - [ ] 2-03 `[Opus]` Restyle screens onto the system, in batches: chats + chat detail, Catch Up, Discover, settings, auth/onboarding/consent, statuses, profile cards. Replace hard-coded spacing/fonts and hand-made back buttons. Replace hard-coded English with `t()` keys as each screen is touched (`src/i18n/strings.ts`, all 31 language maps).
 - [ ] 2-04 `[Opus]` Store screenshots and listing art refreshed after the restyle.

@@ -1,11 +1,13 @@
 /**
- * Gocha base UI components (design-system slice 0, plan task 1A-03).
+ * Gocha base UI components (plan 6.1: slice 0 in 1A-03, the rest in 2-01).
  *
  * Build every new screen on these instead of hand-rolled Pressables and
  * TextInputs. They read all colours, spacing, type and radii from the theme,
  * work in light and dark, RTL, and on iOS, Android and web.
  *
  *   import { Button, ListRow, ScreenHeader, Sheet, TextField } from '../components/ui';
+ *
+ * Visual QA: the component gallery (dev builds only, Settings → Component gallery).
  *
  * Usage rules and the token list: docs/design/design-system.md
  */
@@ -22,3 +24,17 @@ export type { TextFieldProps } from './TextField';
 export type { IconName } from './internal';
 export { IconButton } from './IconButton';
 export type { IconButtonProps, IconButtonVariant } from './IconButton';
+export { Avatar } from './Avatar';
+export type { AvatarProps, AvatarSize } from './Avatar';
+export { Badge } from './Badge';
+export type { BadgeProps, BadgeTone } from './Badge';
+export { Banner } from './Banner';
+export type { BannerProps, BannerTone } from './Banner';
+export { Chip } from './Chip';
+export type { ChipProps } from './Chip';
+export { EmptyState } from './EmptyState';
+export type { EmptyStateProps } from './EmptyState';
+export { SegmentedControl } from './SegmentedControl';
+export type { SegmentedControlProps, SegmentedOption } from './SegmentedControl';
+export { Skeleton, SkeletonRow } from './Skeleton';
+export type { SkeletonProps } from './Skeleton';

@@ -54,13 +54,13 @@ export function Button({
   const inactive = disabled || loading;
 
   const tone = {
-    primary: { bg: colors.primary, fg: colors.primaryForeground, border: colors.primary },
-    secondary: { bg: colors.muted, fg: colors.cardForeground, border: colors.border },
+    primary: { bg: colors.primary, fg: colors.onPrimary, border: colors.primary },
+    secondary: { bg: colors.surfaceAlt, fg: colors.text, border: colors.border },
     ghost: { bg: 'transparent', fg: colors.primaryText, border: 'transparent' },
     destructive: {
-      bg: colors.destructive,
-      fg: colors.destructiveForeground,
-      border: colors.destructive,
+      bg: colors.danger,
+      fg: colors.onDanger,
+      border: colors.danger,
     },
   }[variant];
 

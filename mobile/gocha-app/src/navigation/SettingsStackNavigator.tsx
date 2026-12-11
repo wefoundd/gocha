@@ -20,6 +20,7 @@ import { EditProfileCardScreen } from '../screens/settings/EditProfileCardScreen
 import { ProfileCardRequestsScreen } from '../screens/settings/ProfileCardRequestsScreen';
 import { DisappearingMessagesSettingsScreen } from '../screens/settings/DisappearingMessagesSettingsScreen';
 import { StatusSettingsScreen } from '../screens/settings/StatusSettingsScreen';
+import { ComponentGalleryScreen } from '../screens/dev/ComponentGalleryScreen';
 import type { SettingsStackParamList } from './types';
 
 const Stack = createNativeStackNavigator<SettingsStackParamList>();
@@ -50,6 +51,9 @@ export function SettingsStackNavigator() {
         name="DisappearingMessagesSettings"
         component={DisappearingMessagesSettingsScreen}
       />
+      {__DEV__ ? (
+        <Stack.Screen name="ComponentGallery" component={ComponentGalleryScreen} />
+      ) : null}
     </Stack.Navigator>
   );
 }

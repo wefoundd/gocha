@@ -1,12 +1,13 @@
 /**
- * Web preview tokens (system UI font stack).
+ * Gocha theme objects (web: system UI font stack). Values live in palette.ts.
+ * Keep in step with tokens.ts.
  */
 import {
   darkColors,
+  darkElevation,
   lightColors,
-  neonShadowStyle,
+  lightElevation,
   overlayMenu,
-  PRIMARY,
   radii,
   sizes,
   spacing,
@@ -20,7 +21,9 @@ import {
 
 export type {
   GochaTheme,
+  SemanticColors,
   ThemeColors,
+  ThemeElevation,
   ThemeMode,
   ThemeOverlayMenu,
   ThemeRadii,
@@ -34,7 +37,9 @@ export type {
 
 export {
   darkColors,
+  darkSemantic,
   lightColors,
+  lightSemantic,
   neonShadowStyle,
   overlayMenu,
   spacing,
@@ -56,18 +61,20 @@ export const lightTheme: GochaTheme = {
   colors: lightColors,
   radius: 0,
   radii,
+  // Legacy `neonShadowStyle` input: a plain drop shadow, no brand glow.
   shadow: {
-    color: PRIMARY,
+    color: '#000000',
     offsetX: 0,
-    offsetY: 0,
-    blur: 12,
+    offsetY: 1,
+    blur: 3,
     spread: 2,
-    opacity: 0.25,
+    opacity: 0.12,
   },
   typography: webTypography,
   text,
   spacing,
   sizes,
+  elevation: lightElevation,
   overlayMenu,
 };
 
@@ -77,17 +84,18 @@ export const darkTheme: GochaTheme = {
   radius: 0,
   radii,
   shadow: {
-    color: PRIMARY,
+    color: '#000000',
     offsetX: 0,
-    offsetY: 0,
-    blur: 20,
-    spread: 4,
-    opacity: 0.6,
+    offsetY: 1,
+    blur: 3,
+    spread: 2,
+    opacity: 0.5,
   },
   typography: webTypography,
   text,
   spacing,
   sizes,
+  elevation: darkElevation,
   overlayMenu,
 };
 
