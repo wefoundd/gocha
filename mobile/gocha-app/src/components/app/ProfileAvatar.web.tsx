@@ -1,12 +1,9 @@
 import { useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 
-import {
-  buildCharacterAvatarDataUri,
-  isSvgAvatarUrl,
-  profileAvatarSeed,
-} from '../../branding/characterAvatarCore';
+import { isSvgAvatarUrl, profileAvatarInitials } from '../../branding/characterAvatarCore';
 import { useGochaTheme } from '../../theme';
+import { Avatar } from '../ui/Avatar';
 
 type Props = {
   avatarUrl?: string | null;
@@ -15,49 +12,65 @@ type Props = {
   userId?: number;
   size?: number;
   style?: CSSProperties;
+  /** Spoken label; defaults to the display name. */
   accessibilityLabel?: string;
 };
 
+/**
+ * Web twin of ProfileAvatar. Same look as native (design-system `Avatar`:
+ * photo, else initials); the only DOM difference is that a stored SVG avatar
+ * is shown through <img>, which browsers render safely.
+ */
 export function ProfileAvatar({
   avatarUrl,
   displayName,
-  email,
-  userId,
   size = 56,
   style,
-  accessibilityLabel = 'Profile avatar',
+  accessibilityLabel,
 }: Props) {
   const { theme } = useGochaTheme();
   const [failed, setFailed] = useState(false);
-  const seed = useMemo(
-    () => profileAvatarSeed({ email, id: userId, displayName }),
-    [displayName, email, userId],
-  );
-  const generatedUri = useMemo(() => buildCharacterAvatarDataUri(seed), [seed]);
-  const uploadedUri = avatarUrl && !failed && !isSvgAvatarUrl(avatarUrl) ? avatarUrl : null;
-  const remoteSvgUri = avatarUrl && !failed && isSvgAvatarUrl(avatarUrl) ? avatarUrl : null;
-  const uri = uploadedUri ?? remoteSvgUri ?? generatedUri;
+  const initials = useMemo(() => profileAvatarInitials(displayName), [displayName]);
+  const svgUri = avatarUrl && !failed && isSvgAvatarUrl(avatarUrl) ? avatarUrl : null;
 
+  // Initials always render; a stored SVG avatar is laid on top, so a slow or
+  // broken image never leaves an empty circle.
   return (
-    <img
-      alt={accessibilityLabel}
-      src={uri}
-      onError={() => {
-        if (avatarUrl && !failed) {
-          setFailed(true);
-        }
-      }}
+    <div
       style={{
+        pointerEvents: 'none',
+        flexShrink: 0,
+        display: 'flex',
+        position: 'relative',
         width: size,
         height: size,
-        borderRadius: theme.radii.avatar,
-        backgroundColor: theme.colors.muted,
-        objectFit: 'cover',
-        display: 'block',
-        flexShrink: 0,
-        pointerEvents: 'none',
         ...style,
       }}
-    />
+    >
+      <Avatar
+        name={displayName || initials}
+        initials={initials}
+        uri={svgUri ? null : avatarUrl}
+        size={size}
+        accessibilityLabel={accessibilityLabel}
+      />
+      {svgUri ? (
+        <img
+          alt=""
+          aria-hidden
+          src={svgUri}
+          onError={() => setFailed(true)}
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: size,
+            height: size,
+            borderRadius: theme.radii.avatar,
+            objectFit: 'cover',
+            display: 'block',
+          }}
+        />
+      ) : null}
+    </div>
   );
 }

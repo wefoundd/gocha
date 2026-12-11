@@ -1,16 +1,25 @@
 import { View, Text, StyleSheet } from 'react-native';
 
 import { useGochaTheme } from '../../theme';
+import { Badge } from '../ui/Badge';
 
 type Props = {
   label: string;
+  /** Fill sent by the server for a chat (`avatarColor`); white letters on it. */
   color?: string;
   size?: number;
   badge?: number;
 };
 
+/**
+ * Chat avatar with letters on the chat's own colour. New code: use
+ * `Avatar` from `components/ui` (photo or initials, named sizes). This one
+ * stays for the chat list, chat header and calls, which pass a server colour
+ * and an explicit label.
+ */
 export function Avatar({ label, color, size = 48, badge }: Props) {
   const { theme } = useGochaTheme();
+  const { colors } = theme;
 
   return (
     <View style={{ width: size, height: size }}>
@@ -21,37 +30,24 @@ export function Avatar({ label, color, size = 48, badge }: Props) {
             width: size,
             height: size,
             borderRadius: theme.radii.avatar,
-            backgroundColor: color ?? theme.colors.muted,
+            backgroundColor: color ?? colors.primarySoft,
           },
         ]}>
         <Text
+          allowFontScaling={false}
+          numberOfLines={1}
           style={{
-            // White only on a caller's coloured fill; on the default grey fill
-            // white text is unreadable in light mode.
-            color: color ? theme.colors.onPrimary : theme.colors.text,
+            color: color ? colors.onPrimary : colors.primaryText,
             fontFamily: theme.typography.sans,
-            fontSize: size * 0.32,
+            fontSize: Math.round(size * 0.36),
+            fontWeight: '600',
           }}>
           {label}
         </Text>
       </View>
       {badge != null && badge > 0 ? (
-        <View
-          style={[
-            styles.badge,
-            {
-              backgroundColor: theme.colors.primary,
-              borderRadius: theme.radii.pill,
-            },
-          ]}>
-          <Text
-            style={{
-              color: theme.colors.primaryForeground,
-              fontFamily: theme.typography.sans,
-              fontSize: 10,
-            }}>
-            {badge}
-          </Text>
+        <View style={styles.badge}>
+          <Badge count={badge} tone="primary" />
         </View>
       ) : null}
     </View>
@@ -62,15 +58,12 @@ const styles = StyleSheet.create({
   avatar: {
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
   },
+  // Corner of the circle; end side so it mirrors in RTL.
   badge: {
     position: 'absolute',
-    right: -2,
-    bottom: -2,
-    minWidth: 18,
-    height: 18,
-    paddingHorizontal: 4,
-    alignItems: 'center',
-    justifyContent: 'center',
+    end: -4,
+    bottom: -4,
   },
 });

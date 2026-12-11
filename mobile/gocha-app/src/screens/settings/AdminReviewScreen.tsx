@@ -1,23 +1,28 @@
 import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, Text, View, StyleSheet } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import { StyleSheet, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
-import { BrandButton } from '../../components/brand/BrandButton';
 import {
   approveBusinessListing,
   fetchPendingBusinessListings,
   rejectBusinessListing,
   type OwnerBusinessListing,
 } from '../../api/client';
+import { SettingsGroup, SettingsPage } from '../../components/app';
+import { Button, EmptyState, ListRow } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
+import { useLanguage } from '../../i18n/LanguageContext';
 import type { SettingsStackParamList } from '../../navigation/types';
 import { useGochaTheme } from '../../theme';
+
+// Sent to the server as the rejection note; kept in English for the admin log.
+const REJECT_REASON = 'Needs more detail before approval.';
 
 export function AdminReviewScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<SettingsStackParamList>>();
   const { theme } = useGochaTheme();
+  const { t } = useLanguage();
   const { user } = useAuth();
   const [listings, setListings] = useState<OwnerBusinessListing[]>([]);
 
@@ -29,9 +34,9 @@ export function AdminReviewScreen() {
 
   if (!user?.isAdmin) {
     return (
-      <View style={[styles.centered, { backgroundColor: theme.colors.background }]}>
-        <Text style={{ color: theme.colors.mutedForeground }}>Admin access required.</Text>
-      </View>
+      <SettingsPage title={t('settings.adminReview')} onBack={() => navigation.goBack()}>
+        <EmptyState icon="lock-closed-outline" title={t('admin.required')} />
+      </SettingsPage>
     );
   }
 
@@ -41,61 +46,52 @@ export function AdminReviewScreen() {
   }
 
   async function reject(id: number) {
-    const updated = await rejectBusinessListing(id, 'Needs more detail before approval.');
+    const updated = await rejectBusinessListing(id, REJECT_REASON);
     setListings((prev) => prev.filter((entry) => entry.id !== updated.id));
   }
 
+  const { colors, spacing } = theme;
+
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>Settings</Text>
-      </Pressable>
-
-      <Text style={[styles.title, { color: theme.colors.cardForeground, fontFamily: theme.typography.serif }]}>
-        Admin review
-      </Text>
-
+    <SettingsPage title={t('settings.adminReview')} onBack={() => navigation.goBack()}>
       {listings.length === 0 ? (
-        <Text style={{ color: theme.colors.mutedForeground, fontFamily: theme.typography.sans }}>
-          No pending business listings.
-        </Text>
+        <EmptyState icon="checkmark-done-outline" title={t('admin.empty')} />
       ) : (
-        listings.map((listing) => (
-          <View
-            key={listing.id}
-            style={[
-              styles.card,
-              {
-                backgroundColor: theme.colors.card,
-                borderColor: theme.colors.border,
-                borderRadius: theme.radii.card,
-              },
-            ]}>
-            <Text style={{ color: theme.colors.cardForeground, fontWeight: '600', fontFamily: theme.typography.sans }}>
-              {listing.name}
-            </Text>
-            <Text style={{ color: theme.colors.mutedForeground, fontFamily: theme.typography.sans, marginTop: 4 }}>
-              {listing.description ?? 'No description'}
-            </Text>
-            <View style={styles.actions}>
-              <BrandButton label="Approve" onPress={() => approve(listing.id)} />
-              <BrandButton label="Reject" variant="outline" onPress={() => reject(listing.id)} />
+        <SettingsGroup>
+          {listings.map((listing, index) => (
+            <View
+              key={listing.id}
+              style={
+                index < listings.length - 1
+                  ? { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border }
+                  : null
+              }>
+              <ListRow
+                title={listing.name}
+                subtitle={listing.description ?? t('admin.noDescription')}
+                divider={false}
+              />
+              <View
+                style={[
+                  styles.actions,
+                  { gap: spacing.sm, paddingHorizontal: spacing.lg, paddingBottom: spacing.md },
+                ]}>
+                <Button
+                  label={t('admin.reject')}
+                  variant="secondary"
+                  size="small"
+                  onPress={() => void reject(listing.id)}
+                />
+                <Button label={t('admin.approve')} size="small" onPress={() => void approve(listing.id)} />
+              </View>
             </View>
-          </View>
-        ))
+          ))}
+        </SettingsGroup>
       )}
-    </ScrollView>
+    </SettingsPage>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { padding: 16, paddingBottom: 40 },
-  centered: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  back: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 12 },
-  title: { fontSize: 28, marginBottom: 16 },
-  card: { borderWidth: 1, padding: 16, marginBottom: 12 },
-  actions: { flexDirection: 'row', gap: 12, marginTop: 12 },
+  actions: { flexDirection: 'row', justifyContent: 'flex-end' },
 });

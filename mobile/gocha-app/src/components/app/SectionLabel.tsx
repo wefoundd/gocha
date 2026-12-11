@@ -1,4 +1,4 @@
-import { Text, StyleSheet } from 'react-native';
+import { Text } from 'react-native';
 
 import { useGochaTheme } from '../../theme';
 
@@ -6,28 +6,24 @@ type Props = {
   children: string;
 };
 
+/** Small heading above a group of rows (Settings sections). */
 export function SectionLabel({ children }: Props) {
   const { theme } = useGochaTheme();
 
   return (
     <Text
+      accessibilityRole="header"
       style={[
-        styles.label,
+        theme.text.small,
         {
-          color: theme.colors.mutedForeground,
+          color: theme.colors.textSecondary,
           fontFamily: theme.typography.sans,
-          letterSpacing: theme.typography.letterSpacing * 0.5,
+          textTransform: 'uppercase',
+          marginBottom: theme.spacing.sm,
+          paddingHorizontal: theme.spacing.xs,
         },
       ]}>
       {children}
     </Text>
   );
 }
-
-const styles = StyleSheet.create({
-  label: {
-    fontSize: 12,
-    textTransform: 'uppercase',
-    marginBottom: 8,
-  },
-});

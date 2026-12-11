@@ -46,6 +46,17 @@ export interface SemanticColors {
   onBadge: string;
   /** Backdrop behind sheets and dialogs. */
   scrim: string;
+  /**
+   * Full-screen media (status viewer, photo and video stages): the stage fill,
+   * the text and icons on it or on a coloured status, and the bar behind
+   * captions and viewer lists. Same in light and dark.
+   */
+  media: string;
+  onMedia: string;
+  onMediaSecondary: string;
+  mediaScrim: string;
+  /** Unfilled part of the status progress bars. */
+  mediaTrack: string;
 }
 
 /**
@@ -246,6 +257,11 @@ export const lightSemantic: SemanticColors = {
   badge: '#d32f2f',
   onBadge: '#ffffff',
   scrim: 'rgba(0,0,0,0.45)',
+  media: '#000000',
+  onMedia: '#ffffff',
+  onMediaSecondary: '#c4c4cc',
+  mediaScrim: 'rgba(0,0,0,0.72)',
+  mediaTrack: 'rgba(255,255,255,0.3)',
 };
 
 export const darkSemantic: SemanticColors = {
@@ -270,6 +286,11 @@ export const darkSemantic: SemanticColors = {
   badge: '#d32f2f',
   onBadge: '#ffffff',
   scrim: 'rgba(0,0,0,0.6)',
+  media: '#000000',
+  onMedia: '#ffffff',
+  onMediaSecondary: '#c4c4cc',
+  mediaScrim: 'rgba(0,0,0,0.72)',
+  mediaTrack: 'rgba(255,255,255,0.3)',
 };
 
 /** Maps the old Neon Cyber names onto the semantic colours. */
@@ -304,6 +325,21 @@ export function withLegacyAliases(c: SemanticColors, secondary: string): ThemeCo
 
 export const lightColors: ThemeColors = withLegacyAliases(lightSemantic, '#0b5cad');
 export const darkColors: ThemeColors = withLegacyAliases(darkSemantic, '#1c5a99');
+
+/**
+ * Swatches for chat labels (Settings → Chat labels). The chosen hex is saved
+ * with the label, so these are data, not theme colours; each one is mid-tone
+ * so the dot reads on light and dark surfaces.
+ */
+export const LABEL_SWATCHES: readonly string[] = [
+  PRIMARY,
+  '#0b7bd6',
+  '#d0245e',
+  '#1d8a4a',
+  '#c77700',
+  '#7b3fbf',
+  '#5b5a66',
+];
 
 export const spacing: ThemeSpacing = {
   unit: 4,

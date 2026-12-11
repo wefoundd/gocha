@@ -24,7 +24,7 @@ import {
 } from '../../api/client';
 import { formatApiError } from '../../api/formatApiError';
 import { LoadingShell } from '../../components/app';
-import { CtaButton } from '../../components/brand/CtaButton';
+import { Banner, Button, TextField } from '../../components/ui';
 import { StatusVideo } from '../../components/status/StatusVideo';
 import {
   MEDIA_PICKING_SUPPORTED,
@@ -191,88 +191,115 @@ export function StatusComposerScreen() {
     return <LoadingShell label={t('status.edit')} />;
   }
 
+  const { colors, spacing, sizes, radii } = theme;
+  const onColour = mode === 'text';
+  // White on the coloured text status; normal text colours on the media screen.
+  const fg = onColour ? colors.onMedia : colors.text;
+  const font = { fontFamily: theme.typography.sans };
+
+  const tool = (
+    key: string,
+    icon: 'text' | 'image-outline' | 'videocam-outline' | 'color-palette-outline',
+    label: string,
+    onPress: () => void,
+    selected = false,
+  ) => (
+    <Pressable
+      key={key}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      style={[styles.tool, { gap: spacing.xs, minWidth: sizes.touch, minHeight: sizes.touch, padding: spacing.xs }]}>
+      <Ionicons name={icon} size={sizes.icon} color={fg} />
+      <Text style={[theme.text.small, font, { color: fg }]}>{label}</Text>
+    </Pressable>
+  );
+
   return (
     <KeyboardAvoidingView
-      style={{ flex: 1, backgroundColor: mode === 'text' ? background : theme.colors.background }}
+      style={{ flex: 1, backgroundColor: onColour ? background : colors.background }}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <View style={[styles.top, { paddingTop: insets.top + 8 }]}>
-        <Pressable onPress={() => navigation.goBack()} hitSlop={12} accessibilityRole="button">
-          <Ionicons name="close" size={26} color={mode === 'text' ? '#fff' : theme.colors.cardForeground} />
+      <View
+        style={[
+          styles.top,
+          { paddingTop: insets.top + spacing.xs, paddingHorizontal: spacing.xs, paddingBottom: spacing.xs },
+        ]}>
+        <Pressable
+          onPress={() => navigation.goBack()}
+          accessibilityRole="button"
+          accessibilityLabel={t('common.close')}
+          style={[styles.center, { width: sizes.touch, height: sizes.touch }]}>
+          <Ionicons name="close" size={sizes.iconLg} color={fg} />
         </Pressable>
-        <Text
-          style={{
-            color: mode === 'text' ? '#fff' : theme.colors.cardForeground,
-            fontSize: 18,
-            fontWeight: '600',
-          }}>
+        <Text accessibilityRole="header" style={[theme.text.title, font, { color: fg }]}>
           {itemId ? t('status.edit') : t('status.add')}
         </Text>
-        <View style={{ width: 26 }} />
+        <View style={{ width: sizes.touch }} />
       </View>
 
-      <View style={styles.body}>
+      <View style={[styles.body, { paddingHorizontal: spacing.xl }]}>
         {mode === 'text' ? (
           <TextInput
             value={text}
             onChangeText={setText}
             placeholder={t('status.textPlaceholder')}
-            placeholderTextColor="rgba(255,255,255,0.7)"
+            placeholderTextColor={colors.onMediaSecondary}
             multiline
             maxLength={700}
-            style={styles.textInput}
+            accessibilityLabel={t('status.textPlaceholder')}
+            style={[theme.text.largeTitle, font, styles.textInput, { color: colors.onMedia }]}
           />
         ) : media || existingMediaUrl ? (
-          <View style={{ flex: 1, width: '100%' }}>
+          <View style={{ flex: 1, width: '100%', gap: spacing.md }}>
             {mode === 'image' ? (
-              <Image source={{ uri: media?.uri ?? existingMediaUrl ?? '' }} style={styles.preview} resizeMode="contain" />
+              <Image
+                source={{ uri: media?.uri ?? existingMediaUrl ?? '' }}
+                style={[styles.preview, { borderRadius: radii.card }]}
+                resizeMode="contain"
+              />
             ) : (
               <StatusVideo uri={media?.uri ?? existingMediaUrl ?? ''} controls caption={media?.fileName} />
             )}
-            <TextInput
+            <TextField
               value={text}
               onChangeText={setText}
               placeholder={t('status.captionPlaceholder')}
-              placeholderTextColor={theme.colors.mutedForeground}
-              style={[styles.captionInput, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
+              accessibilityLabel={t('status.captionPlaceholder')}
             />
           </View>
         ) : null}
       </View>
 
-      {error ? <Text style={{ color: theme.colors.destructive, textAlign: 'center' }}>{error}</Text> : null}
-
-      <View style={[styles.tools, { paddingBottom: insets.bottom + 16 }]}>
-        <View style={styles.toolRow}>
-          <Pressable onPress={() => { setMode('text'); setMedia(null); }} style={styles.tool}>
-            <Ionicons name="text" size={20} color={mode === 'text' ? '#fff' : theme.colors.cardForeground} />
-            <Text style={[styles.toolLabel, { color: mode === 'text' ? '#fff' : theme.colors.cardForeground }]}>
-              {t('status.text')}
-            </Text>
-          </Pressable>
-          {MEDIA_PICKING_SUPPORTED ? (
-          <>
-          <Pressable onPress={() => void chooseImage()} style={styles.tool}>
-            <Ionicons name="image-outline" size={20} color={mode === 'text' ? '#fff' : theme.colors.cardForeground} />
-            <Text style={[styles.toolLabel, { color: mode === 'text' ? '#fff' : theme.colors.cardForeground }]}>
-              {t('status.photo')}
-            </Text>
-          </Pressable>
-          <Pressable onPress={() => void chooseVideo()} style={styles.tool}>
-            <Ionicons name="videocam-outline" size={20} color={mode === 'text' ? '#fff' : theme.colors.cardForeground} />
-            <Text style={[styles.toolLabel, { color: mode === 'text' ? '#fff' : theme.colors.cardForeground }]}>
-              {t('status.video')}
-            </Text>
-          </Pressable>
-          </>
-          ) : null}
-          {mode === 'text' ? (
-            <Pressable onPress={() => setBackground((value) => nextBackground(value))} style={styles.tool}>
-              <Ionicons name="color-palette-outline" size={20} color="#fff" />
-              <Text style={[styles.toolLabel, { color: '#fff' }]}>{t('status.color')}</Text>
-            </Pressable>
-          ) : null}
+      {error ? (
+        <View style={{ paddingHorizontal: spacing.lg }}>
+          <Banner tone="error" message={error} />
         </View>
-        <CtaButton label={itemId ? t('status.save') : t('status.post')} loading={loading} onPress={() => void publish()} />
+      ) : null}
+
+      <View style={[{ paddingHorizontal: spacing.lg, gap: spacing.md, paddingBottom: insets.bottom + spacing.lg }]}>
+        <View style={styles.toolRow}>
+          {tool('text', 'text', t('status.text'), () => {
+            setMode('text');
+            setMedia(null);
+          }, mode === 'text')}
+          {MEDIA_PICKING_SUPPORTED
+            ? [
+                tool('photo', 'image-outline', t('status.photo'), () => void chooseImage(), mode === 'image'),
+                tool('video', 'videocam-outline', t('status.video'), () => void chooseVideo(), mode === 'video'),
+              ]
+            : null}
+          {mode === 'text'
+            ? tool('color', 'color-palette-outline', t('status.color'), () =>
+                setBackground((value) => nextBackground(value)),
+              )
+            : null}
+        </View>
+        <Button
+          label={itemId ? t('status.save') : t('status.post')}
+          loading={loading}
+          fullWidth
+          onPress={() => void publish()}
+        />
       </View>
     </KeyboardAvoidingView>
   );
@@ -283,39 +310,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingBottom: 8,
+  },
+  center: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   body: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 20,
   },
   textInput: {
     width: '100%',
-    color: '#fff',
-    fontSize: 28,
-    lineHeight: 36,
     textAlign: 'center',
-    fontWeight: '600',
     minHeight: 160,
   },
   preview: {
     width: '100%',
     flex: 1,
-    borderRadius: 12,
-  },
-  captionInput: {
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginTop: 12,
-  },
-  tools: {
-    paddingHorizontal: 16,
-    gap: 12,
   },
   toolRow: {
     flexDirection: 'row',
@@ -323,10 +335,6 @@ const styles = StyleSheet.create({
   },
   tool: {
     alignItems: 'center',
-    gap: 4,
-    padding: 8,
-  },
-  toolLabel: {
-    fontSize: 12,
+    justifyContent: 'center',
   },
 });

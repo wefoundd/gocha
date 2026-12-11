@@ -1,15 +1,5 @@
 import { useEffect, useState } from 'react';
-import {
-  Image,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  Text,
-  View,
-  StyleSheet,
-} from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import { Image, Pressable, StyleSheet, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
@@ -19,18 +9,19 @@ import { normalizeIdentifier } from '../../auth/accountChannel';
 import { confirmPhoneSms, sendPhoneSms } from '../../auth/phoneFirebase';
 import { PHONE_SIGN_IN_SUPPORTED } from '../../auth/phoneSupport';
 import { MEDIA_PICKING_SUPPORTED, pickImage, toUploadFile } from '../../chat/pickMedia';
-import { ProfileAvatar, SettingsToggleRow } from '../../components/app';
+import { ProfileAvatar, SettingsGroup, SettingsPage } from '../../components/app';
 import { RecaptchaLegalNote } from '../../components/auth/RecaptchaLegalNote';
 import { RecaptchaSlot } from '../../components/auth/RecaptchaSlot';
-import { CtaButton } from '../../components/brand/CtaButton';
-import { BrandInput } from '../../components/brand/BrandInput';
+import { Banner, Button, ListRow, Switch, TextField } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
+import { useLanguage } from '../../i18n/LanguageContext';
 import type { SettingsStackParamList } from '../../navigation/types';
 import { useGochaTheme } from '../../theme';
 
 export function ProfileSettingsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<SettingsStackParamList>>();
   const { theme } = useGochaTheme();
+  const { t } = useLanguage();
   const { user, updateProfile, uploadProfileAvatar, requestAuthCode, verifyWithOtp } = useAuth();
   const [displayName, setDisplayName] = useState(user?.displayName ?? '');
   const [status, setStatus] = useState(user?.status ?? '');
@@ -74,11 +65,11 @@ export function ProfileSettingsScreen() {
     const channel: AccountChannel = !user?.emailVerified ? 'email' : 'phone';
     const normalized = normalizeIdentifier(channel, optionalContact);
     if (!normalized) {
-      setError(channel === 'email' ? 'Enter an email.' : 'Enter a phone number.');
+      setError(channel === 'email' ? t('profile.enterEmail') : t('profile.enterPhone'));
       return;
     }
     if (channel === 'email' && !normalized.includes('@')) {
-      setError('Enter a valid email.');
+      setError(t('profile.invalidEmail'));
       return;
     }
 
@@ -91,19 +82,19 @@ export function ProfileSettingsScreen() {
         if (channel === 'phone') {
           const meta = await fetchAppMeta();
           if (!meta.auth.firebase) {
-            throw new Error('Phone verification is not configured yet.');
+            throw new Error(t('profile.phoneNotConfigured'));
           }
           await sendPhoneSms(meta.auth.firebase, normalized);
         }
         setOptionalContact(normalized);
         setLinkSent(true);
-        setMessage('Code sent.');
+        setMessage(t('profile.codeSent'));
         return;
       }
 
       const digits = linkCode.replace(/\D/g, '');
       if (digits.length !== 6) {
-        setError('Enter the 6-digit code.');
+        setError(t('profile.enterCode'));
         return;
       }
       let firebaseIdToken: string | undefined;
@@ -114,9 +105,9 @@ export function ProfileSettingsScreen() {
       setOptionalContact('');
       setLinkCode('');
       setLinkSent(false);
-      setMessage(channel === 'email' ? 'Email added.' : 'Phone added.');
+      setMessage(channel === 'email' ? t('profile.emailAdded') : t('profile.phoneAdded'));
     } catch (err) {
-      setError(formatApiError(err, 'Could not verify that contact.'));
+      setError(formatApiError(err, t('profile.verifyFailed')));
     } finally {
       setLinkLoading(false);
     }
@@ -125,7 +116,7 @@ export function ProfileSettingsScreen() {
   async function handleSave() {
     const trimmedName = displayName.trim();
     if (!trimmedName) {
-      setError('Your name is required.');
+      setError(t('profile.nameRequired'));
       return;
     }
 
@@ -144,184 +135,156 @@ export function ProfileSettingsScreen() {
         try {
           await uploadProfileAvatar(pendingAvatar, pendingFilename);
         } catch {
-          setMessage('Profile saved. Avatar upload failed; try again.');
+          setMessage(t('profile.avatarFailed'));
           return;
         }
       }
 
-      setMessage('Profile saved.');
+      setMessage(t('profile.saved'));
       setPendingAvatar(null);
       setAvatarPreview(null);
     } catch (err) {
-      setError(formatApiError(err, 'Could not save your profile.'));
+      setError(formatApiError(err, t('profile.saveFailed')));
     } finally {
       setLoading(false);
     }
   }
 
+  const { spacing, sizes } = theme;
+  const avatarSize = sizes.avatarLg + sizes.avatarMd;
+  const contactState = (verified: boolean | undefined, value: string | null | undefined) =>
+    t(verified ? 'profile.verified' : value ? 'profile.unverified' : 'profile.optional');
+  const addingEmail = !user?.emailVerified;
+
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      style={{ flex: 1, backgroundColor: theme.colors.background }}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-          <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-          <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>Settings</Text>
-        </Pressable>
-
-        <Text
-          style={{
-            color: theme.colors.cardForeground,
-            fontFamily: theme.typography.serif,
-            fontSize: 28,
-            marginBottom: 16,
-          }}>
-          Edit profile
-        </Text>
-
-        <Pressable onPress={pickAvatar} disabled={!MEDIA_PICKING_SUPPORTED} style={styles.avatarRow}>
+    <SettingsPage title={t('profile.title')} onBack={() => navigation.goBack()} keyboard>
+      <View style={[styles.avatarRow, { gap: spacing.lg, marginBottom: spacing.xl }]}>
+        <Pressable
+          onPress={pickAvatar}
+          disabled={!MEDIA_PICKING_SUPPORTED}
+          accessibilityRole="button"
+          accessibilityLabel={t('profile.changePhoto')}>
           {pendingAvatar && avatarPreview ? (
-            <Image source={{ uri: avatarPreview }} style={styles.avatar} />
+            <Image
+              source={{ uri: avatarPreview }}
+              style={{ width: avatarSize, height: avatarSize, borderRadius: avatarSize / 2 }}
+            />
           ) : (
             <ProfileAvatar
               avatarUrl={user?.avatarUrl}
               displayName={displayName || user?.displayName}
               email={user?.email}
               userId={user?.id}
-              size={96}
-              style={styles.avatar}
+              size={avatarSize}
             />
           )}
-          {MEDIA_PICKING_SUPPORTED ? (
-            <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>
-              Change photo
-            </Text>
-          ) : null}
         </Pressable>
+        {MEDIA_PICKING_SUPPORTED ? (
+          <Button label={t('profile.changePhoto')} variant="secondary" size="small" onPress={pickAvatar} />
+        ) : null}
+      </View>
 
-        <BrandInput
-          placeholder="Name"
+      <View style={{ gap: spacing.lg, marginBottom: spacing.xl }}>
+        <TextField
+          label={t('profile.name')}
           value={displayName}
           onChangeText={setDisplayName}
           autoComplete="name"
         />
-        <Pressable
-          onPress={() => navigation.navigate('UsernameSettings')}
-          style={[
-            styles.linkCard,
-            {
-              backgroundColor: theme.colors.card,
-              borderColor: theme.colors.border,
-              borderRadius: theme.radii.card,
-            },
-          ]}>
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: theme.colors.mutedForeground, fontSize: 13, fontFamily: theme.typography.sans }}>
-              Username
-            </Text>
-            <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans, fontSize: 16 }}>
-              {user?.username ? `@${user.username}` : 'Set username'}
-            </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
-        </Pressable>
-        <BrandInput placeholder="Status" value={status} onChangeText={setStatus} />
-        <BrandInput
-          placeholder="Bio"
+        <TextField label={t('profile.status')} value={status} onChangeText={setStatus} />
+        <TextField
+          label={t('profile.bio')}
           value={bio}
           onChangeText={setBio}
           multiline
-          style={styles.bio}
+          textAlignVertical="top"
         />
-        <Text style={{ color: theme.colors.mutedForeground, fontFamily: theme.typography.sans, fontSize: 13 }}>
-          Email {user?.emailVerified ? '(verified)' : user?.email ? '(unverified)' : '(optional)'}
-        </Text>
-        <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans, fontSize: 16 }}>
-          {user?.email ?? 'Not added'}
-        </Text>
-        <Text style={{ color: theme.colors.mutedForeground, fontFamily: theme.typography.sans, fontSize: 13 }}>
-          Phone {user?.phoneVerified ? '(verified)' : user?.phone ? '(unverified)' : '(optional)'}
-        </Text>
-        <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans, fontSize: 16 }}>
-          {user?.phone ?? 'Not added'}
-        </Text>
-        {(!user?.emailVerified || (!user?.phoneVerified && PHONE_SIGN_IN_SUPPORTED)) ? (
-          <>
-            <BrandInput
-              placeholder={!user?.emailVerified ? 'Add email' : 'Add phone with country code'}
-              value={optionalContact}
-              onChangeText={(text) => {
-                setOptionalContact(text);
-                setLinkSent(false);
-                setLinkCode('');
-              }}
-              autoCapitalize="none"
-              keyboardType={!user?.emailVerified ? 'email-address' : 'phone-pad'}
-              autoComplete={!user?.emailVerified ? 'email' : 'tel'}
-            />
-            {linkSent ? (
-              <BrandInput
-                placeholder="6-digit code"
-                value={linkCode}
-                onChangeText={(text) => setLinkCode(text.replace(/\D/g, '').slice(0, 6))}
-                keyboardType="number-pad"
-                autoComplete="one-time-code"
-              />
-            ) : null}
-            {user?.emailVerified && !user?.phoneVerified ? <RecaptchaSlot /> : null}
-            <CtaButton
-              label={linkSent ? 'Verify contact' : 'Send verification code'}
-              loading={linkLoading}
-              onPress={() => {
-                void handleLinkContact();
-              }}
-            />
-            {user?.emailVerified && !user?.phoneVerified ? <RecaptchaLegalNote /> : null}
-          </>
-        ) : null}
+      </View>
 
-        <View
-          style={[
-            styles.toggleCard,
-            {
-              backgroundColor: theme.colors.card,
-              borderColor: theme.colors.border,
-              borderRadius: theme.radii.card,
-            },
-          ]}>
-          <SettingsToggleRow
-            icon="search-outline"
-            label="Discoverable in search"
-            value={discoverable}
-            onValueChange={setDiscoverable}
+      <SettingsGroup>
+        <ListRow
+          icon="at-outline"
+          title={t('settings.username')}
+          value={user?.username ? `@${user.username}` : t('profile.setUsername')}
+          chevron
+          onPress={() => navigation.navigate('UsernameSettings')}
+        />
+        <ListRow
+          icon="mail-outline"
+          title={t('profile.email')}
+          subtitle={user?.email ?? t('profile.notAdded')}
+          value={contactState(user?.emailVerified, user?.email)}
+        />
+        <ListRow
+          icon="call-outline"
+          title={t('profile.phone')}
+          subtitle={user?.phone ?? t('profile.notAdded')}
+          value={contactState(user?.phoneVerified, user?.phone)}
+          divider={false}
+        />
+      </SettingsGroup>
+
+      {(!user?.emailVerified || (!user?.phoneVerified && PHONE_SIGN_IN_SUPPORTED)) ? (
+        <View style={{ gap: spacing.md, marginBottom: spacing.xl }}>
+          <TextField
+            label={addingEmail ? t('profile.addEmail') : t('profile.addPhone')}
+            value={optionalContact}
+            onChangeText={(text) => {
+              setOptionalContact(text);
+              setLinkSent(false);
+              setLinkCode('');
+            }}
+            autoCapitalize="none"
+            keyboardType={addingEmail ? 'email-address' : 'phone-pad'}
+            autoComplete={addingEmail ? 'email' : 'tel'}
           />
+          {linkSent ? (
+            <TextField
+              label={t('profile.code')}
+              value={linkCode}
+              onChangeText={(text) => setLinkCode(text.replace(/\D/g, '').slice(0, 6))}
+              keyboardType="number-pad"
+              autoComplete="one-time-code"
+            />
+          ) : null}
+          {user?.emailVerified && !user?.phoneVerified ? <RecaptchaSlot /> : null}
+          <Button
+            label={linkSent ? t('profile.verifyContact') : t('profile.sendCode')}
+            variant="secondary"
+            fullWidth
+            loading={linkLoading}
+            onPress={() => {
+              void handleLinkContact();
+            }}
+          />
+          {user?.emailVerified && !user?.phoneVerified ? <RecaptchaLegalNote /> : null}
         </View>
+      ) : null}
 
-        {error ? (
-          <Text style={{ color: theme.colors.destructive, fontFamily: theme.typography.sans }}>{error}</Text>
-        ) : null}
-        {message ? (
-          <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>{message}</Text>
-        ) : null}
+      <SettingsGroup>
+        <ListRow
+          icon="search-outline"
+          title={t('profile.discoverable')}
+          divider={false}
+          right={
+            <Switch
+              value={discoverable}
+              onValueChange={setDiscoverable}
+              accessibilityLabel={t('profile.discoverable')}
+            />
+          }
+        />
+      </SettingsGroup>
 
-        <CtaButton label="Save profile" loading={loading} onPress={handleSave} />
-      </ScrollView>
-    </KeyboardAvoidingView>
+      <View style={{ gap: spacing.md }}>
+        {error ? <Banner tone="error" message={error} /> : null}
+        {message ? <Banner tone="success" message={message} /> : null}
+        <Button label={t('profile.save')} loading={loading} fullWidth onPress={() => void handleSave()} />
+      </View>
+    </SettingsPage>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { padding: 16, paddingBottom: 40, gap: 12 },
-  back: { flexDirection: 'row', alignItems: 'center', gap: 4, marginBottom: 8 },
-  avatarRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  avatar: { width: 96, height: 96, borderRadius: 48 },
-  linkCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-  bio: { minHeight: 88, textAlignVertical: 'top' },
-  toggleCard: { borderWidth: 1, paddingHorizontal: 12 },
+  avatarRow: { flexDirection: 'row', alignItems: 'center' },
 });

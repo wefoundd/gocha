@@ -1,15 +1,16 @@
 import { useCallback, useState } from 'react';
-import { Pressable, ScrollView, Text, StyleSheet, Platform } from 'react-native';
+import { ScrollView, Platform } from 'react-native';
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RouteProp } from '@react-navigation/native';
-import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { formatApiError } from '../../api/formatApiError';
 import { fetchPublicProfileCard, type PublicProfileCardRecord } from '../../api/client';
-import { LoadingShell } from '../../components/app';
+import { LoadingShell, ScreenContainer } from '../../components/app';
 import { ProfileCardPage } from '../../components/profileCards/ProfileCardPage';
+import { Banner, ScreenHeader } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { queueDirectChat, queueSignInThenDirectChat } from '../../profileCards/postAuthIntent';
 import { profileCardShareUrl } from '../../profileCards/shareUrl';
 import { copyText } from '../../utils/copyText';
@@ -20,6 +21,7 @@ export function PublicProfileCardScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<AppStackParamList>>();
   const route = useRoute<RouteProp<AppStackParamList, 'PublicProfileCard'>>();
   const { theme } = useGochaTheme();
+  const { t } = useLanguage();
   const { user } = useAuth();
   const slug = route.params.slug;
   const [card, setCard] = useState<PublicProfileCardRecord | null>(null);
@@ -33,8 +35,8 @@ export function PublicProfileCardScreen() {
       setError(null);
       fetchPublicProfileCard(slug)
         .then(setCard)
-        .catch((err) => setError(formatApiError(err, 'Could not open this profile.')));
-    }, [slug]),
+        .catch((err) => setError(formatApiError(err, t('profileCards.openFailed'))));
+    }, [slug, t]),
   );
 
   async function copyLink() {
@@ -77,42 +79,41 @@ export function PublicProfileCardScreen() {
   }
 
   const ownerView = Boolean(card && (card.viewerIsOwner || user?.id === card.owner.id));
-  const primaryLabel = ownerView ? (copied ? 'Copied' : 'Copy link') : 'Chat';
+  const primaryLabel = ownerView
+    ? copied
+      ? t('profileCards.copied')
+      : t('profileCards.copyLink')
+    : t('profileCards.chat');
 
   if (!card && !error) {
-    return <LoadingShell label="Loading profile" />;
+    return <LoadingShell label={t('editCard.loading')} />;
   }
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Pressable onPress={() => navigation.navigate('Main')} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontSize: 16 }}>Back</Text>
-      </Pressable>
+    <ScreenContainer>
+      <ScreenHeader
+        title={t('profileCards.profile')}
+        onBack={() => navigation.navigate('Main')}
+        backLabel={t('common.back')}
+      />
+      <ScrollView contentContainerStyle={{ padding: theme.spacing.lg, gap: theme.spacing.lg }}>
+        {error ? <Banner tone="error" message={error} /> : null}
 
-      {error ? <Text style={{ color: theme.colors.destructive }}>{error}</Text> : null}
-
-      {card ? (
-        <ProfileCardPage
-          displayName={card.owner.displayName}
-          title={card.title}
-          type={card.type}
-          headline={card.headline}
-          photoUrl={card.photoUrl}
-          body={card.body}
-          primaryLabel={primaryLabel}
-          primaryLoading={primaryLoading}
-          onPrimary={() => void handlePrimary()}
-          onLogoPress={() => navigation.navigate('Main')}
-        />
-      ) : null}
-    </ScrollView>
+        {card ? (
+          <ProfileCardPage
+            displayName={card.owner.displayName}
+            title={card.title}
+            type={card.type}
+            headline={card.headline}
+            photoUrl={card.photoUrl}
+            body={card.body}
+            primaryLabel={primaryLabel}
+            primaryLoading={primaryLoading}
+            onPrimary={() => void handlePrimary()}
+            onLogoPress={() => navigation.navigate('Main')}
+          />
+        ) : null}
+      </ScrollView>
+    </ScreenContainer>
   );
 }
-
-const styles = StyleSheet.create({
-  content: { padding: 20, paddingBottom: 48 },
-  back: { flexDirection: 'row', alignItems: 'center', gap: 2, marginBottom: 16, alignSelf: 'flex-start' },
-});

@@ -1,12 +1,5 @@
 import { useEffect, useState } from 'react';
-import {
-  Image,
-  Pressable,
-  ScrollView,
-  Text,
-  View,
-  StyleSheet,
-} from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import { MEDIA_PICKING_SUPPORTED, pickImage, toUploadFile } from '../../chat/pickMedia';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation, useRoute } from '@react-navigation/native';
@@ -28,26 +21,29 @@ import {
   type PublicUserProfile,
 } from '../../api/client';
 import { copyText } from '../../utils/copyText';
-import { ConfirmDialog, LoadingShell } from '../../components/app';
-import { BrandInput, CtaButton } from '../../components/brand';
+import { ConfirmDialog, LoadingShell, SettingsGroup, SettingsPage } from '../../components/app';
+import { Banner, Button, ListRow, SegmentedControl, TextField } from '../../components/ui';
 import { AddressAutocompleteField } from '../../components/places/AddressAutocompleteField';
+import { useLanguage } from '../../i18n/LanguageContext';
+import type { StringKey } from '../../i18n/strings';
 import { isSelectedPlace } from '../../places/addressPlaces';
-import { PROFILE_CARD_TYPES } from '../../profileCards/profileCardMeta';
+import { profileCardTypeKeys } from '../../profileCards/profileCardMeta';
 import { profileCardShareUrl } from '../../profileCards/shareUrl';
 import { openPublicProfileCard } from '../../navigation/rootNavigation';
 import type { SettingsStackParamList } from '../../navigation/types';
 import { useGochaTheme } from '../../theme';
 
-const VISIBILITY_OPTIONS: { value: ProfileCardVisibility; label: string; hint: string }[] = [
-  { value: 'public', label: 'Public', hint: 'Anyone who opens your profile can view it.' },
-  { value: 'request', label: 'Request only', hint: 'Listed as private. Others ask; you approve.' },
-  { value: 'private', label: 'Private', hint: 'Hidden until you share it with someone.' },
+const VISIBILITY_OPTIONS: { value: ProfileCardVisibility; label: StringKey; hint: StringKey }[] = [
+  { value: 'public', label: 'editCard.public', hint: 'editCard.publicHint' },
+  { value: 'request', label: 'editCard.request', hint: 'editCard.requestHint' },
+  { value: 'private', label: 'editCard.private', hint: 'editCard.privateHint' },
 ];
 
 export function EditProfileCardScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<SettingsStackParamList>>();
   const route = useRoute<RouteProp<SettingsStackParamList, 'EditProfileCard'>>();
   const { theme } = useGochaTheme();
+  const { t } = useLanguage();
   const cardId = route.params?.cardId;
   const initialType = route.params?.type ?? 'custom';
 
@@ -74,8 +70,7 @@ export function EditProfileCardScreen() {
 
   useEffect(() => {
     if (!cardId) {
-      const meta = PROFILE_CARD_TYPES.find((item) => item.type === initialType);
-      setTitle(meta?.label ?? '');
+      setTitle(t(profileCardTypeKeys(initialType).label));
       return;
     }
 
@@ -91,9 +86,9 @@ export function EditProfileCardScreen() {
         setLocationPlaceId(null);
         setPhotoUrl(card.photoUrl);
       })
-      .catch((err) => setError(formatApiError(err, 'Could not load this profile.')))
+      .catch((err) => setError(formatApiError(err, t('editCard.loadFailed'))))
       .finally(() => setLoading(false));
-  }, [cardId, initialType]);
+  }, [cardId, initialType, t]);
 
   useEffect(() => {
     const trimmed = shareQuery.trim();
@@ -123,7 +118,7 @@ export function EditProfileCardScreen() {
   async function save() {
     const location = (body.location ?? '').trim();
     if (location && location !== savedLocation.trim() && !isSelectedPlace(location, locationPlaceId)) {
-      setError('Select a suggested Google address for location.');
+      setError(t('editCard.pickAddress'));
       return;
     }
     setSaving(true);
@@ -147,13 +142,13 @@ export function EditProfileCardScreen() {
         setPendingPhoto(null);
       }
 
-      setMessage('Profile saved.');
+      setMessage(t('profile.saved'));
       setSlug(saved.slug ?? slug);
       if (!cardId) {
         navigation.replace('EditProfileCard', { cardId: saved.id });
       }
     } catch (err) {
-      setError(formatApiError(err, 'Could not save this profile.'));
+      setError(formatApiError(err, t('editCard.saveFailed')));
     } finally {
       setSaving(false);
     }
@@ -161,18 +156,18 @@ export function EditProfileCardScreen() {
 
   async function shareWith(user: PublicUserProfile) {
     if (!cardId) {
-      setError('Save the profile before sharing it.');
+      setError(t('editCard.saveBeforeShare'));
       return;
     }
     setSharing(true);
     setError(null);
     try {
       await grantProfileCardAccess(cardId, user.id);
-      setMessage(`Shared with ${user.displayName}. They will see it on your profile.`);
+      setMessage(t('editCard.shared').replace('{name}', user.displayName));
       setShareQuery('');
       setShareResults([]);
     } catch (err) {
-      setError(formatApiError(err, 'Could not share this profile.'));
+      setError(formatApiError(err, t('editCard.shareFailed')));
     } finally {
       setSharing(false);
     }
@@ -184,280 +179,239 @@ export function EditProfileCardScreen() {
       await deleteProfileCard(cardId);
       navigation.navigate('ProfileCards');
     } catch (err) {
-      setError(formatApiError(err, 'Could not delete this profile.'));
+      setError(formatApiError(err, t('editCard.deleteFailed')));
     }
   }
 
   if (loading) {
-    return <LoadingShell label="Loading profile" />;
+    return <LoadingShell label={t('editCard.loading')} />;
   }
 
+  const { colors, sizes, spacing } = theme;
+  const photoSize = sizes.avatarLg * 2;
+  const copiedLabel = t('profileCards.copied');
+  const locationField = (
+    <View style={{ gap: spacing.xs }}>
+      <FieldLabel label={t('editCard.location')} />
+      <AddressAutocompleteField
+        value={body.location ?? ''}
+        placeId={locationPlaceId}
+        types="geocode"
+        placeholder={t('editCard.locationPlaceholder')}
+        onChangeText={(value) => {
+          setLocationPlaceId(null);
+          patchBody({ location: value });
+        }}
+        onSelect={(place) => {
+          setLocationPlaceId(place.placeId);
+          setSavedLocation(place.formattedAddress);
+          patchBody({ location: place.formattedAddress });
+        }}
+      />
+    </View>
+  );
+  const field = (label: StringKey, key: keyof ProfileCardBody, extra?: object) => (
+    <TextField
+      label={t(label)}
+      value={body[key] ?? ''}
+      onChangeText={(value) => patchBody({ [key]: value })}
+      {...extra}
+    />
+  );
+
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}
-      keyboardShouldPersistTaps="handled">
-      <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontSize: 16 }}>Back</Text>
-      </Pressable>
-
-      <Text
-        style={{
-          color: theme.colors.cardForeground,
-          fontFamily: theme.typography.serif,
-          fontSize: 28,
-          marginBottom: 16,
-        }}>
-        {cardId ? title || 'Edit profile' : 'New profile'}
-      </Text>
-
-      <Pressable onPress={pickPhoto} disabled={!MEDIA_PICKING_SUPPORTED} style={styles.photoWrap}>
+    <SettingsPage
+      title={cardId ? title || t('editCard.edit') : t('editCard.new')}
+      onBack={() => navigation.goBack()}
+      keyboard>
+      <Pressable
+        onPress={pickPhoto}
+        disabled={!MEDIA_PICKING_SUPPORTED}
+        accessibilityRole="button"
+        accessibilityLabel={t('editCard.addPhoto')}
+        style={[styles.photoWrap, { gap: spacing.sm, marginBottom: spacing.xl }]}>
         {photoUrl ? (
-          <Image source={{ uri: photoUrl }} style={styles.photo} />
+          <Image
+            source={{ uri: photoUrl }}
+            style={{ width: photoSize, height: photoSize, borderRadius: photoSize / 2 }}
+          />
         ) : (
-          <View style={[styles.photo, styles.photoPlaceholder, { backgroundColor: theme.colors.muted }]}>
-            <Ionicons name="camera-outline" size={28} color={theme.colors.mutedForeground} />
+          <View
+            style={[
+              styles.center,
+              {
+                width: photoSize,
+                height: photoSize,
+                borderRadius: photoSize / 2,
+                backgroundColor: colors.surfaceAlt,
+              },
+            ]}>
+            <Ionicons name="camera-outline" size={sizes.iconLg} color={colors.textSecondary} />
           </View>
         )}
         {MEDIA_PICKING_SUPPORTED ? (
-          <Text style={{ color: theme.colors.primary, marginTop: 8 }}>Add photo</Text>
+          <Text style={[theme.text.label, { color: colors.primaryText, fontFamily: theme.typography.sans }]}>
+            {t('editCard.addPhoto')}
+          </Text>
         ) : null}
       </Pressable>
 
-      <FieldLabel label="Title" />
-      <BrandInput value={title} onChangeText={setTitle} placeholder="Profile name" />
+      <View style={{ gap: spacing.lg, marginBottom: spacing.xl }}>
+        <TextField
+          label={t('editCard.title')}
+          value={title}
+          onChangeText={setTitle}
+          placeholder={t('editCard.titlePlaceholder')}
+        />
+        <TextField
+          label={t('editCard.headline')}
+          value={headline}
+          onChangeText={setHeadline}
+          placeholder={t('editCard.headlinePlaceholder')}
+        />
 
-      <FieldLabel label="Headline" />
-      <BrandInput value={headline} onChangeText={setHeadline} placeholder="Short intro" />
-
-      {cardId && slug ? (
-        <>
-          <FieldLabel label="Link" />
-          <BrandInput
-            value={slug}
-            onChangeText={setSlug}
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-          <Text style={{ color: theme.colors.mutedForeground, fontSize: 13, marginTop: 6 }}>
-            {profileCardShareUrl(slug)}
-          </Text>
-          <View style={styles.linkActions}>
-            <CtaButton
-              label={message === 'Copied' ? 'Copied' : 'Copy link'}
-              compact
-              onPress={() => {
-                void copyText(profileCardShareUrl(slug)).then((ok) => {
-                  if (ok) setMessage('Copied');
-                });
-              }}
+        {cardId && slug ? (
+          <View style={{ gap: spacing.sm }}>
+            <TextField
+              label={t('editCard.link')}
+              value={slug}
+              onChangeText={setSlug}
+              autoCapitalize="none"
+              autoCorrect={false}
+              helperText={profileCardShareUrl(slug)}
             />
-            <CtaButton
-              label="View page"
-              compact
-              onPress={() => openPublicProfileCard(slug)}
-            />
+            <View style={[styles.row, { gap: spacing.sm }]}>
+              <Button
+                label={message === copiedLabel ? copiedLabel : t('profileCards.copyLink')}
+                icon={message === copiedLabel ? 'checkmark' : 'copy-outline'}
+                variant="secondary"
+                size="small"
+                onPress={() => {
+                  void copyText(profileCardShareUrl(slug)).then((ok) => {
+                    if (ok) setMessage(copiedLabel);
+                  });
+                }}
+              />
+              <Button
+                label={t('editCard.viewPage')}
+                icon="open-outline"
+                variant="secondary"
+                size="small"
+                onPress={() => openPublicProfileCard(slug)}
+              />
+            </View>
           </View>
-        </>
-      ) : null}
+        ) : null}
 
-      {type === 'professional' ? (
-        <>
-          <FieldLabel label="Company" />
-          <BrandInput value={body.company ?? ''} onChangeText={(value) => patchBody({ company: value })} />
-          <FieldLabel label="Role" />
-          <BrandInput value={body.role ?? ''} onChangeText={(value) => patchBody({ role: value })} />
-          <FieldLabel label="Location" />
-          <AddressAutocompleteField
-            value={body.location ?? ''}
-            placeId={locationPlaceId}
-            types="geocode"
-            placeholder="City or address"
-            onChangeText={(value) => {
-              setLocationPlaceId(null);
-              patchBody({ location: value });
-            }}
-            onSelect={(place) => {
-              setLocationPlaceId(place.placeId);
-              setSavedLocation(place.formattedAddress);
-              patchBody({ location: place.formattedAddress });
-            }}
+        {type === 'professional' ? (
+          <>
+            {field('editCard.company', 'company')}
+            {field('editCard.role', 'role')}
+            {locationField}
+            {field('editCard.skills', 'skills', { placeholder: t('editCard.skillsPlaceholder') })}
+            {field('editCard.website', 'website', { autoCapitalize: 'none' })}
+          </>
+        ) : null}
+
+        {type === 'match' ? (
+          <>
+            {locationField}
+            {field('editCard.lookingFor', 'lookingFor')}
+            {field('editCard.interests', 'interests')}
+          </>
+        ) : null}
+
+        {type === 'custom' ? field('editCard.details', 'details', { multiline: true }) : null}
+
+        {field('editCard.about', 'about', { multiline: true, textAlignVertical: 'top' })}
+
+        <View style={{ gap: spacing.sm }}>
+          <FieldLabel label={t('editCard.visibility')} />
+          <SegmentedControl
+            accessibilityLabel={t('editCard.visibility')}
+            value={visibility}
+            onChange={setVisibility}
+            options={VISIBILITY_OPTIONS.map((option) => ({ value: option.value, label: t(option.label) }))}
           />
-          <FieldLabel label="Skills" />
-          <BrandInput
-            value={body.skills ?? ''}
-            onChangeText={(value) => patchBody({ skills: value })}
-            placeholder="Comma separated"
-          />
-          <FieldLabel label="Website" />
-          <BrandInput
-            value={body.website ?? ''}
-            onChangeText={(value) => patchBody({ website: value })}
-            autoCapitalize="none"
-          />
-        </>
-      ) : null}
+          <Text style={[theme.text.caption, { color: colors.textSecondary, fontFamily: theme.typography.sans }]}>
+            {t(VISIBILITY_OPTIONS.find((option) => option.value === visibility)?.hint ?? 'editCard.requestHint')}
+          </Text>
+        </View>
 
-      {type === 'match' ? (
-        <>
-          <FieldLabel label="Location" />
-          <AddressAutocompleteField
-            value={body.location ?? ''}
-            placeId={locationPlaceId}
-            types="geocode"
-            placeholder="City or address"
-            onChangeText={(value) => {
-              setLocationPlaceId(null);
-              patchBody({ location: value });
-            }}
-            onSelect={(place) => {
-              setLocationPlaceId(place.placeId);
-              setSavedLocation(place.formattedAddress);
-              patchBody({ location: place.formattedAddress });
-            }}
-          />
-          <FieldLabel label="Looking for" />
-          <BrandInput value={body.lookingFor ?? ''} onChangeText={(value) => patchBody({ lookingFor: value })} />
-          <FieldLabel label="Interests" />
-          <BrandInput value={body.interests ?? ''} onChangeText={(value) => patchBody({ interests: value })} />
-        </>
-      ) : null}
-
-      {type === 'custom' ? (
-        <>
-          <FieldLabel label="Details" />
-          <BrandInput
-            value={body.details ?? ''}
-            onChangeText={(value) => patchBody({ details: value })}
-            multiline
-          />
-        </>
-      ) : null}
-
-      <FieldLabel label="About" />
-      <BrandInput
-        value={body.about ?? ''}
-        onChangeText={(value) => patchBody({ about: value })}
-        multiline
-        style={{ minHeight: 90, textAlignVertical: 'top' }}
-      />
-
-      <FieldLabel label="Visibility" />
-      <View style={styles.visibilityRow}>
-        {VISIBILITY_OPTIONS.map((option) => {
-          const active = visibility === option.value;
-          return (
-            <Pressable
-              key={option.value}
-              onPress={() => setVisibility(option.value)}
-              style={[
-                styles.visibilityChip,
-                {
-                  borderColor: active ? theme.colors.primary : theme.colors.border,
-                  backgroundColor: active ? theme.colors.muted : theme.colors.card,
-                },
-              ]}>
-              <Text
-                style={{
-                  color: theme.colors.cardForeground,
-                  fontSize: 13,
-                  fontWeight: active ? '600' : '400',
-                }}>
-                {option.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
-      <Text style={{ color: theme.colors.mutedForeground, fontSize: 13, marginBottom: 16 }}>
-        {VISIBILITY_OPTIONS.find((option) => option.value === visibility)?.hint}
-      </Text>
-
-      {cardId ? (
-        <>
-          <FieldLabel label="Share with someone" />
-          <BrandInput
+        {cardId ? (
+          <TextField
+            label={t('editCard.shareWith')}
+            icon="search-outline"
             value={shareQuery}
             onChangeText={setShareQuery}
-            placeholder="Search a person"
+            placeholder={t('editCard.searchPerson')}
             autoCapitalize="none"
           />
-          {shareResults.map((person) => (
-            <Pressable
+        ) : null}
+      </View>
+
+      {cardId && shareResults.length > 0 ? (
+        <SettingsGroup>
+          {shareResults.map((person, index) => (
+            <ListRow
               key={person.id}
+              title={person.displayName}
+              value={t('editCard.share')}
               disabled={sharing}
+              divider={index < shareResults.length - 1}
               onPress={() => void shareWith(person)}
-              style={[styles.shareRow, { borderColor: theme.colors.border }]}>
-              <Text style={{ color: theme.colors.cardForeground, flex: 1 }}>{person.displayName}</Text>
-              <Text style={{ color: theme.colors.primary }}>Share</Text>
-            </Pressable>
+            />
           ))}
-        </>
+        </SettingsGroup>
       ) : null}
 
-      {error ? <Text style={{ color: theme.colors.destructive, marginVertical: 8 }}>{error}</Text> : null}
-      {message ? <Text style={{ color: theme.colors.primary, marginVertical: 8 }}>{message}</Text> : null}
-
-      <CtaButton label={cardId ? 'Save' : 'Create profile'} loading={saving} onPress={() => void save()} />
+      <View style={{ gap: spacing.md, marginBottom: spacing.xl }}>
+        {error ? <Banner tone="error" message={error} /> : null}
+        {message && message !== copiedLabel ? <Banner tone="success" message={message} /> : null}
+        <Button
+          label={cardId ? t('common.save') : t('editCard.create')}
+          loading={saving}
+          fullWidth
+          onPress={() => void save()}
+        />
+      </View>
 
       {cardId ? (
-        <Pressable onPress={() => setConfirmDelete(true)} style={styles.deleteBtn}>
-          <Text style={{ color: theme.colors.destructive, textAlign: 'center' }}>Delete profile</Text>
-        </Pressable>
+        <SettingsGroup>
+          <ListRow
+            icon="trash-outline"
+            title={t('editCard.delete')}
+            destructive
+            divider={false}
+            onPress={() => setConfirmDelete(true)}
+          />
+        </SettingsGroup>
       ) : null}
 
       <ConfirmDialog
         visible={confirmDelete}
-        title="Delete this profile?"
-        message="People you shared it with will lose access."
-        confirmLabel="Delete"
+        title={t('editCard.deleteTitle')}
+        message={t('editCard.deleteBody')}
+        confirmLabel={t('common.delete')}
         destructive
         onCancel={() => setConfirmDelete(false)}
         onConfirm={() => void remove()}
       />
-    </ScrollView>
+    </SettingsPage>
   );
 }
 
 function FieldLabel({ label }: { label: string }) {
   const { theme } = useGochaTheme();
   return (
-    <Text
-      style={{
-        color: theme.colors.mutedForeground,
-        fontSize: 12,
-        textTransform: 'uppercase',
-        marginTop: 14,
-        marginBottom: 6,
-      }}>
+    <Text style={[theme.text.caption, { color: theme.colors.textSecondary, fontFamily: theme.typography.sans }]}>
       {label}
     </Text>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { padding: 16, paddingBottom: 48 },
-  back: { flexDirection: 'row', alignItems: 'center', gap: 2, marginBottom: 12 },
-  photoWrap: { alignItems: 'center', marginBottom: 8 },
-  photo: { width: 96, height: 96, borderRadius: 48 },
-  photoPlaceholder: { alignItems: 'center', justifyContent: 'center' },
-  visibilityRow: { flexDirection: 'row', gap: 8 },
-  visibilityChip: {
-    flex: 1,
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingVertical: 10,
-    alignItems: 'center',
-  },
-  linkActions: {
-    marginTop: 12,
-    gap: 10,
-  },
-  shareRow: {
-    flexDirection: 'row',
-    paddingVertical: 12,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  deleteBtn: { marginTop: 20, paddingVertical: 12 },
+  photoWrap: { alignItems: 'center', alignSelf: 'center' },
+  center: { alignItems: 'center', justifyContent: 'center' },
+  row: { flexDirection: 'row', flexWrap: 'wrap' },
 });

@@ -1,7 +1,8 @@
-import { Switch, View, Text, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { useGochaTheme } from '../../theme';
+import { Switch } from '../ui/Switch';
 
 type Props = {
   icon: keyof typeof Ionicons.glyphMap;
@@ -10,34 +11,23 @@ type Props = {
   onValueChange: (value: boolean) => void;
 };
 
+/**
+ * Icon + label + switch inside a padded card. Kept for older screens (groups,
+ * onboarding, post composer). New code: `ListRow` with `right={<Switch />}`.
+ */
 export function SettingsToggleRow({ icon, label, value, onValueChange }: Props) {
   const { theme } = useGochaTheme();
+  const { colors, spacing, sizes } = theme;
 
   return (
-    <View style={styles.row}>
-      <View style={styles.left}>
-        <View
-          style={[
-            styles.iconWrap,
-            { backgroundColor: theme.colors.muted, borderRadius: theme.radii.pill },
-          ]}>
-          <Ionicons name={icon} size={18} color={theme.colors.primary} />
-        </View>
-        <Text
-          style={{
-            color: theme.colors.cardForeground,
-            fontFamily: theme.typography.sans,
-            fontSize: theme.typography.body,
-          }}>
+    <View style={[styles.row, { minHeight: sizes.touch, paddingVertical: spacing.sm, gap: spacing.md }]}>
+      <View style={[styles.left, { gap: spacing.md }]}>
+        <Ionicons name={icon} size={sizes.icon} color={colors.textSecondary} />
+        <Text style={[theme.text.body, styles.label, { color: colors.text, fontFamily: theme.typography.sans }]}>
           {label}
         </Text>
       </View>
-      <Switch
-        value={value}
-        onValueChange={onValueChange}
-        trackColor={{ false: theme.colors.border, true: theme.colors.primary }}
-        thumbColor={theme.colors.primaryForeground}
-      />
+      <Switch value={value} onValueChange={onValueChange} accessibilityLabel={label} />
     </View>
   );
 }
@@ -47,18 +37,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingVertical: 12,
   },
   left: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
     flex: 1,
   },
-  iconWrap: {
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
+  label: {
+    flexShrink: 1,
   },
 });

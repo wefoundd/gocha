@@ -1,6 +1,9 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { Pressable, Text, View, StyleSheet } from 'react-native';
 
+import { detectLanguage } from '../../i18n/languages';
+import { translate } from '../../i18n/strings';
+import { lightSemantic as colors, radii, sizes, spacing, text } from '../../theme/palette';
 import { isWebClient } from '../../utils/isWebClient';
 
 type Props = {
@@ -11,15 +14,21 @@ type State = {
   error: Error | null;
 };
 
+/**
+ * Shown when the app tree itself fails to render. It sits outside the theme
+ * and language providers, so it reads the light palette and the device
+ * language directly (light is the default theme).
+ */
 function BootstrapErrorFallback({ onRetry }: { onRetry: () => void }) {
+  const language = detectLanguage();
   return (
     <View style={styles.screen}>
-      <Text style={styles.title}>Something went wrong</Text>
-      <Text style={styles.message}>
-        Reload to sign in again or restore your session.
+      <Text accessibilityRole="header" style={styles.title}>
+        {translate(language, 'bootstrap.title')}
       </Text>
+      <Text style={styles.message}>{translate(language, 'bootstrap.body')}</Text>
       <Pressable onPress={onRetry} style={styles.button} accessibilityRole="button">
-        <Text style={styles.buttonLabel}>Reload</Text>
+        <Text style={styles.buttonLabel}>{translate(language, 'bootstrap.reload')}</Text>
       </Pressable>
     </View>
   );
@@ -59,28 +68,31 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 16,
-    padding: 24,
-    backgroundColor: '#0d0221',
+    gap: spacing.lg,
+    padding: spacing.xl,
+    backgroundColor: colors.background,
   },
   title: {
-    fontSize: 20,
+    ...text.title,
     textAlign: 'center',
-    color: '#f4f4ff',
+    color: colors.text,
   },
   message: {
+    ...text.body,
     textAlign: 'center',
     maxWidth: 320,
-    color: '#9aa0c3',
+    color: colors.textSecondary,
   },
   button: {
-    backgroundColor: '#1B00D8',
-    borderRadius: 12,
-    paddingHorizontal: 20,
-    paddingVertical: 12,
+    backgroundColor: colors.primary,
+    borderRadius: radii.control,
+    minHeight: sizes.touch,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.sm,
   },
   buttonLabel: {
-    color: '#ffffff',
-    fontSize: 16,
+    ...text.label,
+    color: colors.onPrimary,
   },
 });

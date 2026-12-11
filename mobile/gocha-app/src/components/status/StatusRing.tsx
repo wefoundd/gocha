@@ -9,11 +9,18 @@ type Props = {
   children: React.ReactNode;
 };
 
+const GAP = 3;
+const STROKE = 2;
+
+/**
+ * Ring around an avatar: brand colour for an unseen status, grey once seen.
+ * `primaryText` (not the `primary` fill) so the ring still shows on dark.
+ */
 export function StatusRing({ tone, size, children }: Props) {
   const { theme } = useGochaTheme();
-  const pad = tone ? 3 : 0;
+  const pad = tone ? GAP : 0;
   const borderColor =
-    tone === 'unseen' ? theme.colors.primary : tone === 'seen' ? theme.colors.mutedForeground : 'transparent';
+    tone === 'unseen' ? theme.colors.primaryText : tone === 'seen' ? theme.colors.textSecondary : 'transparent';
 
   return (
     <View
@@ -24,7 +31,7 @@ export function StatusRing({ tone, size, children }: Props) {
           height: size + pad * 2,
           padding: pad,
           borderRadius: (size + pad * 2) / 2,
-          borderWidth: tone ? 2 : 0,
+          borderWidth: tone ? STROKE : 0,
           borderColor,
         },
       ]}>

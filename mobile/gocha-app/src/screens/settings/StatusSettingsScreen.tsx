@@ -1,13 +1,13 @@
 import { useCallback, useRef, useState } from 'react';
-import { Image, Pressable, ScrollView, Text, View, StyleSheet, Platform } from 'react-native';
+import { Image, StyleSheet, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 import { formatApiError } from '../../api/formatApiError';
 import { deleteStatus, fetchUserStatuses, type StatusItemRecord } from '../../api/client';
-import { ConfirmDialog, LoadingShell } from '../../components/app';
-import { CtaButton } from '../../components/brand/CtaButton';
+import { ConfirmDialog, LoadingShell, SettingsGroup, SettingsPage } from '../../components/app';
+import { Banner, Button, EmptyState, IconButton, ListRow } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { openStatusComposer } from '../../navigation/rootNavigation';
@@ -71,106 +71,83 @@ export function StatusSettingsScreen() {
     return <LoadingShell label={t('status.myStatus')} />;
   }
 
+  const { colors, sizes, spacing, radii } = theme;
+  const list = items ?? [];
+  const thumbBox = { width: sizes.touch, height: sizes.touch, borderRadius: radii.control };
+
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Pressable onPress={() => navigation.goBack()} style={styles.back} accessibilityRole="button">
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans, fontSize: 16 }}>
-          {t('settings.title')}
-        </Text>
-      </Pressable>
+    <SettingsPage
+      title={t('status.myStatus')}
+      intro={t('status.manageHint')}
+      onBack={() => navigation.goBack()}>
+      {error ? (
+        <View style={{ marginBottom: spacing.lg }}>
+          <Banner tone="error" message={error} />
+        </View>
+      ) : null}
 
-      <Text
-        style={{
-          color: theme.colors.cardForeground,
-          fontFamily: theme.typography.serif,
-          fontSize: 28,
-          marginBottom: 8,
-        }}>
-        {t('status.myStatus')}
-      </Text>
-      <Text
-        style={{
-          color: theme.colors.mutedForeground,
-          fontFamily: theme.typography.sans,
-          fontSize: 15,
-          lineHeight: 22,
-          marginBottom: 20,
-        }}>
-        {t('status.manageHint')}
-      </Text>
-
-      {error ? <Text style={{ color: theme.colors.destructive, marginBottom: 12 }}>{error}</Text> : null}
-
-      {(items ?? []).length === 0 ? (
-        <Text style={{ color: theme.colors.mutedForeground, marginBottom: 16 }}>{t('status.empty')}</Text>
+      {list.length === 0 ? (
+        <EmptyState icon="ellipse-outline" title={t('status.empty')} />
       ) : (
-        (items ?? []).map((item) => (
-          <View
-            key={item.id}
-            style={[
-              styles.row,
-              {
-                backgroundColor: theme.colors.card,
-                borderColor: theme.colors.border,
-                borderRadius: theme.radii.card,
-              },
-            ]}>
-            <Pressable
-              onPress={() => openStatusComposer({ itemId: item.id, afterSave: 'back' })}
-              style={styles.main}
-              accessibilityRole="button"
-              accessibilityLabel={t('status.edit')}>
-              {item.type === 'image' && item.mediaUrl ? (
-                <Image source={{ uri: item.mediaUrl }} style={styles.thumb} />
-              ) : (
-                <View
-                  style={[
-                    styles.thumb,
-                    { backgroundColor: item.type === 'text' ? item.backgroundColor : theme.colors.muted },
-                  ]}>
-                  <Ionicons
-                    name={item.type === 'video' ? 'videocam' : 'text'}
-                    size={16}
-                    color="#fff"
+        <SettingsGroup>
+          {list.map((item, index) => {
+            const title =
+              item.text?.trim() ||
+              (item.type === 'image'
+                ? t('status.photo')
+                : item.type === 'video'
+                  ? t('status.video')
+                  : t('status.text'));
+            return (
+              <ListRow
+                key={item.id}
+                title={title}
+                subtitle={statusExpiresLabel(item.expiresAt)}
+                numberOfLines={2}
+                divider={index < list.length - 1}
+                accessibilityHint={t('status.edit')}
+                onPress={() => openStatusComposer({ itemId: item.id, afterSave: 'back' })}
+                left={
+                  item.type === 'image' && item.mediaUrl ? (
+                    <Image source={{ uri: item.mediaUrl }} style={thumbBox} />
+                  ) : (
+                    <View
+                      style={[
+                        thumbBox,
+                        styles.center,
+                        {
+                          backgroundColor:
+                            item.type === 'text' ? item.backgroundColor : colors.media,
+                        },
+                      ]}>
+                      <Ionicons
+                        name={item.type === 'video' ? 'videocam' : 'text'}
+                        size={sizes.icon}
+                        color={colors.onMedia}
+                      />
+                    </View>
+                  )
+                }
+                right={
+                  <IconButton
+                    icon="trash-outline"
+                    variant="ghost"
+                    accessibilityLabel={t('status.delete')}
+                    onPress={() => setDeleteId(item.id)}
                   />
-                </View>
-              )}
-              <View style={{ flex: 1 }}>
-                <Text
-                  numberOfLines={2}
-                  style={{
-                    color: theme.colors.cardForeground,
-                    fontFamily: theme.typography.sans,
-                    fontWeight: '600',
-                  }}>
-                  {item.text?.trim() || (item.type === 'image' ? t('status.photo') : item.type === 'video' ? t('status.video') : t('status.text'))}
-                </Text>
-                <Text style={{ color: theme.colors.mutedForeground, fontSize: 13, marginTop: 4 }}>
-                  {statusExpiresLabel(item.expiresAt)}
-                </Text>
-              </View>
-              <Ionicons name="create-outline" size={18} color={theme.colors.mutedForeground} />
-            </Pressable>
-            <Pressable
-              onPress={() => setDeleteId(item.id)}
-              style={styles.delete}
-              accessibilityRole="button"
-              accessibilityLabel={t('status.delete')}>
-              <Ionicons name="trash-outline" size={18} color={theme.colors.destructive} />
-            </Pressable>
-          </View>
-        ))
+                }
+              />
+            );
+          })}
+        </SettingsGroup>
       )}
 
-      <View style={{ marginTop: 8 }}>
-        <CtaButton
-          label={t('status.add')}
-          onPress={() => openStatusComposer({ afterSave: 'back' })}
-        />
-      </View>
+      <Button
+        label={t('status.add')}
+        icon="add"
+        fullWidth
+        onPress={() => openStatusComposer({ afterSave: 'back' })}
+      />
 
       <ConfirmDialog
         visible={deleteId !== null}
@@ -185,45 +162,10 @@ export function StatusSettingsScreen() {
         }}
         onCancel={() => setDeleteId(null)}
       />
-    </ScrollView>
+    </SettingsPage>
   );
 }
 
 const styles = StyleSheet.create({
-  content: {
-    padding: 16,
-    paddingBottom: 40,
-  },
-  back: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    marginBottom: 8,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    marginBottom: 10,
-    overflow: 'hidden',
-    ...(Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : null),
-  },
-  main: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    padding: 12,
-  },
-  thumb: {
-    width: 44,
-    height: 44,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  delete: {
-    paddingHorizontal: 12,
-    paddingVertical: 16,
-  },
+  center: { alignItems: 'center', justifyContent: 'center' },
 });

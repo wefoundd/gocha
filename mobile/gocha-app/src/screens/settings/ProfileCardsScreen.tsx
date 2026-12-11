@@ -1,13 +1,15 @@
 import { useCallback, useState } from 'react';
-import { Pressable, ScrollView, Text, View, StyleSheet, Platform } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 import { formatApiError } from '../../api/formatApiError';
 import { fetchMyProfileCards, fetchProfileCardRequests, type ProfileCardRecord } from '../../api/client';
-import { LoadingShell, SectionLabel } from '../../components/app';
-import { profileCardIcon, visibilityLabel } from '../../profileCards/profileCardMeta';
+import { LoadingShell, SettingsGroup, SettingsPage } from '../../components/app';
+import { Badge, Banner, EmptyState, IconButton, ListRow } from '../../components/ui';
+import { useLanguage } from '../../i18n/LanguageContext';
+import { profileCardIcon, visibilityLabelKey } from '../../profileCards/profileCardMeta';
 import { profileCardShareUrl } from '../../profileCards/shareUrl';
 import { copyText } from '../../utils/copyText';
 import type { SettingsStackParamList } from '../../navigation/types';
@@ -16,6 +18,7 @@ import { useGochaTheme } from '../../theme';
 export function ProfileCardsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<SettingsStackParamList>>();
   const { theme } = useGochaTheme();
+  const { t } = useLanguage();
   const [cards, setCards] = useState<ProfileCardRecord[] | null>(null);
   const [requestCount, setRequestCount] = useState(0);
   const [error, setError] = useState<string | null>(null);
@@ -29,10 +32,10 @@ export function ProfileCardsScreen() {
         setRequestCount(requests.length);
       })
       .catch((err) => {
-        setError(formatApiError(err, 'Could not load your profiles.'));
+        setError(formatApiError(err, t('profileCards.loadFailed')));
         setCards([]);
       });
-  }, []);
+  }, [t]);
 
   useFocusEffect(
     useCallback(() => {
@@ -41,207 +44,115 @@ export function ProfileCardsScreen() {
   );
 
   if (cards === null && !error) {
-    return <LoadingShell label="Loading profiles" />;
+    return <LoadingShell label={t('profileCards.loading')} />;
+  }
+
+  const { colors, sizes, spacing } = theme;
+  const list = cards ?? [];
+  const pending = (count: number) => t('profileCards.pendingCount').replace('{count}', String(count));
+
+  function copyLink(card: ProfileCardRecord) {
+    void copyText(profileCardShareUrl(card.slug ?? '')).then((ok) => {
+      if (ok) setCopiedId(card.id);
+    });
+  }
+
+  function copyButton(card: ProfileCardRecord) {
+    const copied = copiedId === card.id;
+    const label = copied ? t('profileCards.copied') : t('profileCards.copyLink');
+    const icon = copied ? 'checkmark' : 'copy-outline';
+    // Web: a real <button> so the clipboard write runs inside the click.
+    if (Platform.OS === 'web') {
+      return (
+        <button
+          type="button"
+          onClick={() => copyLink(card)}
+          aria-label={label}
+          style={{
+            background: 'transparent',
+            border: 0,
+            width: sizes.touch,
+            height: sizes.touch,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            cursor: 'pointer',
+          }}>
+          <Ionicons name={icon} size={sizes.icon} color={copied ? colors.primaryText : colors.textSecondary} />
+        </button>
+      );
+    }
+    return <IconButton icon={icon} variant="ghost" accessibilityLabel={label} onPress={() => copyLink(card)} />;
   }
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans, fontSize: 16 }}>
-          Settings
-        </Text>
-      </Pressable>
-
-      <Text
-        style={{
-          color: theme.colors.cardForeground,
-          fontFamily: theme.typography.serif,
-          fontSize: 28,
-          marginBottom: 8,
-        }}>
-        Profile cards
-      </Text>
-      <Text
-        style={{
-          color: theme.colors.mutedForeground,
-          fontFamily: theme.typography.sans,
-          fontSize: 15,
-          lineHeight: 22,
-          marginBottom: 20,
-        }}>
-        Share a professional résumé, a match profile, or anything else. Each card stays private until you choose otherwise.
-      </Text>
-
+    <SettingsPage
+      title={t('settings.profileCards')}
+      intro={t('profileCards.intro')}
+      onBack={() => navigation.goBack()}>
       {error ? (
-        <Text style={{ color: theme.colors.destructive, marginBottom: 12 }}>{error}</Text>
+        <View style={{ marginBottom: spacing.lg }}>
+          <Banner tone="error" message={error} />
+        </View>
       ) : null}
 
-      <Pressable
-        onPress={() => navigation.navigate('ProfileCardRequests')}
-        style={[
-          styles.linkCard,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.card,
-          },
-        ]}>
-        <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans, fontSize: 16 }}>
-          Access requests
-        </Text>
-        <View style={styles.linkRight}>
-          {requestCount > 0 ? (
-            <View style={[styles.badge, { backgroundColor: theme.colors.primary }]}>
-              <Text style={{ color: '#fff', fontSize: 12 }}>{requestCount}</Text>
-            </View>
-          ) : null}
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
-        </View>
-      </Pressable>
+      <SettingsGroup>
+        <ListRow
+          icon="mail-unread-outline"
+          title={t('profileCards.requests')}
+          chevron
+          divider={false}
+          onPress={() => navigation.navigate('ProfileCardRequests')}
+          right={<Badge count={requestCount} tone="primary" accessibilityLabel={pending(requestCount)} />}
+        />
+      </SettingsGroup>
 
-      <SectionLabel>YOUR PROFILES</SectionLabel>
-      {(cards ?? []).length === 0 ? (
-        <Text style={{ color: theme.colors.mutedForeground, marginBottom: 16 }}>
-          You have not created a profile card yet.
-        </Text>
-      ) : (
-        (cards ?? []).map((card) => (
-          <View
-            key={card.id}
-            style={[
-              styles.cardRow,
-              {
-                backgroundColor: theme.colors.card,
-                borderColor: theme.colors.border,
-                borderRadius: theme.radii.card,
-              },
-            ]}>
-            <Pressable
-              onPress={() => navigation.navigate('EditProfileCard', { cardId: card.id })}
-              style={styles.cardMain}>
-              <Ionicons name={profileCardIcon(card.type)} size={22} color={theme.colors.primary} />
-              <View style={{ flex: 1 }}>
-                <Text
-                  style={{
-                    color: theme.colors.cardForeground,
-                    fontFamily: theme.typography.sans,
-                    fontWeight: '600',
-                  }}>
-                  {card.title}
-                </Text>
-                <Text style={{ color: theme.colors.mutedForeground, fontSize: 13 }}>
-                  {visibilityLabel(card.visibility)}
-                  {card.pendingRequestCount ? ` · ${card.pendingRequestCount} pending` : ''}
-                </Text>
+      <SettingsGroup title={t('profileCards.yours')}>
+        {list.length === 0 ? (
+          <EmptyState icon="id-card-outline" title={t('profileCards.empty')} />
+        ) : (
+          list.map((card) => (
+            // The copy button sits beside the row, not inside it, so a click on
+            // it never also opens the editor (web <button> inside a Pressable).
+            <View
+              key={card.id}
+              style={[styles.cardRow, { borderBottomColor: colors.border, paddingEnd: spacing.sm }]}>
+              <View style={styles.flex}>
+                <ListRow
+                  title={card.title}
+                  subtitle={[
+                    t(visibilityLabelKey(card.visibility)),
+                    card.pendingRequestCount ? pending(card.pendingRequestCount) : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  left={
+                    <Ionicons name={profileCardIcon(card.type)} size={sizes.iconLg} color={colors.primaryText} />
+                  }
+                  divider={false}
+                  onPress={() => navigation.navigate('EditProfileCard', { cardId: card.id })}
+                />
               </View>
-            </Pressable>
-            {card.slug ? (
-              Platform.OS === 'web' ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    void copyText(profileCardShareUrl(card.slug ?? '')).then((ok) => {
-                      if (ok) setCopiedId(card.id);
-                    });
-                  }}
-                  aria-label="Copy link"
-                  style={{
-                    background: 'transparent',
-                    border: 0,
-                    padding: 8,
-                    cursor: 'pointer',
-                    color: copiedId === card.id ? theme.colors.primary : theme.colors.mutedForeground,
-                  }}>
-                  <Ionicons
-                    name={copiedId === card.id ? 'checkmark' : 'copy-outline'}
-                    size={18}
-                    color={copiedId === card.id ? theme.colors.primary : theme.colors.mutedForeground}
-                  />
-                </button>
-              ) : (
-                <Pressable
-                  onPress={() => {
-                    void copyText(profileCardShareUrl(card.slug ?? '')).then((ok) => {
-                      if (ok) setCopiedId(card.id);
-                    });
-                  }}
-                  style={{ padding: 8 }}>
-                  <Ionicons
-                    name={copiedId === card.id ? 'checkmark' : 'copy-outline'}
-                    size={18}
-                    color={copiedId === card.id ? theme.colors.primary : theme.colors.mutedForeground}
-                  />
-                </Pressable>
-              )
-            ) : null}
-            <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
-          </View>
-        ))
-      )}
-
-      <Pressable
-        onPress={() => navigation.navigate('AddProfileCard')}
-        style={[
-          styles.addRow,
-          {
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.card,
-          },
-        ]}>
-        <Ionicons name="add" size={20} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans, fontSize: 16 }}>
-          Add a new profile
-        </Text>
-      </Pressable>
-    </ScrollView>
+              {card.slug ? copyButton(card) : null}
+            </View>
+          ))
+        )}
+        <ListRow
+          icon="add"
+          title={t('profileCards.add')}
+          divider={false}
+          onPress={() => navigation.navigate('AddProfileCard')}
+        />
+      </SettingsGroup>
+    </SettingsPage>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { padding: 16, paddingBottom: 40 },
-  back: { flexDirection: 'row', alignItems: 'center', gap: 2, marginBottom: 12 },
-  linkCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 14,
-    borderWidth: 1,
-    marginBottom: 20,
-  },
-  linkRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  badge: {
-    minWidth: 20,
-    height: 20,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 6,
-  },
+  flex: { flex: 1 },
   cardRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    padding: 14,
-    borderWidth: 1,
-    marginBottom: 10,
-  },
-  cardMain: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  addRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingVertical: 16,
-    borderWidth: 1,
-    borderStyle: 'dashed',
-    justifyContent: 'center',
-    marginTop: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
 });

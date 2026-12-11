@@ -1,11 +1,6 @@
-import {
-  Text,
-  type TextProps,
-  type TextStyle,
-  StyleSheet,
-} from 'react-native';
+import { Text, type TextProps, type TextStyle } from 'react-native';
 
-import { useGochaTheme } from '../../theme';
+import { useGochaTheme, type GochaTheme } from '../../theme';
 
 type BrandTextVariant = 'title' | 'body' | 'caption' | 'label' | 'display' | 'mono';
 
@@ -14,73 +9,41 @@ type Props = TextProps & {
   muted?: boolean;
 };
 
-export function BrandText({
-  variant = 'body',
-  muted = false,
-  style,
-  ...props
-}: Props) {
-  const { theme } = useGochaTheme();
-  const { colors, typography } = theme;
-
-  const variantStyle: TextStyle = {
-    color: muted ? colors.mutedForeground : colors.foreground,
-    letterSpacing: typography.letterSpacing,
-  };
-
+/** Variant → design-system type step (`theme.text`). */
+function variantStyle(theme: GochaTheme, variant: BrandTextVariant): TextStyle {
+  const { text, typography } = theme;
   switch (variant) {
     case 'display':
-      variantStyle.fontFamily = typography.serif;
-      variantStyle.fontSize = typography.title + 4;
-      variantStyle.color = colors.cardForeground;
-      break;
     case 'title':
-      variantStyle.fontFamily = typography.serif;
-      variantStyle.fontSize = typography.title;
-      variantStyle.color = colors.cardForeground;
-      break;
+      return { ...text.largeTitle, fontFamily: typography.sans };
     case 'caption':
-      variantStyle.fontFamily = typography.sans;
-      variantStyle.fontSize = typography.caption;
-      break;
+      return { ...text.caption, fontFamily: typography.sans };
     case 'label':
-      variantStyle.fontFamily = typography.sans;
-      variantStyle.fontSize = typography.label;
-      variantStyle.textTransform = 'uppercase';
-      break;
+      return { ...text.small, fontFamily: typography.sans, textTransform: 'uppercase' };
     case 'mono':
-      variantStyle.fontFamily = typography.mono;
-      variantStyle.fontSize = typography.body;
-      break;
+      return { ...text.body, fontFamily: typography.mono };
     default:
-      variantStyle.fontFamily = typography.sans;
-      variantStyle.fontSize = typography.body;
-      variantStyle.lineHeight = 24;
+      return { ...text.body, fontFamily: typography.sans };
   }
+}
 
-  return <Text style={[variantStyle, style]} {...props} />;
+/**
+ * Text on the design-system type scale. Older screens use it; new code can
+ * spread `theme.text.*` into a plain `Text` instead.
+ */
+export function BrandText({ variant = 'body', muted = false, style, ...props }: Props) {
+  const { theme } = useGochaTheme();
+  const color = muted ? theme.colors.textSecondary : theme.colors.text;
+  return <Text style={[variantStyle(theme, variant), { color }, style]} {...props} />;
 }
 
 export function BrandScreenTitle({ children }: { children: string }) {
   const { theme } = useGochaTheme();
   return (
     <Text
-      style={[
-        styles.screenTitle,
-        {
-          color: theme.colors.foreground,
-          fontFamily: theme.typography.serif,
-          letterSpacing: theme.typography.letterSpacing,
-        },
-      ]}>
+      accessibilityRole="header"
+      style={[theme.text.largeTitle, { color: theme.colors.text, fontFamily: theme.typography.sans }]}>
       {children}
     </Text>
   );
 }
-
-const styles = StyleSheet.create({
-  screenTitle: {
-    fontSize: 32,
-    fontWeight: '700',
-  },
-});
