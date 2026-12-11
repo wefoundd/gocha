@@ -155,4 +155,4 @@ Proposal: start with callkeep and voip-push-notification behind a thin `callRing
 
 - Ring timeout, missed, declined, busy and cancelled are **our** state machine and scheduler, not webhooks.
 - **A reconnect looks like leave then join (ran, section 3).** Without the grace timer and the `sid` check, a network switch or a second device would end a 1:1 call.
-- Reconcile: a scheduled job closes calls that are active in our database but have no room at the provider.
+- Reconcile: a scheduled job closes calls that are active in our database but have no room at the provider. Built in `gocha:calls-sweep` after 1B-10 (calls-backend.md section 8).

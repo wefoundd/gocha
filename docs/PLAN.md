@@ -35,7 +35,7 @@ Task tags: `[Fable]` = `claude-fable-5-2`, `[Opus]` = `claude-opus-5-5`. Rule in
 
 | # | Question | Blocks | Default if no answer |
 |---|---|---|---|
-| Q6 | Maximum group-call size (audio, video) | 1B | Proposal: cap video groups small (e.g. 8 with video on), larger groups audio-first. 1B-10 (local only, `docs/design/calls-load.md`): start `max_group_participants` at 8 for both kinds; raise to 12-16 only after a real-device group test. Not a promise. |
+| Q6 | Maximum group-call size (audio, video) | 1B | Proposal: cap video groups small (e.g. 8 with video on), larger groups audio-first. 1B-10 (local only, `docs/design/calls-load.md`): `max_group_participants` is 8 for both kinds (set in `config/gocha.php` after 1B-10); raise to 12-16 only after a real-device group test. Not a promise. |
 | Q9 | Is the 1% Gocha fee returned when an order is refunded? | 3 | Build it as an admin setting (refund fee yes/no); Stripe supports both. |
 | Q10 | Is "gocha \| BUSINESS" an approved logo or only a mockup? | 2, 3 | Use the current logo with a plain "Business" label. |
 | Q12 (new) | Are reservations paid (full / deposit) or free? A free reservation earns no fee. | 3 | Support both; fee applies only to paid amounts. |

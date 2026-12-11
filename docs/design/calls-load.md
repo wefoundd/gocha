@@ -59,7 +59,7 @@ One person on 20% loss + 200 ms + 300 kbps both ways for 40 s, then a clean link
 | 4 | 8 s | 12 s | held | 28 s |
 | 3 (two runs) | 4 s | 8 s | **video came back at about 30 s, audio-only again at 38 s** | 18 s |
 
-The fallback works and video returns. On a lasting weak link it can flap (finding 1).
+The fallback works and video returns. On a lasting weak link it could flap (finding 1, since fixed with a backoff).
 
 ## Reconnect (full cut: media, signal and HTTP)
 
@@ -85,15 +85,17 @@ The fallback works and video returns. On a lasting weak link it can flap (findin
 
 No deadlock, no 5xx, no duplicate call. Latency is queueing on 12 `php -S` workers without opcache, not a property of the code; production php-fpm will differ.
 
-## Findings (app code not changed)
+## Findings
 
-1. **Audio-only fallback flaps under a lasting weak link** (`livekitMedia.ts`, 1B-06). Twice with 3 people: audio-only, then video back about 22 s later while the link is still weak, then audio-only again 8 s later, for as long as the link stays bad. With video unsubscribed the client's own quality reads good, so the 15 s timer brings it back. Not seen with 4 people. Repro: `up.sh`, `netem-up.sh`, `node clients.mjs --n 3 --kind video --scenario fallback`. Possible fix: lengthen the "good" wait after each return.
-2. **"Poor connection" does not show at 5-15% loss** (1:1), only under the bandwidth cap. LiveKit's quality stays good while NACK repairs video; audio still loses 15%.
-3. **LiveKit dropped webhooks when the API was slow**: 273 dropped vs 499 sent over the group runs ("dropped webhook" in its log). Dropped `participant_left` events leave the 12 h sweep as the only end. Keep the webhook handler fast in production and consider the reconcile job from `calls.md` section 7.
-4. A leaver's `RemoveParticipant` returns 404 when they already left the room; it is logged as `gocha.calls.livekit_api_failed` (64 times here). Log noise only.
-5. After a 45 s outage in a group call the dropped user sees "Call ended" though the call goes on (they can rejoin from the banner).
+Found with the app code unchanged; all five fixed afterwards on `fix/1b-10-findings` (tests only, not re-run under this harness).
 
-## Recommendation for Q6: `max_group_participants` = 8 to start
+1. **Audio-only fallback flaps under a lasting weak link** (`livekitMedia.ts`, 1B-06). Twice with 3 people: audio-only, then video back about 22 s later while the link is still weak, then audio-only again 8 s later, for as long as the link stays bad. With video unsubscribed the client's own quality reads good, so the 15 s timer brings it back. Not seen with 4 people. Repro: `up.sh`, `netem-up.sh`, `node clients.mjs --n 3 --kind video --scenario fallback`. Possible fix: lengthen the "good" wait after each return. **Fixed:** the "video back" wait doubles each time the fallback triggers again within 3 min of video returning (15, 30, 60, 120 s cap) and resets after 3 min with video on (`qualityPolicy.ts`, `nextVideoBackoff`).
+2. **"Poor connection" does not show at 5-15% loss** (1:1), only under the bandwidth cap. LiveKit's quality stays good while NACK repairs video; audio still loses 15%. **Fixed:** the client also reads its own audio stats every 4 s (microphone loss as reported by the SFU, and loss and jitter of up to four remote audio streams). 4% loss or 100 ms jitter in an interval shows "Poor connection"; in a group only when every remote stream is poor, so one sender's bad link is not blamed on this client. It clears after two good intervals. It drives only the label, not the audio-only fallback (`qualityPolicy.ts`, `linkPoor`). Not run on iOS or Android.
+3. **LiveKit dropped webhooks when the API was slow**: 273 dropped vs 499 sent over the group runs ("dropped webhook" in its log). Dropped `participant_left` events leave the 12 h sweep as the only end. Keep the webhook handler fast in production and consider the reconcile job from `calls.md` section 7. **Fixed:** `gocha:calls-sweep` now asks LiveKit `ListParticipants` for each active call answered 2+ min ago: no room ends it `room_finished`, someone missing from the room on two polls leaves by the normal drop rules, an empty room past the grace ends it; provider errors change nothing (`calls-backend.md` section 8).
+4. A leaver's `RemoveParticipant` returns 404 when they already left the room; it is logged as `gocha.calls.livekit_api_failed` (64 times here). Log noise only. **Fixed:** a 404 `not_found` from `RemoveParticipant` counts as success and is not logged.
+5. After a 45 s outage in a group call the dropped user sees "Call ended" though the call goes on (they can rejoin from the banner). **Fixed:** the ended screen says "You were disconnected" (all 8 languages) when the server still has the group call live; "Call ended" stays for a call that really ended.
+
+## Recommendation for Q6: `max_group_participants` = 8 to start (set in `config/gocha.php`)
 
 - The SFU is not the constraint (0% loss at 16 video / 32 voice); each person's device is. On phones the grid shows 4 tiles a page and adaptive stream only receives what is visible, so a device decodes at most 4 videos whatever the group size, plus every audio track.
 - 8 matches the Q6 proposal ("8 with video on") and stays near what was measured good here (3 video on a shared laptop, 8 voice). The cap is one number for voice and video; a higher voice-only cap needs a backend change (not built).

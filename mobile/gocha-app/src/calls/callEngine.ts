@@ -490,6 +490,12 @@ export class CallEngine {
       case 'CALL_NOT_RINGING':
       case 'CALL_ALREADY_ACCEPTED':
         return 'ended';
+      case 'CALL_NOT_JOINED':
+        // A fresh token after an outage, but the server already took us out of a group
+        // call that goes on: the banner offers Join again.
+        return session?.isGroup && error.state && isLiveState(error.state as CallServerState)
+          ? 'disconnected'
+          : 'failed';
       case 'USER_BLOCKED':
         return 'blocked';
       case 'CALL_GROUP_TOO_LARGE':
@@ -706,12 +712,15 @@ export class CallEngine {
 
   private async endFromServer(key: number): Promise<void> {
     const callId = this.current(key)?.callId ?? null;
+    let stillLive = false;
     if (callId !== null) {
       const call = await this.deps.api.get(callId).catch(() => null);
       if (call) this.applyRecord(call);
+      stillLive = call !== null && isLiveState(call.state);
     }
-    // Still live on the server but our room is gone (removed): this device is out.
-    this.endWith(key, 'ended');
+    // Still live on the server but our room is gone (removed): this device is out. A group
+    // call goes on without us (a long outage), and the banner offers Join: not "Call ended".
+    this.endWith(key, stillLive && this.current(key)?.isGroup ? 'disconnected' : 'ended');
   }
 
   /** The room was lost or could not connect: a fresh token, then join again. */

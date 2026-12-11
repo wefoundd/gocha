@@ -55,6 +55,8 @@ export type CallOutcome =
   | 'encryptionFailed'
   /** This user left a group call that goes on. */
   | 'left'
+  /** A long outage took this device out of a group call that goes on (Join from the banner). */
+  | 'disconnected'
   /** `CALL_GROUP_TOO_LARGE`: the group or the call is over the server's cap. */
   | 'tooLarge';
 

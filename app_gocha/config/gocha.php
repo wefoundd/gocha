@@ -126,9 +126,15 @@ return [
         // With the null provider there is no media and no webhook, so nobody can
         // still be in a call this long after it started: the sweep closes it.
         'max_call_minutes_without_provider' => 240,
-        // The caller plus the members who are rung. Placeholder until the
-        // load test (1B-10) gives the real number.
-        'max_group_participants' => 32,
+        // The caller plus the members who are rung, and again on each join.
+        // 8 from the 1B-10 load test (docs/design/calls-load.md, Q6); raise only
+        // after a real-device group call stays good.
+        'max_group_participants' => 8,
+        // gocha:calls-sweep asks the provider who is in the room of each call
+        // answered this long ago, to catch up with webhooks it dropped. At most
+        // this many calls a run.
+        'reconcile_after_seconds' => 120,
+        'reconcile_per_run' => 100,
         'start_per_minute' => 10,
         'signal_per_minute' => 120,
         'read_per_minute' => 120,

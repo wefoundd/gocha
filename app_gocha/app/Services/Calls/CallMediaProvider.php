@@ -38,8 +38,17 @@ interface CallMediaProvider
     /** Close the room and disconnect everyone in it. Never throws. */
     public function deleteRoom(string $room): void;
 
-    /** Disconnect one participant from a room. Never throws. */
+    /**
+     * Disconnect one participant from a room. Never throws. Someone who is
+     * already gone counts as removed.
+     */
     public function removeParticipant(string $room, string $identity): void;
+
+    /**
+     * Who is in the room now. Never throws: null when the provider could not
+     * say (error, timeout, no provider), and null must never end a call.
+     */
+    public function roomPresence(string $room): ?CallRoomPresence;
 
     /**
      * Check that a webhook really comes from the provider and read it.

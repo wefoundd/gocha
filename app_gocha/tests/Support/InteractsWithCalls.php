@@ -14,6 +14,7 @@ use App\Models\Call;
 use App\Models\CallParticipant;
 use App\Models\User;
 use App\Services\Calls\CallMediaProvider;
+use Closure;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
@@ -39,9 +40,23 @@ trait InteractsWithCalls
             'gocha.calls.livekit.api_secret' => self::LIVEKIT_SECRET,
         ]);
         $this->app->forgetInstance(CallMediaProvider::class);
-        // The LiveKit RoomService (create, delete, remove): answered here, never sent.
-        Http::fake(['calls.example.test/*' => Http::response([], 200)]);
+        // The LiveKit RoomService: answered here, never sent. A test can answer one method
+        // itself through $roomServiceAnswers. ListParticipants (the sweep's reconcile)
+        // answers "unavailable" by default, so a test about something else is not changed by it.
+        Http::fake(['calls.example.test/*' => function ($request) {
+            $method = (string) str($request->url())->afterLast('/');
+            if (isset($this->roomServiceAnswers[$method])) {
+                return ($this->roomServiceAnswers[$method])($request);
+            }
+
+            return $method === 'ListParticipants'
+                ? Http::response(['code' => 'unavailable', 'msg' => 'not faked'], 503)
+                : Http::response([], 200);
+        }]);
     }
+
+    /** @var array<string, Closure> RoomService method => fn ($request) => Http::response(...) */
+    protected array $roomServiceAnswers = [];
 
     /** @return list<string> the RoomService methods called, in order */
     protected function roomServiceCalls(): array

@@ -129,6 +129,7 @@ export type StringKey =
   | 'calls.muted'
   | 'calls.audioOnly'
   | 'calls.outcomeLeft'
+  | 'calls.outcomeDisconnected'
   | 'calls.outcomeTooLarge'
   | 'calls.encrypted'
   | 'calls.outcomeEncryptionFailed'
@@ -274,6 +275,7 @@ const en: Dictionary = {
   'calls.muted': 'Muted',
   'calls.audioOnly': 'Video paused: weak connection',
   'calls.outcomeLeft': 'You left the call',
+  'calls.outcomeDisconnected': 'You were disconnected',
   'calls.outcomeTooLarge': 'Too many people for this call',
   'calls.encrypted': 'Encrypted',
   'calls.outcomeEncryptionFailed': 'Couldn\'t encrypt this call on this device',
@@ -412,6 +414,7 @@ const he: Dictionary = {
   'calls.muted': 'מושתק',
   'calls.audioOnly': 'הווידאו הושהה: חיבור חלש',
   'calls.outcomeLeft': 'יצאת מהשיחה',
+  'calls.outcomeDisconnected': 'נותקת מהשיחה',
   'calls.outcomeTooLarge': 'יותר מדי אנשים לשיחה הזו',
   'calls.encrypted': 'מוצפנת',
   'calls.outcomeEncryptionFailed': 'לא ניתן להצפין את השיחה במכשיר הזה',
@@ -518,6 +521,7 @@ const es: Dictionary = {
   'calls.muted': 'Silenciado',
   'calls.audioOnly': 'Video en pausa: conexión débil',
   'calls.outcomeLeft': 'Saliste de la llamada',
+  'calls.outcomeDisconnected': 'Se cortó tu conexión',
   'calls.outcomeTooLarge': 'Demasiadas personas para esta llamada',
   'calls.encrypted': 'Cifrada',
   'calls.outcomeEncryptionFailed': 'No se pudo cifrar la llamada en este dispositivo',
@@ -624,6 +628,7 @@ const fr: Dictionary = {
   'calls.muted': 'Micro coupé',
   'calls.audioOnly': 'Vidéo en pause : connexion faible',
   'calls.outcomeLeft': 'Vous avez quitté l’appel',
+  'calls.outcomeDisconnected': 'Vous avez été déconnecté',
   'calls.outcomeTooLarge': 'Trop de personnes pour cet appel',
   'calls.encrypted': 'Chiffré',
   'calls.outcomeEncryptionFailed': 'Impossible de chiffrer l’appel sur cet appareil',
@@ -730,6 +735,7 @@ const ar: Dictionary = {
   'calls.muted': 'مكتوم',
   'calls.audioOnly': 'الفيديو متوقف: اتصال ضعيف',
   'calls.outcomeLeft': 'غادرت المكالمة',
+  'calls.outcomeDisconnected': 'انقطع اتصالك',
   'calls.outcomeTooLarge': 'عدد كبير جدًا لهذه المكالمة',
   'calls.encrypted': 'مشفّرة',
   'calls.outcomeEncryptionFailed': 'تعذر تشفير المكالمة على هذا الجهاز',
@@ -836,6 +842,7 @@ const ru: Dictionary = {
   'calls.muted': 'Микрофон выключен',
   'calls.audioOnly': 'Видео приостановлено: слабая связь',
   'calls.outcomeLeft': 'Вы вышли из звонка',
+  'calls.outcomeDisconnected': 'Соединение прервано',
   'calls.outcomeTooLarge': 'Слишком много людей для этого звонка',
   'calls.encrypted': 'Зашифровано',
   'calls.outcomeEncryptionFailed': 'Не удалось зашифровать звонок на этом устройстве',
@@ -942,6 +949,7 @@ const de: Dictionary = {
   'calls.muted': 'Stumm',
   'calls.audioOnly': 'Video pausiert: schwache Verbindung',
   'calls.outcomeLeft': 'Du hast den Anruf verlassen',
+  'calls.outcomeDisconnected': 'Deine Verbindung wurde getrennt',
   'calls.outcomeTooLarge': 'Zu viele Personen für diesen Anruf',
   'calls.encrypted': 'Verschlüsselt',
   'calls.outcomeEncryptionFailed': 'Anruf konnte auf diesem Gerät nicht verschlüsselt werden',
@@ -1048,6 +1056,7 @@ const pt: Dictionary = {
   'calls.muted': 'Silenciado',
   'calls.audioOnly': 'Vídeo pausado: conexão fraca',
   'calls.outcomeLeft': 'Você saiu da chamada',
+  'calls.outcomeDisconnected': 'Você foi desconectado',
   'calls.outcomeTooLarge': 'Pessoas demais para esta chamada',
   'calls.encrypted': 'Criptografada',
   'calls.outcomeEncryptionFailed': 'Não foi possível criptografar a chamada neste dispositivo',
