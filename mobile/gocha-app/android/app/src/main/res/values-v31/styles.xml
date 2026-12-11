@@ -1,0 +1,13 @@
+<resources>
+
+    <!--
+      Android 12+: the system splash screen (app icon on a plain background)
+      replaces the launch window background, so only its colours are set here.
+    -->
+    <style name="LaunchTheme" parent="AppTheme">
+        <item name="android:windowBackground">@drawable/launch_screen</item>
+        <item name="android:windowSplashScreenBackground">@color/splash_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+    </style>
+
+</resources>

@@ -60,11 +60,15 @@
       }
     </style>
     <script>
-      // Paint the saved theme before the app loads (no flash). Light is the
-      // default; keep in step with src/theme/themeStore.ts and palette.ts.
+      // Paint the saved theme before the app loads (no flash). Nothing saved
+      // or 'system' follows the device; keep in step with
+      // src/theme/themeStore.ts and palette.ts.
       (function () {
         try {
-          if (localStorage.getItem('gocha.theme.mode.v1') === 'dark') {
+          var saved = localStorage.getItem('gocha.theme.mode.v1');
+          var systemDark =
+            window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          if (saved === 'dark' || (saved !== 'light' && systemDark)) {
             document.documentElement.className += ' gocha-dark';
             var meta = document.querySelector('meta[name="theme-color"]');
             if (meta) meta.setAttribute('content', '#0f0f12');

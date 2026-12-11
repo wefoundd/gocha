@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
   Image,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   Text,
   TextInput,
@@ -25,6 +23,7 @@ import {
 import { formatApiError } from '../../api/formatApiError';
 import { LoadingShell } from '../../components/app';
 import { Banner, Button, TextField } from '../../components/ui';
+import { KeyboardSafeView } from '../../components/ui/KeyboardSafeView';
 import { StatusVideo } from '../../components/status/StatusVideo';
 import {
   MEDIA_PICKING_SUPPORTED,
@@ -216,9 +215,7 @@ export function StatusComposerScreen() {
   );
 
   return (
-    <KeyboardAvoidingView
-      style={{ flex: 1, backgroundColor: onColour ? background : colors.background }}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardSafeView style={{ flex: 1, backgroundColor: onColour ? background : colors.background }}>
       <View
         style={[
           styles.top,
@@ -301,7 +298,7 @@ export function StatusComposerScreen() {
           onPress={() => void publish()}
         />
       </View>
-    </KeyboardAvoidingView>
+    </KeyboardSafeView>
   );
 }
 

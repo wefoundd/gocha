@@ -1,4 +1,6 @@
 import { useCallback, useState } from 'react';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ScreenContainer } from '../../components/app/ScreenContainer';
 import { Pressable, ScrollView, Text, TextInput, StyleSheet } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -16,6 +18,7 @@ export function NewBroadcastScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<ChatsStackParamList>>();
   const { createBroadcast, refreshConversations } = useChat();
   const { theme } = useGochaTheme();
+  const insets = useSafeAreaInsets();
   const [name, setName] = useState('');
   const [members, setMembers] = useState<PublicUserProfile[]>([]);
   const [loading, setLoading] = useState(false);
@@ -56,39 +59,41 @@ export function NewBroadcastScreen() {
   }
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primaryText} />
-        <Text style={{ color: theme.colors.primaryText, fontFamily: theme.typography.sans }}>Chats</Text>
-      </Pressable>
+    <ScreenContainer>
+      <ScrollView
+        style={{ flex: 1, backgroundColor: theme.colors.background }}
+        contentContainerStyle={[styles.content, { paddingBottom: 40 + insets.bottom }]}>
+        <Pressable onPress={() => navigation.goBack()} style={styles.back}>
+          <Ionicons name="chevron-back" size={22} color={theme.colors.primaryText} />
+          <Text style={{ color: theme.colors.primaryText, fontFamily: theme.typography.sans }}>Chats</Text>
+        </Pressable>
 
-      <Text style={[styles.title, { color: theme.colors.cardForeground, fontFamily: theme.typography.serif }]}>
-        New broadcast
-      </Text>
-      <Text style={{ color: theme.colors.mutedForeground, marginBottom: 16 }}>
-        Send one message to many people. Each person gets it as a private chat with you. They reply to you, not to the list.
-      </Text>
+        <Text style={[styles.title, { color: theme.colors.cardForeground, fontFamily: theme.typography.serif }]}>
+          New broadcast
+        </Text>
+        <Text style={{ color: theme.colors.mutedForeground, marginBottom: 16 }}>
+          Send one message to many people. Each person gets it as a private chat with you. They reply to you, not to the list.
+        </Text>
 
-      <TextInput
-        value={name}
-        onChangeText={setName}
-        placeholder="Broadcast name"
-        placeholderTextColor={theme.colors.mutedForeground}
-        style={[styles.input, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
-      />
+        <TextInput
+          value={name}
+          onChangeText={setName}
+          placeholder="Broadcast name"
+          placeholderTextColor={theme.colors.mutedForeground}
+          style={[styles.input, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
+        />
 
-      <MemberPicker
-        members={members}
-        onAdd={addMember}
-        onRemove={removeMember}
-        helperText="Each send goes out as a private message. Tap a name to remove them."
-      />
+        <MemberPicker
+          members={members}
+          onAdd={addMember}
+          onRemove={removeMember}
+          helperText="Each send goes out as a private message. Tap a name to remove them."
+        />
 
-      {error ? <Text style={{ color: theme.colors.destructive, marginBottom: 8 }}>{error}</Text> : null}
-      <CtaButton label="Create broadcast" loading={loading} onPress={() => void create()} />
-    </ScrollView>
+        {error ? <Text style={{ color: theme.colors.destructive, marginBottom: 8 }}>{error}</Text> : null}
+        <CtaButton label="Create broadcast" loading={loading} onPress={() => void create()} />
+      </ScrollView>
+    </ScreenContainer>
   );
 }
 

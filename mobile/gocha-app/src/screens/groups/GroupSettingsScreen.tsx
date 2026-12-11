@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ScreenContainer } from '../../components/app/ScreenContainer';
 import { Pressable, ScrollView, Text, TextInput, View, StyleSheet } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation, useRoute } from '@react-navigation/native';
@@ -25,6 +27,7 @@ export function GroupSettingsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<ChatsStackParamList>>();
   const route = useRoute<RouteProp<ChatsStackParamList, 'GroupSettings'>>();
   const { theme } = useGochaTheme();
+  const insets = useSafeAreaInsets();
   const [group, setGroup] = useState<CommunityGroupRecord | null>(null);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -132,97 +135,99 @@ export function GroupSettingsScreen() {
   if (!group && !error) return null;
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primaryText} />
-        <Text style={{ color: theme.colors.primaryText, fontFamily: theme.typography.sans }}>Back</Text>
-      </Pressable>
+    <ScreenContainer>
+      <ScrollView
+        style={{ flex: 1, backgroundColor: theme.colors.background }}
+        contentContainerStyle={[styles.content, { paddingBottom: 40 + insets.bottom }]}>
+        <Pressable onPress={() => navigation.goBack()} style={styles.back}>
+          <Ionicons name="chevron-back" size={22} color={theme.colors.primaryText} />
+          <Text style={{ color: theme.colors.primaryText, fontFamily: theme.typography.sans }}>Back</Text>
+        </Pressable>
 
-      <Text style={[styles.title, { color: theme.colors.cardForeground, fontFamily: theme.typography.serif }]}>
-        Group settings
-      </Text>
+        <Text style={[styles.title, { color: theme.colors.cardForeground, fontFamily: theme.typography.serif }]}>
+          Group settings
+        </Text>
 
-      <TextInput
-        value={name}
-        onChangeText={setName}
-        placeholder="Group name"
-        placeholderTextColor={theme.colors.mutedForeground}
-        style={[styles.input, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
-      />
-      <TextInput
-        value={description}
-        onChangeText={setDescription}
-        placeholder="Description"
-        multiline
-        placeholderTextColor={theme.colors.mutedForeground}
-        style={[styles.input, styles.multiline, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
-      />
-
-      <SettingsToggleRow
-        icon="globe-outline"
-        label="Public group"
-        value={isPublic}
-        onValueChange={setIsPublic}
-      />
-
-      <SettingsToggleRow
-        icon="location-outline"
-        label="Show in Around Me recommendations"
-        value={showInAroundMe}
-        onValueChange={handleAroundMeToggle}
-      />
-
-      {showInAroundMe ? (
-        <AddressAutocompleteField
-          value={address}
-          placeId={placeId}
-          placeholder="Street address"
-          onChangeText={(next) => {
-            setAddress(next);
-            setPlaceId(null);
-          }}
-          onSelect={(place) => {
-            setAddress(place.formattedAddress);
-            setPlaceId(place.placeId);
-            setCity(place.city);
-            setRegion(place.state);
-            setLatitude(place.latitude);
-            setLongitude(place.longitude);
-          }}
+        <TextInput
+          value={name}
+          onChangeText={setName}
+          placeholder="Group name"
+          placeholderTextColor={theme.colors.mutedForeground}
+          style={[styles.input, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
         />
-      ) : null}
+        <TextInput
+          value={description}
+          onChangeText={setDescription}
+          placeholder="Description"
+          multiline
+          placeholderTextColor={theme.colors.mutedForeground}
+          style={[styles.input, styles.multiline, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
+        />
 
-      {group?.pendingRequests && group.pendingRequests.length > 0 ? (
-        <View style={{ gap: 8, marginBottom: 16 }}>
-          <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans, fontSize: 16 }}>
-            Join requests
-          </Text>
-          {group.pendingRequests.map((request: GroupJoinRequest) => (
-            <View key={request.id} style={{ gap: 8, marginBottom: 8 }}>
-              <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-                {request.user?.displayName ?? 'Gocha user'}
-              </Text>
-              <CtaButton
-                label="Approve"
-                loading={joinBusyId === request.id}
-                onPress={() => void decideJoin(request.id, 'approve')}
-              />
-              <CtaButton
-                label="Decline"
-                disabled={joinBusyId === request.id}
-                onPress={() => void decideJoin(request.id, 'decline')}
-              />
-            </View>
-          ))}
-        </View>
-      ) : null}
+        <SettingsToggleRow
+          icon="globe-outline"
+          label="Public group"
+          value={isPublic}
+          onValueChange={setIsPublic}
+        />
 
-      {error ? <Text style={{ color: theme.colors.destructive }}>{error}</Text> : null}
-      {message ? <Text style={{ color: theme.colors.primaryText, marginBottom: 8 }}>{message}</Text> : null}
-      <CtaButton label="Save settings" loading={loading} onPress={save} />
-    </ScrollView>
+        <SettingsToggleRow
+          icon="location-outline"
+          label="Show in Around Me recommendations"
+          value={showInAroundMe}
+          onValueChange={handleAroundMeToggle}
+        />
+
+        {showInAroundMe ? (
+          <AddressAutocompleteField
+            value={address}
+            placeId={placeId}
+            placeholder="Street address"
+            onChangeText={(next) => {
+              setAddress(next);
+              setPlaceId(null);
+            }}
+            onSelect={(place) => {
+              setAddress(place.formattedAddress);
+              setPlaceId(place.placeId);
+              setCity(place.city);
+              setRegion(place.state);
+              setLatitude(place.latitude);
+              setLongitude(place.longitude);
+            }}
+          />
+        ) : null}
+
+        {group?.pendingRequests && group.pendingRequests.length > 0 ? (
+          <View style={{ gap: 8, marginBottom: 16 }}>
+            <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans, fontSize: 16 }}>
+              Join requests
+            </Text>
+            {group.pendingRequests.map((request: GroupJoinRequest) => (
+              <View key={request.id} style={{ gap: 8, marginBottom: 8 }}>
+                <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
+                  {request.user?.displayName ?? 'Gocha user'}
+                </Text>
+                <CtaButton
+                  label="Approve"
+                  loading={joinBusyId === request.id}
+                  onPress={() => void decideJoin(request.id, 'approve')}
+                />
+                <CtaButton
+                  label="Decline"
+                  disabled={joinBusyId === request.id}
+                  onPress={() => void decideJoin(request.id, 'decline')}
+                />
+              </View>
+            ))}
+          </View>
+        ) : null}
+
+        {error ? <Text style={{ color: theme.colors.destructive }}>{error}</Text> : null}
+        {message ? <Text style={{ color: theme.colors.primaryText, marginBottom: 8 }}>{message}</Text> : null}
+        <CtaButton label="Save settings" loading={loading} onPress={save} />
+      </ScrollView>
+    </ScreenContainer>
   );
 }
 

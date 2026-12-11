@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
+  AppState,
   FlatList,
+  Keyboard,
   Platform,
   Pressable,
   ScrollView,
@@ -63,6 +65,8 @@ import { copyText } from '../../utils/copyText';
 import { formatLongDate } from '../../utils/formatDateTime';
 import { Button, Chip, IconButton } from '../../components/ui';
 import { useIsRtl } from '../../components/ui/internal';
+import { useKeyboardInset } from '../../components/ui/useKeyboardInset';
+import { isNearBottom, isOwnNewMessage, shouldAutoScroll } from '../../chat/chatAutoScroll';
 import type { ChatRecord } from '../../chat/types';
 import type { StringKey } from '../../i18n/strings';
 import { useGochaTheme } from '../../theme';
@@ -165,6 +169,16 @@ export function ChatDetailScreen() {
   const listContentHeight = useRef(0);
   const listViewportHeight = useRef(0);
   /**
+   * Device test fixes: follow the newest message only while the reader is at
+   * the bottom (updated from their own drags, never from programmatic
+   * scrolls) or right after they send. `chat/chatAutoScroll.ts`.
+   */
+  const nearBottomRef = useRef(true);
+  const programmaticScrollAtRef = useRef(0);
+  const userScrollingRef = useRef(false);
+  const ownMessagePendingRef = useRef(false);
+  const lastMessageIdRef = useRef<string | null>(null);
+  /**
    * Shows the newest message. `scrollToEnd` used the list's estimate of the
    * last row's frame, which is short until that row has been measured, and
    * no later event corrected it: the chat could open hundreds of pixels (or,
@@ -174,9 +188,29 @@ export function ChatDetailScreen() {
    */
   const scrollToNewest = useCallback((animated = false) => {
     if (listViewportHeight.current <= 0) return;
-    const offset = Math.max(0, listContentHeight.current - listViewportHeight.current);
-    listRef.current?.scrollToOffset({ offset, animated });
+    const go = () => {
+      const offset = Math.max(0, listContentHeight.current - listViewportHeight.current);
+      listRef.current?.scrollToOffset({ offset, animated });
+    };
+    go();
+    // Native (Fabric) reports the new content height before the scroll view
+    // has it, and clamps a scroll past the old end: a cold start could stay
+    // at the oldest message. Scroll again once the frame is mounted.
+    requestAnimationFrame(go);
+    nearBottomRef.current = true;
+    programmaticScrollAtRef.current = Date.now();
   }, []);
+  const followNewest = useCallback(
+    (searching: boolean, animated = false) => {
+      const ownMessageSent = ownMessagePendingRef.current;
+      if (shouldAutoScroll({ wasNearBottom: nearBottomRef.current, ownMessageSent, searching })) {
+        ownMessagePendingRef.current = false;
+        scrollToNewest(animated);
+      }
+    },
+    [scrollToNewest],
+  );
+  const keyboardInset = useKeyboardInset();
   const [draft, setDraft] = useState(() => chatApi.getChatDraft(chatId));
   const draftRef = useRef(draft);
   draftRef.current = draft;
@@ -287,9 +321,40 @@ export function ChatDetailScreen() {
 
   useEffect(() => {
     if (showTypingIndicator && !searchOpen) {
-      scrollToNewest(true);
+      followNewest(false, true);
     }
-  }, [scrollToNewest, searchOpen, showTypingIndicator]);
+  }, [followNewest, searchOpen, showTypingIndicator]);
+
+  // A message this person just sent always comes into view.
+  const lastMessage = messages[messages.length - 1];
+  useEffect(() => {
+    const last = lastMessage ? { id: lastMessage.id, isOutgoing: lastMessage.isOutgoing } : undefined;
+    if (lastMessageIdRef.current !== null && isOwnNewMessage(lastMessageIdRef.current, last)) {
+      ownMessagePendingRef.current = true;
+      followNewest(searchOpen);
+    }
+    lastMessageIdRef.current = last?.id ?? null;
+    // Only a change of the newest message matters here.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lastMessage]);
+
+  // Opening a chat starts at the newest message.
+  useEffect(() => {
+    nearBottomRef.current = true;
+    lastMessageIdRef.current = null;
+  }, [chatId]);
+
+  // Coming back from another app (the "Open with" chooser, camera, file
+  // picker) must not pop the keyboard back over the chat: drop the focus
+  // when the app leaves the foreground.
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state !== 'active') {
+        Keyboard.dismiss();
+      }
+    });
+    return () => subscription.remove();
+  }, []);
 
   if (!chat) {
     return (
@@ -600,7 +665,12 @@ export function ChatDetailScreen() {
       : null;
 
   return (
-    <View style={[styles.root, { backgroundColor: theme.colors.background }]}>
+    <View
+      style={[
+        styles.root,
+        // The composer already pads the bottom inset; lift the rest above the keyboard.
+        { backgroundColor: theme.colors.background, paddingBottom: Math.max(0, keyboardInset - insets.bottom) },
+      ]}>
       <View
         style={[
           styles.header,
@@ -736,16 +806,40 @@ export function ChatDetailScreen() {
         {...({ dir: 'ltr' } as object)}
         onLayout={(event) => {
           listViewportHeight.current = event.nativeEvent.layout.height;
-          if (!searchOpen) {
-            scrollToNewest();
-          }
+          followNewest(searchOpen);
         }}
         onContentSizeChange={(_width, height) => {
           listContentHeight.current = height;
-          if (!searchOpen) {
-            scrollToNewest();
-          }
+          followNewest(searchOpen);
         }}
+        onScrollBeginDrag={() => {
+          userScrollingRef.current = true;
+        }}
+        onMomentumScrollBegin={() => {
+          userScrollingRef.current = true;
+        }}
+        onScroll={(event) => {
+          // Native: only the reader's own drags count (a programmatic scroll can
+          // report a clamped offset). Web has no drag events for the wheel:
+          // there, any scroll not just caused by `scrollToNewest` counts.
+          const readerScrolled =
+            userScrollingRef.current ||
+            (Platform.OS === 'web' && Date.now() - programmaticScrollAtRef.current > 400);
+          if (!readerScrolled) return;
+          const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+          nearBottomRef.current = isNearBottom(contentSize.height, layoutMeasurement.height, contentOffset.y);
+        }}
+        onScrollEndDrag={(event) => {
+          userScrollingRef.current = false;
+          const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+          nearBottomRef.current = isNearBottom(contentSize.height, layoutMeasurement.height, contentOffset.y);
+        }}
+        onMomentumScrollEnd={(event) => {
+          userScrollingRef.current = false;
+          const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+          nearBottomRef.current = isNearBottom(contentSize.height, layoutMeasurement.height, contentOffset.y);
+        }}
+        scrollEventThrottle={100}
         ListFooterComponent={
           showTypingIndicator ? <TypingIndicator label={typingLabel} /> : undefined
         }

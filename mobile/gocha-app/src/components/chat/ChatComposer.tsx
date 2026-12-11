@@ -166,7 +166,14 @@ export function ChatComposer({
 
   async function handleCameraPress() {
     setPanel('none');
-    const media = await pickCameraPhoto();
+    const media = await pickCameraPhoto({
+      offTitle: t('chat.camera.offTitle'),
+      offBody: t('chat.camera.offBody'),
+      deniedTitle: t('chat.camera.deniedTitle'),
+      deniedBody: t('chat.camera.deniedBody'),
+      openSettings: t('chat.camera.openSettings'),
+      notNow: t('chat.camera.notNow'),
+    });
     if (media) {
       stageAttachment('image', media);
     }

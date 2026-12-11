@@ -1,4 +1,6 @@
 import { useCallback, useState } from 'react';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { ScreenContainer } from '../../components/app/ScreenContainer';
 import { Pressable, ScrollView, Text, TextInput, StyleSheet } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -18,6 +20,7 @@ import { useGochaTheme } from '../../theme';
 export function CreateGroupScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<ChatsStackParamList>>();
   const { theme } = useGochaTheme();
+  const insets = useSafeAreaInsets();
   const { refreshConversations, startGroupConversation } = useChat();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -104,75 +107,77 @@ export function CreateGroupScreen() {
   }
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primaryText} />
-        <Text style={{ color: theme.colors.primaryText, fontFamily: theme.typography.sans }}>Chats</Text>
-      </Pressable>
+    <ScreenContainer>
+      <ScrollView
+        style={{ flex: 1, backgroundColor: theme.colors.background }}
+        contentContainerStyle={[styles.content, { paddingBottom: 40 + insets.bottom }]}>
+        <Pressable onPress={() => navigation.goBack()} style={styles.back}>
+          <Ionicons name="chevron-back" size={22} color={theme.colors.primaryText} />
+          <Text style={{ color: theme.colors.primaryText, fontFamily: theme.typography.sans }}>Chats</Text>
+        </Pressable>
 
-      <Text style={[styles.title, { color: theme.colors.cardForeground, fontFamily: theme.typography.serif }]}>
-        New group
-      </Text>
+        <Text style={[styles.title, { color: theme.colors.cardForeground, fontFamily: theme.typography.serif }]}>
+          New group
+        </Text>
 
-      <TextInput
-        value={name}
-        onChangeText={setName}
-        placeholder="Group name"
-        placeholderTextColor={theme.colors.mutedForeground}
-        style={[styles.input, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
-      />
-      <MemberPicker members={members} onAdd={addMember} onRemove={removeMember} />
-      <TextInput
-        value={description}
-        onChangeText={setDescription}
-        placeholder="Description (optional)"
-        multiline
-        placeholderTextColor={theme.colors.mutedForeground}
-        style={[styles.input, styles.multiline, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
-      />
-
-      <SettingsToggleRow
-        icon="globe-outline"
-        label="Public group (discoverable in search)"
-        value={isPublic}
-        onValueChange={setIsPublic}
-      />
-
-      <SettingsToggleRow
-        icon="location-outline"
-        label="Show in Around Me recommendations"
-        value={showInAroundMe}
-        onValueChange={handleAroundMeToggle}
-      />
-      <Text style={{ color: theme.colors.mutedForeground, fontSize: 13, marginBottom: 12 }}>
-        Turn this on to recommend the group to people nearby. Requires a public group and a Google address.
-      </Text>
-
-      {showInAroundMe ? (
-        <AddressAutocompleteField
-          value={address}
-          placeId={placeId}
-          placeholder="Street address"
-          onChangeText={(next) => {
-            setAddress(next);
-            setPlaceId(null);
-          }}
-          onSelect={(place) => {
-            setAddress(place.formattedAddress);
-            setPlaceId(place.placeId);
-            setCity(place.city);
-            setRegion(place.state);
-            setLatitude(place.latitude);
-            setLongitude(place.longitude);
-          }}
+        <TextInput
+          value={name}
+          onChangeText={setName}
+          placeholder="Group name"
+          placeholderTextColor={theme.colors.mutedForeground}
+          style={[styles.input, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
         />
-      ) : null}
+        <MemberPicker members={members} onAdd={addMember} onRemove={removeMember} />
+        <TextInput
+          value={description}
+          onChangeText={setDescription}
+          placeholder="Description (optional)"
+          multiline
+          placeholderTextColor={theme.colors.mutedForeground}
+          style={[styles.input, styles.multiline, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
+        />
 
-      {error ? <Text style={{ color: theme.colors.destructive, marginBottom: 8 }}>{error}</Text> : null}
-      <CtaButton label="Create group" loading={loading} onPress={submit} />
-    </ScrollView>
+        <SettingsToggleRow
+          icon="globe-outline"
+          label="Public group (discoverable in search)"
+          value={isPublic}
+          onValueChange={setIsPublic}
+        />
+
+        <SettingsToggleRow
+          icon="location-outline"
+          label="Show in Around Me recommendations"
+          value={showInAroundMe}
+          onValueChange={handleAroundMeToggle}
+        />
+        <Text style={{ color: theme.colors.mutedForeground, fontSize: 13, marginBottom: 12 }}>
+          Turn this on to recommend the group to people nearby. Requires a public group and a Google address.
+        </Text>
+
+        {showInAroundMe ? (
+          <AddressAutocompleteField
+            value={address}
+            placeId={placeId}
+            placeholder="Street address"
+            onChangeText={(next) => {
+              setAddress(next);
+              setPlaceId(null);
+            }}
+            onSelect={(place) => {
+              setAddress(place.formattedAddress);
+              setPlaceId(place.placeId);
+              setCity(place.city);
+              setRegion(place.state);
+              setLatitude(place.latitude);
+              setLongitude(place.longitude);
+            }}
+          />
+        ) : null}
+
+        {error ? <Text style={{ color: theme.colors.destructive, marginBottom: 8 }}>{error}</Text> : null}
+        <CtaButton label="Create group" loading={loading} onPress={submit} />
+      </ScrollView>
+    </ScreenContainer>
   );
 }
 

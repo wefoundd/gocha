@@ -4,7 +4,12 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { Avatar } from '../app/Avatar';
 import { Badge } from '../ui/Badge';
 import { StatusRing } from '../status/StatusRing';
-import { chatListAvatarBadge, chatListDateLabel } from '../../chat/chatListPresentation';
+import {
+  chatListAvatarBadge,
+  chatListDateLabel,
+  localizeChatDateLabel,
+  localizeChatPreview,
+} from '../../chat/chatListPresentation';
 import type { ChatRecord } from '../../chat/types';
 import { useChat } from '../../chat/ChatContext';
 import { useLanguage } from '../../i18n/LanguageContext';
@@ -40,7 +45,8 @@ export function ChatListItem({
   const draftText = getChatDraft(chat.id).trim();
   const draftUpdatedAt = getChatDraftUpdatedAt(chat.id);
   const hasDraft = draftText.length > 0;
-  const dateLabel = chatListDateLabel(chat, hasDraft ? draftUpdatedAt : null);
+  const dateLabel = localizeChatDateLabel(chatListDateLabel(chat, hasDraft ? draftUpdatedAt : null), t);
+  const preview = localizeChatPreview(chat.preview, t);
   const unread = chat.unreadCount > 0 || Boolean(chat.markedUnread);
 
   const chatLabels = preferences.labelsEnabled
@@ -58,7 +64,7 @@ export function ChatListItem({
   const spokenLabel = [
     chat.name,
     unread ? unreadLabel : null,
-    hasDraft ? `${t('chats.draft')} ${draftText}` : chat.preview,
+    hasDraft ? `${t('chats.draft')} ${draftText}` : preview,
     dateLabel,
   ]
     .filter(Boolean)
@@ -140,7 +146,7 @@ export function ChatListItem({
             {hasDraft ? (
               <Text style={{ color: colors.primaryText, fontWeight: '600' }}>{`${t('chats.draft')} `}</Text>
             ) : null}
-            {hasDraft ? draftText : chat.preview}
+            {hasDraft ? draftText : preview}
           </Text>
           <View style={[styles.trailing, { gap: spacing.xs }]}>
             {chat.favorite ? flagIcon('heart', colors.dangerText) : null}

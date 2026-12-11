@@ -1,11 +1,13 @@
 import type { ReactNode } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
 import { ScreenHeader } from '../ui/ScreenHeader';
 import { ScreenContainer } from './ScreenContainer';
 import { SectionLabel } from './SectionLabel';
+import { KeyboardSafeView } from '../ui/KeyboardSafeView';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 type GroupProps = {
   /** Section heading above the card. Pass `t(...)`. */
@@ -70,6 +72,7 @@ type PageProps = {
  */
 export function SettingsPage({ title, onBack, right, intro, keyboard = false, children }: PageProps) {
   const { theme } = useGochaTheme();
+  const insets = useSafeAreaInsets();
   const { t } = useLanguage();
   const { colors, spacing } = theme;
 
@@ -79,7 +82,8 @@ export function SettingsPage({ title, onBack, right, intro, keyboard = false, ch
       keyboardShouldPersistTaps="handled"
       contentContainerStyle={[
         styles.content,
-        { padding: spacing.lg, paddingBottom: spacing.xl * 2 },
+        // Bottom inset: some of these pages hide the tab bar (chat settings).
+        { padding: spacing.lg, paddingBottom: spacing.xl * 2 + insets.bottom },
       ]}>
       {intro ? (
         <Text
@@ -98,11 +102,7 @@ export function SettingsPage({ title, onBack, right, intro, keyboard = false, ch
     <ScreenContainer>
       <ScreenHeader title={title} onBack={onBack} backLabel={t('common.back')} right={right} />
       {keyboard ? (
-        <KeyboardAvoidingView
-          style={styles.flex}
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          {body}
-        </KeyboardAvoidingView>
+        <KeyboardSafeView style={styles.flex}>{body}</KeyboardSafeView>
       ) : (
         body
       )}

@@ -1,8 +1,6 @@
 import type { ReactNode } from 'react';
 import {
-  KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,6 +11,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useGochaTheme } from '../../theme';
+import { useKeyboardInset } from './useKeyboardInset';
 
 export type SheetProps = {
   visible: boolean;
@@ -53,6 +52,8 @@ export function Sheet({
   const { theme } = useGochaTheme();
   const { colors, spacing, sizes, radii } = theme;
   const insets = useSafeAreaInsets();
+  // Inputs in the sheet stay above the keyboard on iOS and Android (edge-to-edge).
+  const keyboardInset = useKeyboardInset();
 
   return (
     <Modal
@@ -62,9 +63,7 @@ export function Sheet({
       statusBarTranslucent
       onRequestClose={onClose}
       onDismiss={onDismiss}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.fill}>
+      <View style={[styles.fill, { paddingBottom: keyboardInset }]}>
         {/* The close button is the accessible way out; the backdrop is pointer-only. */}
         <Pressable
           accessible={false}
@@ -82,7 +81,7 @@ export function Sheet({
               backgroundColor: colors.surface,
               borderTopLeftRadius: radii.sheet,
               borderTopRightRadius: radii.sheet,
-              paddingBottom: Math.max(insets.bottom, spacing.lg),
+              paddingBottom: keyboardInset > 0 ? spacing.lg : Math.max(insets.bottom, spacing.lg),
             },
           ]}>
           <View
@@ -131,7 +130,7 @@ export function Sheet({
             </View>
           ) : null}
         </View>
-      </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 }

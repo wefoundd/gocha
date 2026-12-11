@@ -7,7 +7,7 @@ import {
   PRIMARY,
   type SemanticColors,
 } from '../src/theme/palette';
-import { themeModeFromStored } from '../src/theme/themeStore';
+import { resolveThemeMode, themePreferenceFromStored } from '../src/theme/themeStore';
 
 type Key = keyof SemanticColors;
 
@@ -98,19 +98,25 @@ describe('contrastRatio', () => {
   });
 });
 
-describe('themeModeFromStored', () => {
-  it('defaults to light when nothing was chosen', () => {
-    expect(themeModeFromStored(null)).toBe('light');
-    expect(themeModeFromStored(undefined)).toBe('light');
-    expect(themeModeFromStored('')).toBe('light');
+describe('theme preference (System / Light / Dark)', () => {
+  it('follows the device when nothing was chosen', () => {
+    expect(themePreferenceFromStored(null)).toBe('system');
+    expect(themePreferenceFromStored(undefined)).toBe('system');
+    expect(themePreferenceFromStored('')).toBe('system');
+    expect(themePreferenceFromStored('sepia')).toBe('system');
   });
 
-  it('keeps a saved choice', () => {
-    expect(themeModeFromStored('dark')).toBe('dark');
-    expect(themeModeFromStored('light')).toBe('light');
+  it('keeps the choice saved by older versions (the "Light mode" switch)', () => {
+    expect(themePreferenceFromStored('dark')).toBe('dark');
+    expect(themePreferenceFromStored('light')).toBe('light');
+    expect(themePreferenceFromStored('system')).toBe('system');
   });
 
-  it('treats an unknown value as light', () => {
-    expect(themeModeFromStored('system')).toBe('light');
+  it('draws the device scheme only for System', () => {
+    expect(resolveThemeMode('system', 'dark')).toBe('dark');
+    expect(resolveThemeMode('system', 'light')).toBe('light');
+    expect(resolveThemeMode('system', null)).toBe('light');
+    expect(resolveThemeMode('light', 'dark')).toBe('light');
+    expect(resolveThemeMode('dark', 'light')).toBe('dark');
   });
 });
