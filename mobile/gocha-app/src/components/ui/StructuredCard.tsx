@@ -1,0 +1,256 @@
+import { useCallback } from 'react';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
+
+import { useLanguage } from '../../i18n/LanguageContext';
+import { cardString } from '../../i18n/cardStrings';
+import { useGochaTheme } from '../../theme';
+import { Button } from './Button';
+import {
+  cardMode,
+  choiceShare,
+  resolveCardLabel,
+  rowIcon,
+  rowLine,
+  type CardAction,
+  type CardBadge,
+  type StructuredCardData,
+} from './structuredCardModel';
+
+export type StructuredCardProps = {
+  card: StructuredCardData;
+  /** Sends `act` with the action id and choice exactly as the server gave them. */
+  onAct?: (actionId: string, choice?: string) => void;
+  /** The card image failed to load (its signed link may have expired). */
+  onMediaError?: (url: string) => void;
+};
+
+/**
+ * The one structured card (plan 6.2, task 2-02). Draws only what the server
+ * resolved in `message.card`; it holds no rules of its own. Contract and
+ * slots: docs/design/structured-card.md
+ */
+export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProps) {
+  const { theme } = useGochaTheme();
+  const { colors, spacing, radii, text } = theme;
+  const { language } = useLanguage();
+  const mode = cardMode(card);
+
+  const say = useCallback(
+    (labelKey: string | null, label: string, values: Record<string, string | number> = {}) =>
+      resolveCardLabel(labelKey, label, values, (key) => cardString(language, key)),
+    [language],
+  );
+
+  const press = (action: CardAction) => {
+    if (action.enabled) onAct?.(action.id, action.choice ?? undefined);
+  };
+
+  const badge = (item: CardBadge | null) => {
+    if (!item) return null;
+    // Tinted fill with the tone colour as text: AA in light and dark (palette test).
+    const tone = {
+      neutral: { bg: colors.surfaceAlt, fg: colors.textSecondary },
+      success: { bg: colors.successSoft, fg: colors.success },
+      warning: { bg: colors.warningSoft, fg: colors.warning },
+      danger: { bg: colors.dangerSoft, fg: colors.dangerText },
+      info: { bg: colors.primarySoft, fg: colors.primaryText },
+    }[item.tone];
+    return (
+      <View style={[styles.badge, { backgroundColor: tone.bg, borderRadius: radii.pill }]}>
+        <Text style={[styles.badgeText, { color: tone.fg }]}>{say(item.labelKey, item.label).toUpperCase()}</Text>
+      </View>
+    );
+  };
+
+  const footnote = card.footnote ? (
+    <Text style={[text.caption, { color: colors.textSecondary }]} numberOfLines={1}>
+      {say(card.footnote.labelKey, card.footnote.label, card.footnote.params)}
+    </Text>
+  ) : null;
+
+  const rows = card.rows.map((row, index) => (
+    <View key={`${row.icon}-${index}`} style={[styles.row, { gap: spacing.xs }]}>
+      <Ionicons name={rowIcon(row.icon)} size={16} color={colors.textSecondary} />
+      <Text style={[text.caption, styles.flex, { color: colors.text }]} numberOfLines={1}>
+        {rowLine(row.label !== null ? say(row.labelKey, row.label) : null, row.text)}
+      </Text>
+    </View>
+  ));
+
+  const frame = [
+    styles.card,
+    { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: radii.card, padding: spacing.md, gap: spacing.sm },
+  ];
+
+  if (mode === 'fallback') {
+    return (
+      <View style={frame}>
+        <Text style={[text.label, { color: colors.text }]} numberOfLines={2}>{card.title}</Text>
+        {rows}
+        <Text style={[text.caption, { color: colors.textSecondary }]}>
+          {say('card.updateToRespond', 'Update Gocha to respond')}
+        </Text>
+      </View>
+    );
+  }
+
+  if (mode === 'compact') {
+    const action = card.secondaryAction ?? card.primaryAction;
+    return (
+      <View style={[frame, { paddingVertical: spacing.sm, gap: spacing.xs }]}>
+        <View style={[styles.row, { gap: spacing.sm }]}>
+          {card.media ? (
+            <Image
+              source={{ uri: card.media.url }}
+              onError={() => card.media && onMediaError?.(card.media.url)}
+              style={[styles.thumb, { borderRadius: radii.control }]}
+            />
+          ) : null}
+          <Text style={[text.label, styles.flex, { color: colors.text }]} numberOfLines={1}>{card.title}</Text>
+          {badge(card.statusBadge)}
+        </View>
+        {footnote || action ? (
+          <View style={[styles.row, { gap: spacing.sm }]}>
+            <View style={styles.flex}>{footnote}</View>
+            {action ? (
+              <Button
+                label={say(action.labelKey, action.label)}
+                variant="ghost"
+                size="small"
+                disabled={!action.enabled}
+                onPress={() => press(action)}
+              />
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+    );
+  }
+
+  return (
+    <View style={frame}>
+      {card.media ? (
+        <Image
+          source={{ uri: card.media.url }}
+          onError={() => card.media && onMediaError?.(card.media.url)}
+          style={[styles.hero, { borderRadius: radii.control, backgroundColor: colors.surfaceAlt }]}
+          resizeMode="cover"
+        />
+      ) : null}
+      <View style={[styles.row, styles.top, { gap: spacing.sm }]}>
+        <Text style={[text.label, styles.flex, { color: colors.text }]}>{card.title}</Text>
+        {badge(card.statusBadge)}
+      </View>
+      {card.body ? (
+        <Text style={[text.caption, { color: colors.textSecondary }]} numberOfLines={3}>{card.body}</Text>
+      ) : null}
+      {rows}
+      {card.choices.map((choice) => {
+        const label = choice.labelKey ? say(choice.labelKey, choice.label) : choice.label;
+        return (
+          <Pressable
+            key={choice.id}
+            accessibilityRole={card.choiceMode === 'multi' ? 'checkbox' : 'radio'}
+            accessibilityState={{ checked: choice.selected, disabled: !choice.enabled }}
+            accessibilityLabel={`${label}, ${choice.count}`}
+            disabled={!choice.enabled}
+            onPress={() => onAct?.(choice.action, choice.id)}
+            style={[
+              styles.choice,
+              {
+                borderColor: choice.selected ? colors.primaryText : colors.border,
+                borderRadius: radii.control,
+                paddingHorizontal: spacing.md,
+                gap: spacing.sm,
+              },
+            ]}>
+            <View
+              style={[
+                styles.fill,
+                {
+                  width: `${Math.round(choiceShare(choice.count, card.choices) * 100)}%`,
+                  // The label sits on the bar, so the fill must keep `text` readable (AA).
+                  backgroundColor: choice.selected ? colors.primarySoft : colors.surfaceAlt,
+                },
+              ]}
+            />
+            <Text style={[text.caption, styles.flex, { color: colors.text }]} numberOfLines={2}>{label}</Text>
+            <Text style={[text.caption, { color: colors.textSecondary }]}>{choice.count}</Text>
+          </Pressable>
+        );
+      })}
+      {footnote}
+      {card.primaryAction ? (
+        <Button
+          label={say(card.primaryAction.labelKey, card.primaryAction.label)}
+          variant={card.primaryAction.style === 'destructive' ? 'destructive' : 'primary'}
+          size="small"
+          fullWidth
+          disabled={!card.primaryAction.enabled}
+          onPress={() => card.primaryAction && press(card.primaryAction)}
+        />
+      ) : null}
+      {card.secondaryAction ? (
+        <Button
+          label={say(card.secondaryAction.labelKey, card.secondaryAction.label)}
+          variant={card.secondaryAction.style === 'destructive' ? 'destructive' : 'secondary'}
+          size="small"
+          fullWidth
+          disabled={!card.secondaryAction.enabled}
+          onPress={() => card.secondaryAction && press(card.secondaryAction)}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    width: 260,
+    maxWidth: '100%',
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  top: {
+    alignItems: 'flex-start',
+  },
+  flex: {
+    flex: 1,
+    minWidth: 0,
+  },
+  hero: {
+    width: '100%',
+    height: 140,
+  },
+  thumb: {
+    width: 36,
+    height: 36,
+  },
+  badge: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+  },
+  badgeText: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.4,
+  },
+  choice: {
+    minHeight: 40,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    overflow: 'hidden',
+  },
+  fill: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    opacity: 0.16,
+  },
+});

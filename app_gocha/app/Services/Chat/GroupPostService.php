@@ -282,7 +282,8 @@ class GroupPostService
     {
         $this->assertType($message, MessageType::OFFER);
         $offer = $this->offerState($message);
-        if ($offer['status'] === 'taken' || $offer['closedByPoster']) {
+        // Defaults: an offer saved without these keys is an open one.
+        if (($offer['status'] ?? 'available') === 'taken' || ! empty($offer['closedByPoster'])) {
             $existing = $message->responses->first(
                 fn (MessageResponse $row) => (int) $row->user_id === (int) $actor->id && $row->choice === 'claim',
             );
