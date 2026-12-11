@@ -24,6 +24,8 @@ class Handler extends ExceptionHandler
     protected $dontReport = [
         OtpRequestException::class,
         OtpVerificationException::class,
+        // A refused call action (lost race, call over) is an answer, not a fault.
+        CallException::class,
     ];
 
     protected $dontFlash = [
@@ -58,6 +60,17 @@ class Handler extends ExceptionHandler
             return response()->json([
                 'code' => $e->errorCode,
                 'message' => $e->getMessage(),
+                'correlationId' => CorrelationId::current(),
+                'retryable' => false,
+                'timestamp' => now()->toIso8601String(),
+            ], $e->status);
+        }
+
+        if ($e instanceof CallException) {
+            return response()->json([
+                'code' => $e->errorCode,
+                'message' => $e->getMessage(),
+                ...$e->extra,
                 'correlationId' => CorrelationId::current(),
                 'retryable' => false,
                 'timestamp' => now()->toIso8601String(),

@@ -4,8 +4,10 @@ namespace App\Services\Chat;
 
 use App\Models\Message;
 use App\Models\User;
+use App\Services\Calls\CallLog;
 use App\Services\Locale\MessageTranslationService;
 use App\Services\Locale\TranslationBudget;
+use App\Support\MessagePreview;
 use App\Support\MessageType;
 
 /**
@@ -51,6 +53,30 @@ class MessagePayloadFactory
             'status' => $this->receiptStatus($message, $viewer),
             'post' => $this->groupPosts->payload($message, $viewer),
             ...$this->mediaPayload($message),
+            ...$this->callPayload($message),
+        ];
+    }
+
+    /**
+     * Call-log entries (1B-02) have no text of their own. `text` gets a plain
+     * label so builds that do not know the type still show something, and
+     * `call` holds what newer builds draw from. Other types are unchanged.
+     *
+     * @return array<string, mixed>
+     */
+    private function callPayload(Message $message): array
+    {
+        if ((string) $message->type !== MessageType::CALL) {
+            return [];
+        }
+
+        $label = MessagePreview::for($message);
+
+        return [
+            'text' => $label,
+            'originalText' => $label,
+            'isTranslated' => false,
+            'call' => CallLog::payload($message),
         ];
     }
 

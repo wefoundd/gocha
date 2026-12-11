@@ -78,6 +78,25 @@ class RouteServiceProvider extends ServiceProvider
                 ->by($request->user()?->id ?: $request->ip());
         });
 
+        // Calls (docs/design/calls-backend.md). These routes are outside the shared
+        // `api` limit: a chat that polls must never use up the budget a user needs
+        // to answer or hang up.
+        RateLimiter::for('calls-start', function (Request $request) {
+            return Limit::perMinute((int) config('gocha.calls.start_per_minute', 10))
+                ->by('calls-start:'.($request->user()?->id ?: $request->ip()));
+        });
+
+        RateLimiter::for('calls-signal', function (Request $request) {
+            return Limit::perMinute((int) config('gocha.calls.signal_per_minute', 120))
+                ->by('calls-signal:'.($request->user()?->id ?: $request->ip()));
+        });
+
+        // The call service posts from a few addresses, several events per call.
+        RateLimiter::for('calls-webhook', function (Request $request) {
+            return Limit::perMinute((int) config('gocha.calls.webhook_per_minute', 600))
+                ->by('calls-webhook:'.$request->ip());
+        });
+
         $this->routes(function () {
             Route::middleware('api')
                 ->prefix('api')

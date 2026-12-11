@@ -95,6 +95,32 @@ return [
         'concurrency' => 25,
     ],
 
+    // Voice and video calls (docs/design/calls-backend.md). Off until the call client ships.
+    'calls' => [
+        // Kill switch: false makes every call endpoint answer 404 CALLS_DISABLED.
+        'enabled' => env('GOCHA_CALLS_ENABLED', false),
+        // livekit | null. null: signalling works, there is no media and no token.
+        'provider' => env('GOCHA_CALLS_PROVIDER', 'null'),
+        'livekit' => [
+            // wss://<project>.livekit.cloud, handed to the apps with each join token.
+            'url' => env('LIVEKIT_URL'),
+            'api_key' => env('LIVEKIT_API_KEY'),
+            'api_secret' => env('LIVEKIT_API_SECRET'),
+        ],
+        // An unanswered call stops ringing and is recorded as missed.
+        'ring_timeout_seconds' => 45,
+        // How long a join token may be used to enter the room. Not the call length.
+        'join_token_ttl_seconds' => 600,
+        // A call still open after this long is closed by gocha:calls-sweep.
+        'max_call_minutes' => 720,
+        // Members of a group that may be rung at once. Placeholder until the
+        // load test (1B-10) gives the real number.
+        'max_group_participants' => 32,
+        'start_per_minute' => 10,
+        'signal_per_minute' => 120,
+        'webhook_per_minute' => 600,
+    ],
+
     'resend' => [
         'api_key' => env('RESEND_API_KEY'),
         'from' => env('RESEND_FROM', 'Gocha <noreply@gocha.ai>'),

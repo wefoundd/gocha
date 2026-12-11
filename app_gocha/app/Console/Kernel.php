@@ -31,6 +31,12 @@ class Kernel extends ConsoleKernel
         // Successors from an account switch that the client never stored.
         $schedule->command('gocha:device-tokens-prune')
             ->daily();
+
+        // Ring timeouts the delayed job did not handle, and calls left open
+        // (docs/design/calls-backend.md). Does nothing while calls are off.
+        $schedule->command('gocha:calls-sweep')
+            ->everyMinute()
+            ->withoutOverlapping(2);
     }
 
     /**

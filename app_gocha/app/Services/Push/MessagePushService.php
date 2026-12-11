@@ -49,6 +49,13 @@ class MessagePushService
      */
     public function messagesCreated(array $messages): void
     {
+        // A call-log entry is not a new message to announce: ringing and missed-call
+        // notifications belong to the call push (CallPushService, 1B-03/1B-04).
+        $messages = array_values(array_filter(
+            $messages,
+            fn (Message $message) => (string) $message->type !== MessageType::CALL,
+        ));
+
         if (! $this->enabled() || $messages === []) {
             return;
         }

@@ -1,0 +1,130 @@
+<?php
+
+namespace App\Services\Calls;
+
+use Firebase\JWT\JWT;
+use Firebase\JWT\Key;
+use Illuminate\Support\Carbon;
+use Throwable;
+
+/**
+ * LiveKit (cloud or self-hosted). Both directions use an HS256 JWT made with
+ * the API key and secret, so no LiveKit SDK is needed:
+ *
+ * - join token: `iss` = API key, `sub` = identity, and a `video` grant for one room;
+ * - webhook: the Authorization header is a JWT with `iss` = API key and
+ *   `sha256` = base64 of the SHA-256 of the raw body.
+ *
+ * Rooms are not created here: LiveKit opens a room when the first participant
+ * joins it with a valid token.
+ */
+class LiveKitMediaProvider implements CallMediaProvider
+{
+    public const NAME = 'livekit';
+
+    /** HS256 needs a 256-bit key; LiveKit secrets are longer. */
+    public const MIN_SECRET_LENGTH = 32;
+
+    /** Accepted clock difference between this server and LiveKit, in seconds. */
+    private const CLOCK_SKEW_SECONDS = 60;
+
+    public function __construct(
+        private readonly string $url,
+        private readonly string $apiKey,
+        private readonly string $apiSecret,
+    ) {}
+
+    public function name(): string
+    {
+        return self::NAME;
+    }
+
+    public function mintJoinToken(
+        string $room,
+        string $identity,
+        string $displayName,
+        int $ttlSeconds,
+        bool $canPublish = true,
+    ): CallJoinToken {
+        $now = now();
+        $expiresAt = $now->copy()->addSeconds(max(1, $ttlSeconds));
+
+        $token = JWT::encode([
+            'iss' => $this->apiKey,
+            'sub' => $identity,
+            'jti' => $identity,
+            'name' => $displayName,
+            'nbf' => $now->getTimestamp() - self::CLOCK_SKEW_SECONDS,
+            'exp' => $expiresAt->getTimestamp(),
+            'video' => [
+                'room' => $room,
+                'roomJoin' => true,
+                'canPublish' => $canPublish,
+                'canPublishData' => $canPublish,
+                'canSubscribe' => true,
+            ],
+        ], $this->apiSecret, 'HS256');
+
+        return new CallJoinToken(self::NAME, $this->url, $room, $identity, $token, $expiresAt, $canPublish);
+    }
+
+    public function parseWebhook(string $body, ?string $authorization): CallWebhookEvent
+    {
+        $jwt = trim((string) $authorization);
+        if (stripos($jwt, 'Bearer ') === 0) {
+            $jwt = trim(substr($jwt, 7));
+        }
+        if ($jwt === '') {
+            throw new InvalidCallWebhook('no signature');
+        }
+
+        $claims = $this->verify($jwt);
+
+        if (! is_string($claims->iss ?? null) || ! hash_equals($this->apiKey, $claims->iss)) {
+            throw new InvalidCallWebhook('signed with another api key');
+        }
+
+        $expected = base64_encode(hash('sha256', $body, true));
+        if (! is_string($claims->sha256 ?? null) || ! hash_equals($expected, $claims->sha256)) {
+            throw new InvalidCallWebhook('body does not match the signature');
+        }
+
+        $data = json_decode($body, true);
+        if (! is_array($data) || ! is_string($data['event'] ?? null)) {
+            throw new InvalidCallWebhook('unreadable body');
+        }
+
+        $room = $data['room']['name'] ?? null;
+        $identity = $data['participant']['identity'] ?? null;
+        // Protobuf JSON writes 64-bit numbers as strings.
+        $createdAt = $data['createdAt'] ?? null;
+
+        return new CallWebhookEvent(
+            type: match ($data['event']) {
+                'participant_joined' => CallWebhookEvent::PARTICIPANT_JOINED,
+                'participant_left' => CallWebhookEvent::PARTICIPANT_LEFT,
+                'room_finished' => CallWebhookEvent::ROOM_FINISHED,
+                default => CallWebhookEvent::OTHER,
+            },
+            room: is_string($room) && $room !== '' ? $room : null,
+            identity: is_string($identity) && $identity !== '' ? $identity : null,
+            occurredAt: is_numeric($createdAt) && (int) $createdAt > 0 ? Carbon::createFromTimestamp((int) $createdAt) : null,
+            id: is_string($data['id'] ?? null) ? $data['id'] : null,
+        );
+    }
+
+    private function verify(string $jwt): object
+    {
+        $leeway = JWT::$leeway;
+        JWT::$leeway = self::CLOCK_SKEW_SECONDS;
+
+        try {
+            // Checks the HS256 signature and the exp / nbf claims.
+            return JWT::decode($jwt, new Key($this->apiSecret, 'HS256'));
+        } catch (Throwable $e) {
+            throw new InvalidCallWebhook('bad signature: '.class_basename($e));
+        } finally {
+            JWT::$leeway = $leeway;
+        }
+    }
+}
