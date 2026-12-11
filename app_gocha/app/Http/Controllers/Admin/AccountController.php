@@ -12,6 +12,8 @@ use Illuminate\View\View;
 /** The signed-in admin's own password and recovery codes. */
 class AccountController extends AdminController
 {
+    public const SIGNED_OUT = 'You were signed out after too many wrong entries. Sign in again.';
+
     public function __construct(
         private readonly AdminAuthService $auth,
         private readonly AdminAudit $audit,
@@ -33,10 +35,13 @@ class AccountController extends AdminController
         ]);
 
         if (! Hash::check($data['current_password'], (string) $account->password)) {
-            $this->audit->record('account.password_change_refused', $account, null, ['reason' => 'wrong_current_password']);
+            if ($this->auth->registerReauthFailure($request, $account, 'account.password_change_refused', 'wrong_current_password')) {
+                return $this->signedOut();
+            }
 
             return redirect()->route('admin.account')->withErrors(['current_password' => 'The current password is not right.']);
         }
+        $this->auth->clearReauthFailures($request);
 
         $account->forceFill(['password' => $data['password'], 'password_changed_at' => now()])->save();
 
@@ -57,10 +62,13 @@ class AccountController extends AdminController
         $data = $request->validate(['code' => ['required', 'string', 'max:16']]);
 
         if (! $this->auth->verifyTotp($account, $data['code'])) {
-            $this->audit->record('account.recovery_codes_refused', $account, null, ['reason' => 'wrong_code']);
+            if ($this->auth->registerReauthFailure($request, $account, 'account.recovery_codes_refused', 'wrong_code')) {
+                return $this->signedOut();
+            }
 
             return redirect()->route('admin.account')->withErrors(['code' => 'That code did not work. Wait for the next code and try again.']);
         }
+        $this->auth->clearReauthFailures($request);
 
         $before = $account->recoveryCodesLeft();
         $codes = $this->auth->generateRecoveryCodes($account);
@@ -68,5 +76,11 @@ class AccountController extends AdminController
         $this->audit->record('account.recovery_codes_regenerated', $account, ['codes_left' => $before], ['codes_left' => count($codes)]);
 
         return view('admin.auth.recovery-codes', ['codes' => $codes]);
+    }
+
+    /** Too many wrong entries in this session: it was signed out (AdminAuthService::registerReauthFailure). */
+    private function signedOut(): RedirectResponse
+    {
+        return redirect()->route('admin.login')->withErrors(['email' => self::SIGNED_OUT]);
     }
 }

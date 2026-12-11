@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Admin\AdminAuthService;
 use App\Services\Auth\OtpResendCooldown;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Foundation\Support\Providers\RouteServiceProvider as ServiceProvider;
@@ -129,9 +130,26 @@ class RouteServiceProvider extends ServiceProvider
             ];
         });
 
+        // Per address and per account that passed the password step, so
+        // several addresses cannot share one account's code guesses.
         RateLimiter::for('admin-2fa', function (Request $request) {
-            return Limit::perMinute((int) config('admin.login.two_factor_per_minute', 10))
-                ->by('admin-2fa:'.$request->ip());
+            $pending = $request->hasSession() ? $request->session()->get(AdminAuthService::PENDING) : null;
+            $accountId = is_array($pending) ? (string) ($pending['id'] ?? '') : '';
+
+            return [
+                Limit::perMinute((int) config('admin.login.two_factor_per_minute', 10))
+                    ->by('admin-2fa:ip:'.$request->ip()),
+                Limit::perMinute((int) config('admin.login.two_factor_per_account_per_minute', 10))
+                    ->by('admin-2fa:account:'.($accountId !== '' ? $accountId : 'none:'.$request->ip())),
+            ];
+        });
+
+        // Current password / code checks of a signed-in admin (account page).
+        RateLimiter::for('admin-reauth', function (Request $request) {
+            $id = $request->user('admin')?->getAuthIdentifier();
+
+            return Limit::perMinute((int) config('admin.reauth.per_minute', 5))
+                ->by('admin-reauth:'.($id !== null ? 'account:'.$id : 'ip:'.$request->ip()));
         });
 
         $this->routes(function () {

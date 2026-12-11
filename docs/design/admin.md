@@ -89,7 +89,10 @@ POST /admin/logout
 
 - **Password step.** The password is checked against `admin_accounts.password`, never
   against `users.password`. One message for every failure (unknown email, wrong password,
-  disabled, locked). An unknown email costs the same hashing time as a real one.
+  disabled, locked). Every path costs exactly one `Hash::check`: unknown, disabled and
+  locked emails are checked against `AdminAuthService::DUMMY_HASH`, a constant bcrypt
+  hash at cost 12 (the `BCRYPT_ROUNDS` default; replace the constant if that changes).
+  Nothing calls `Hash::make` per request. A correct password writes `auth.password_ok`.
 - **Pending state.** A correct password signs nobody in. The session only holds
   `admin.pending` (account, time, `auth_version`) for 10 minutes. Only the two-factor
   pages accept it.
@@ -98,6 +101,13 @@ POST /admin/logout
 - **Setup at first sign-in.** An account without a confirmed authenticator gets the setup
   page: a key to type into the app, or a link that opens the app on a phone. There is no
   QR code, because that needs a package or a script and the admin has neither.
+  - The key is made for this pending session and kept only there
+    (`admin.totp_candidate`, encrypted with `APP_KEY`). A new password step starts a new
+    session and so a new key.
+  - The account gets the key only when a code from it is confirmed
+    (`AdminAuthService::confirmEnrolment`, under the row lock). An account that already
+    has a confirmed key is refused, so a second pending session cannot replace it.
+    Before confirmation nothing is written to the account.
 - **Recovery codes.** 8 codes, 50 random bits each, shown once in the response that
   creates them, stored only as hashes. Using one removes it. New codes can be made on the
   account page (needs a current code).
@@ -105,8 +115,18 @@ POST /admin/logout
   account for 15 minutes (`ADMIN_LOGIN_MAX_ATTEMPTS`, `ADMIN_LOGIN_LOCKOUT_MINUTES`). The
   count resets only after a complete sign-in, so a known password does not buy more code
   guesses.
+  - Every check runs in `AdminAuthService::attempt()`: one transaction with a row lock on
+    the account reads the lock state, checks the secret and counts a failure. Parallel
+    guesses wait for each other, so no more than 5 are ever checked
+    (`AdminLockoutConcurrencyTest`, 12 processes at once, MySQL/MariaDB only).
 - **Rate limits** (on top): sign-in 10 a minute per IP and 5 a minute per email; the code
-  step 10 a minute per IP. Answer: 429.
+  step 10 a minute per IP and 10 a minute per account that passed the password step
+  (`two_factor_per_account_per_minute`). Answer: 429.
+- **Re-checks on the account page.** The current password (password change) and a current
+  code (new recovery codes) are limited to 5 a minute per account (`admin-reauth`). Wrong
+  entries are counted in the session; the 3rd signs the session out
+  (`admin.reauth.max_failures`, audit `account.reauth_locked`). A right entry resets the
+  count.
 - **Signed in.** After the second step the `admin` guard logs the account in, the session
   gets a new id and the mark `admin.2fa` (account, time, `auth_version`).
 
@@ -214,16 +234,20 @@ foreign keys and no `updated_at`.
 - **Writing.** `AdminAudit::record($action, $target, $before, $after)`. `$target` is a
   model or `[type, id]`.
 - **No secrets.** `before` and `after` pass through `AdminAudit::sanitize()`: keys that
-  look like a password, secret, token, code, key, cookie or card number become
-  `[redacted]`; strings are cut at 300 characters; depth and size are limited. Pass only
-  the fields that changed, never a whole model.
+  name a password, secret, token, code, key, cookie or card number become `[redacted]`.
+  The key is split into words (snake, kebab, camel case) and matched whole
+  (`AdminAudit::isSecretKey`): `new_password`, `totpSecret`, `X-Api-Key`,
+  `recovery_codes`, `verificationCode` are redacted; `passport`, `footprint`,
+  `currency_code`, `codes_left` are not. Strings are cut at 300 characters; depth and
+  size are limited. Pass only the fields that changed, never a whole model.
 - **Every changing request leaves a row.** `AuditAdminMutations` runs on all panel routes.
   If a request other than GET/HEAD/OPTIONS finishes and the page wrote no row, it writes
   `request:<route name>` with the method, status and the first route parameter as target.
   This is a safety net. Pages still write their own row, because only the page knows the
   before and after.
-- **Also recorded:** sign-in, failed sign-in step, lockout, refused sign-in (locked or
-  disabled), 2FA setup, recovery code use, sign-out, password change, new recovery codes,
+- **Also recorded:** accepted password step (`auth.password_ok`), sign-in, failed sign-in
+  step, lockout, refused sign-in (locked or disabled), 2FA setup, wrong re-checks on the
+  account page and the sign-out they cause, recovery code use, sign-out, password change, new recovery codes,
   refused permission, and the artisan commands (actor `artisan`, with the OS user).
   Failed sign-ins for an email with no admin account are not recorded (anyone could fill
   the table); the rate limit covers them.
@@ -341,11 +365,17 @@ Checks that run on every new route without extra work: sign-in and 2FA required,
 
 ## 8. Tests
 
-`tests/Feature/Admin/` (42 tests): the sign-in flow, setup, single use of codes and
+`tests/Feature/Admin/` (51 tests): the sign-in flow, setup, single use of codes and
 recovery codes, lockout, rate limits, timeouts, refusal of non-admins and disabled
 accounts, CSRF on every changing route, cookie attributes, separation from the app session
 and the review login, session clean-up that leaves app sessions alone, the role map and refusals, the unchanged API gate, audit rows,
-secrets removed, append-only at both layers, the viewer and the commands.
+secrets removed, append-only at both layers, the viewer and the commands. Added after the
+PR #99 review (`AdminAuthHardeningTest`, `AdminLockoutConcurrencyTest`): two pending
+sessions get different setup keys and nothing is stored before confirmation; the
+password step is audited; one `Hash::check` and no `Hash::make` for unknown, disabled and
+locked emails; the check runs on the locked fresh row; parallel wrong passwords check no
+more than the limit; the code step limit per account; re-checks throttled and signing the
+session out; whole-word redaction.
 
 Mutation check (each change below was made in the code and the suite failed, then the
 change was undone): 2FA middleware passes everything, removed from the group, account id
@@ -357,7 +387,12 @@ failure count; idle or absolute timeout off; audit model or triggers removed; se
 redacted; `XSRF-TOKEN` cookie added; cookie not strict or path `/`; session bindings not
 restored; admin sessions stored in the app's folder; accepted password still valid after
 the account was disabled, locked or changed; guard login at the password step; API
-`EnsureAdmin` weakened. One change survives by design: the code-replay check exists twice
+`EnsureAdmin` weakened. After the PR #99 review: setup key written when the page is shown,
+written before the code is checked, one key shared by every session, a confirmed key
+replaceable (each fails a test); `Hash::make` per request for an unknown email; row lock
+removed from `attempt()` (the concurrency test sees 12 checked guesses instead of 5);
+re-check sign-out removed; re-check throttle removed; substring redaction; 2FA limiter
+keyed by IP only. One change survives by design: the code-replay check exists twice
 (in memory and as an atomic database update) and removing only the in-memory one changes
 nothing.
 

@@ -26,8 +26,16 @@ vhost that `scripts/server/provision-staging.sh` writes. On the server, add it b
 `/sanctum` blocks:
 
 ```nginx
-    # Web admin: server-rendered by Laravel, not the SPA.
-    location ^~ /admin {
+    # Web admin: server-rendered by Laravel, not the SPA. Only /admin and /admin/...
+    location = /admin {
+        try_files $uri /index.php?$query_string;
+    }
+
+    location ^~ /admin/ {
+        # `^~` skips the server's regex blocks, so the dotfile deny is repeated here.
+        location ~ /\. {
+            deny all;
+        }
         try_files $uri $uri/ /index.php?$query_string;
     }
 ```
@@ -38,14 +46,15 @@ cp /etc/nginx/sites-available/app.gocha.ai /root/app.gocha.ai.before-admin   # b
 nginx -t && systemctl reload nginx
 ```
 
-- It is the same form as the `/api` block. Rydit's vhosts are not touched.
+- `location = /admin` plus `location ^~ /admin/` match only `/admin` and `/admin/...`, not
+  `/administrator` or `/admin.php`. Rydit's vhosts are not touched.
 - The admin has no CSS, JS or image files (styles are inline), so no asset rule is needed
   and nothing is copied into `public/`.
 - The web app has no `/admin` screen, so no app route is hidden by this.
 - Roll back: restore the backup, `nginx -t`, reload. `/admin` then shows the app shell again.
 
 Optional hardening, owner's choice: limit `/admin` to office or VPN addresses by adding
-`allow <address>; deny all;` lines inside that block.
+`allow <address>; deny all;` lines inside both blocks.
 
 ## 3. First admin and day-to-day commands
 
@@ -167,3 +176,5 @@ Notes:
 | An admin account may be compromised | `gocha:admin-disable {email}` (signs out at once), then read `/admin/audit` filtered by that email |
 | Turn the whole admin off | `ADMIN_PANEL_ENABLED=false`, `php artisan config:cache` |
 | "Codes never work" | Check the server time (`timedatectl`) and the phone's time |
+| Signed out on the account page | 3 wrong current passwords or codes in one session sign it out (audit `account.reauth_locked`). Sign in again |
+| Setup key changed after signing in again | Expected: each password step makes a new key until a code confirms one. Use the key on the current page |

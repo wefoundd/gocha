@@ -31,8 +31,10 @@ Route::middleware('admin.panel')->group(function () {
 
     Route::middleware('admin.can:'.P::ACCOUNT_SELF)->group(function () {
         Route::get('account', [AccountController::class, 'show'])->name('account');
-        Route::post('account/password', [AccountController::class, 'updatePassword'])->name('account.password');
-        Route::post('account/recovery-codes', [AccountController::class, 'regenerateRecoveryCodes'])->name('account.recovery-codes');
+        // Re-checks of the current password / code: throttled, and the session is
+        // signed out after admin.reauth.max_failures wrong entries.
+        Route::post('account/password', [AccountController::class, 'updatePassword'])->middleware('throttle:admin-reauth')->name('account.password');
+        Route::post('account/recovery-codes', [AccountController::class, 'regenerateRecoveryCodes'])->middleware('throttle:admin-reauth')->name('account.recovery-codes');
     });
 
     Route::get('audit', [AuditLogController::class, 'index'])->middleware('admin.can:'.P::AUDIT_VIEW)->name('audit');

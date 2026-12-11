@@ -43,9 +43,18 @@ server {
     }
 
     # Web admin (3-16, docs/ops/admin.md): /admin is server-rendered by Laravel, not the SPA.
-    # Without this block /admin falls through to `location /` and shows the app shell.
-    # Same form as /api above. The admin has no asset files (styles are inline).
-    location ^~ /admin {
+    # Without these blocks /admin falls through to `location /` and shows the app shell.
+    # Only /admin and /admin/... match (not /administrator or /admin.php). The admin has
+    # no asset files (styles are inline). `^~` skips the regex blocks below, so the
+    # dotfile deny is repeated inside.
+    location = /admin {
+        try_files $uri /index.php?$query_string;
+    }
+
+    location ^~ /admin/ {
+        location ~ /\. {
+            deny all;
+        }
         try_files $uri $uri/ /index.php?$query_string;
     }
 

@@ -4,6 +4,7 @@ namespace Tests\Feature\Admin;
 
 use App\Admin\AdminAuthService;
 use App\Admin\AdminSessionManager;
+use App\Admin\Totp;
 use App\Http\Middleware\Admin\AuthenticateAdmin;
 use App\Http\Middleware\Admin\EnsureAdminTwoFactor;
 use App\Models\AdminAccount;
@@ -14,6 +15,7 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Testing\TestResponse;
 use Tests\Support\ActsAsAdmin;
 use Tests\TestCase;
 
@@ -27,6 +29,14 @@ class AdminAuthTest extends TestCase
             'email' => $account->email,
             'password' => $password ?? self::ADMIN_PASSWORD,
         ]);
+    }
+
+    /** The authenticator key the setup page shows (from its otpauth:// link). */
+    private function setupKey(TestResponse $page): string
+    {
+        $this->assertSame(1, preg_match('/[?&]secret=([A-Z2-7]+)/', (string) $page->getContent(), $match), 'No setup key on the page.');
+
+        return $match[1];
     }
 
     /** @return list<\Illuminate\Routing\Route> every signed-in admin page */
@@ -54,20 +64,27 @@ class AdminAuthTest extends TestCase
         $this->adminGet('/admin')->assertRedirect('/admin/login');
         $this->passwordStep($account)->assertRedirect('/admin/two-factor');
 
-        $this->adminGet('/admin/two-factor')->assertOk()->assertSee('Set up two-step sign-in');
-        $secret = (string) $account->refresh()->totp_secret;
+        $secret = $this->setupKey($this->adminGet('/admin/two-factor')->assertOk()->assertSee('Set up two-step sign-in'));
         $this->assertNotSame('', $secret);
+
+        // Until a code confirms it, the key is only in this session, encrypted.
+        $account->refresh();
+        $this->assertNull($account->totp_secret);
         $this->assertNull($account->totp_confirmed_at);
+        $this->assertStringNotContainsString($secret, json_encode($this->adminSession()->get(AdminAuthService::TOTP_CANDIDATE)));
+        // Reloading the page in the same session shows the same key.
+        $this->assertSame($secret, $this->setupKey($this->adminGet('/admin/two-factor')));
 
-        // The stored secret is encrypted, not the plain key.
-        $this->assertStringNotContainsString($secret, (string) $account->getRawOriginal('totp_secret'));
-
-        $response = $this->adminPost('/admin/two-factor/setup', ['code' => $this->totpCode($account)])
+        $response = $this->adminPost('/admin/two-factor/setup', ['code' => Totp::codeAt($secret, Totp::currentStep(now()->getTimestamp()))])
             ->assertOk()
             ->assertSee('Save your recovery codes');
 
         $account->refresh();
         $this->assertNotNull($account->totp_confirmed_at);
+        $this->assertSame($secret, $account->totp_secret);
+        // The stored key is encrypted, not the plain key.
+        $this->assertStringNotContainsString($secret, (string) $account->getRawOriginal('totp_secret'));
+        $this->assertNull($this->adminSession()->get(AdminAuthService::TOTP_CANDIDATE));
         $this->assertCount(8, $account->recovery_codes);
 
         // Recovery codes are stored hashed: the page shows codes the database does not hold.

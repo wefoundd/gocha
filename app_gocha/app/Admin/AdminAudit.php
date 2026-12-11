@@ -21,8 +21,27 @@ class AdminAudit
 
     private const REDACTED = '[redacted]';
 
-    /** Keys whose values never reach the log. */
-    private const SECRET_KEY = '/pass(word|phrase)?|secret|token|recovery|totp|otp|^codes?$|api[_-]?key|private[_-]?key|authorization|cookie|signature|card[_-]?number|cvc|cvv|iban/i';
+    /**
+     * Keys whose values never reach the log, matched on whole words of the key
+     * (snake_case, kebab-case, camelCase and dots are split): `new_password`,
+     * `totpSecret`, `X-Api-Key` and `recovery_codes` are redacted; `passport`,
+     * `footprint` and `currency_code` are not.
+     */
+    private const SECRET_WORDS = [
+        'password', 'passwords', 'passwd', 'passphrase', 'pass', 'pwd',
+        'secret', 'secrets', 'token', 'tokens', 'otp', 'totp', 'mfa', 'recovery',
+        'cookie', 'cookies', 'authorization', 'signature', 'apikey',
+        'cardnumber', 'cvc', 'cvv', 'iban', 'pin',
+    ];
+
+    /** `key` / `keys` alone or after one of these (api_key, private-key, accessKey). */
+    private const KEY_PREFIXES = ['api', 'private', 'access', 'secret', 'signing', 'encryption', 'app', 'webhook'];
+
+    /** `code` / `codes` alone, or after one of these (verification_code, backupCodes); not currency_code. */
+    private const CODE_PREFIXES = ['verification', 'auth', 'login', 'security', 'backup', 'reset', 'confirmation', 'access', 'sms', 'email', 'factor', 'one', 'time'];
+
+    /** `number` only after `card`. */
+    private const NUMBER_PREFIXES = ['card'];
 
     private const MAX_STRING = 300;
 
@@ -91,7 +110,7 @@ class AdminAudit
                 break;
             }
 
-            if (is_string($key) && preg_match(self::SECRET_KEY, $key)) {
+            if (is_string($key) && self::isSecretKey($key)) {
                 $clean[$key] = self::REDACTED;
 
                 continue;
@@ -117,6 +136,38 @@ class AdminAudit
         }
 
         return $clean;
+    }
+
+    /** True when a key names a secret (whole words only, see SECRET_WORDS). */
+    public static function isSecretKey(string $key): bool
+    {
+        $spaced = (string) preg_replace('/([a-z0-9])([A-Z])/', '$1 $2', $key);
+        $words = preg_split('/[^a-z0-9]+/', strtolower($spaced), -1, PREG_SPLIT_NO_EMPTY) ?: [];
+
+        foreach ($words as $index => $word) {
+            if (in_array($word, self::SECRET_WORDS, true)) {
+                return true;
+            }
+
+            $previous = $words[$index - 1] ?? null;
+            $prefixes = match ($word) {
+                'key', 'keys' => self::KEY_PREFIXES,
+                'code', 'codes' => self::CODE_PREFIXES,
+                'number' => self::NUMBER_PREFIXES,
+                default => null,
+            };
+            if ($prefixes === null) {
+                continue;
+            }
+            if (count($words) === 1 && $word !== 'number') {
+                return true;
+            }
+            if ($previous !== null && in_array($previous, $prefixes, true)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** @return array{0: ?string, 1: ?string} */

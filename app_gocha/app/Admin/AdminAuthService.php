@@ -3,9 +3,12 @@
 namespace App\Admin;
 
 use App\Models\AdminAccount;
+use Closure;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Contracts\Session\Session;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -16,6 +19,10 @@ use Illuminate\Support\Str;
  *
  * Session keys (all in the admin session, never the app's):
  *   admin.pending    {id, at, av}  password accepted, 2FA still to do
+ *   admin.totp_candidate {id, secret}  first sign-in only: the authenticator key
+ *                    being set up (encrypted). Written to the account only
+ *                    when a code from it is confirmed.
+ *   admin.reauth_failures  wrong current password / code on the account page
  *   admin.2fa        {id, at, av}  2FA done for this account
  *   admin.started_at / admin.last_seen  for the absolute and idle timeouts
  */
@@ -28,6 +35,28 @@ class AdminAuthService
     public const STARTED_AT = 'admin.started_at';
 
     public const LAST_SEEN = 'admin.last_seen';
+
+    public const TOTP_CANDIDATE = 'admin.totp_candidate';
+
+    public const REAUTH_FAILURES = 'admin.reauth_failures';
+
+    /** attempt() results. */
+    public const OK = 'ok';
+
+    public const FAILED = 'failed';
+
+    /** Locked or disabled: before the check, or by this failure. */
+    public const LOCKED = 'locked';
+
+    /**
+     * A bcrypt hash of 32 random bytes that were thrown away, at the production cost
+     * (config/hashing.php: BCRYPT_ROUNDS, default 12). Checked for unknown,
+     * disabled and locked emails so every refusal costs one Hash::check, the
+     * same as a real wrong password; the result is never used. Precomputed:
+     * a Hash::make per request would cost twice as much and give it away.
+     * If BCRYPT_ROUNDS changes, replace it with Hash::make(Str::random(40)) at the new cost.
+     */
+    public const DUMMY_HASH = '$2y$12$YKDSOK2n1JDIzDVhiFmjP.QH8FF2CFpnco8sREN2nu6hlECj8otYW';
 
     public function __construct(private readonly AdminAudit $audit) {}
 
@@ -48,40 +77,56 @@ class AdminAuthService
         $account = $this->findByEmail($email);
 
         if (! $account) {
-            // Same work as a real check, so timing does not reveal who is an admin.
-            Hash::check($password, $this->dummyHash());
+            // One Hash::check on every path, so timing does not reveal who is an admin.
+            Hash::check($password, self::DUMMY_HASH);
 
             return null;
         }
 
-        if (! $account->isActive() || $account->isLocked()) {
-            Hash::check($password, $this->dummyHash());
-            $this->audit->record('auth.login_refused', $account, null, [
-                'reason' => $account->isActive() ? 'locked' : 'disabled',
-            ], $account);
+        $result = $this->attempt(
+            $account,
+            'password',
+            fn (AdminAccount $row) => Hash::check($password, (string) $row->password),
+            fn () => Hash::check($password, self::DUMMY_HASH),
+        );
 
+        if ($result !== self::OK) {
             return null;
         }
 
-        if (! Hash::check($password, (string) $account->password)) {
-            $this->registerFailure($account, 'password');
-
-            return null;
-        }
+        $this->audit->record('auth.password_ok', $account, null, null, $account);
 
         return $account;
     }
 
-    /** Counts a wrong password or code and locks the account at the limit. */
-    public function registerFailure(AdminAccount $account, string $step): void
+    /**
+     * One secret check (password, code or recovery code) under a row lock on
+     * the account, so the lock state is read, the secret checked and a
+     * failure counted as one step: parallel guesses queue up and see the
+     * count of the ones before them. $account is refreshed afterwards.
+     *
+     * @param  Closure(AdminAccount): bool  $check  gets the locked, fresh row
+     * @param  (Closure(): mixed)|null  $whenRefused  runs instead of $check on a locked or disabled account
+     * @return string self::OK, self::FAILED or self::LOCKED
+     */
+    public function attempt(AdminAccount $account, string $step, Closure $check, ?Closure $whenRefused = null): string
     {
         $max = max(1, (int) config('admin.login.max_attempts', 5));
         $minutes = max(1, (int) config('admin.login.lockout_minutes', 15));
 
-        $locked = DB::transaction(function () use ($account, $max, $minutes): bool {
+        [$result, $refused] = DB::transaction(function () use ($account, $check, $whenRefused, $max, $minutes): array {
             $row = AdminAccount::query()->whereKey($account->getKey())->lockForUpdate()->first();
-            if (! $row) {
-                return false;
+
+            if (! $row || ! $row->isActive() || $row->isLocked()) {
+                if ($whenRefused) {
+                    $whenRefused();
+                }
+
+                return [self::LOCKED, $row ? ($row->isActive() ? 'locked' : 'disabled') : 'gone'];
+            }
+
+            if ($check($row)) {
+                return [self::OK, null];
             }
 
             $attempts = $row->failed_attempts + 1;
@@ -92,18 +137,28 @@ class AdminAuthService
                 'locked_until' => $lock ? now()->addMinutes($minutes) : $row->locked_until,
             ])->save();
 
-            return $lock;
+            return [$lock ? self::LOCKED : self::FAILED, null];
         });
+
+        if ($refused === 'gone') {
+            return $result;
+        }
 
         $account->refresh();
 
-        $this->audit->record('auth.login_failed', $account, null, ['step' => $step], $account);
+        if ($refused !== null) {
+            $this->audit->record('auth.login_refused', $account, null, ['reason' => $refused, 'step' => $step], $account);
+        } elseif ($result !== self::OK) {
+            $this->audit->record('auth.login_failed', $account, null, ['step' => $step], $account);
 
-        if ($locked) {
-            $this->audit->record('auth.locked', $account, null, [
-                'locked_until' => $account->locked_until,
-            ], $account);
+            if ($result === self::LOCKED) {
+                $this->audit->record('auth.locked', $account, null, [
+                    'locked_until' => $account->locked_until,
+                ], $account);
+            }
         }
+
+        return $result;
     }
 
     public function beginPending(Request $request, AdminAccount $account): void
@@ -143,12 +198,67 @@ class AdminAuthService
     }
 
     /**
-     * Checks a TOTP code. A code (time step) is accepted once: the step is
-     * stored and only a later one passes.
+     * The authenticator key being set up in this pending session. Kept only
+     * in the session (encrypted), created on first use, so every pending
+     * session gets its own and nothing is stored on the account before a
+     * code confirms it ({@see self::confirmEnrolment()}).
      */
-    public function verifyTotp(AdminAccount $account, string $code, ?string $secret = null): bool
+    public function enrolmentSecret(Request $request, AdminAccount $account, bool $create = true): ?string
     {
-        $secret ??= (string) $account->totp_secret;
+        $session = $request->session();
+        $candidate = $session->get(self::TOTP_CANDIDATE);
+
+        if (is_array($candidate) && (int) ($candidate['id'] ?? 0) === (int) $account->getKey() && is_string($candidate['secret'] ?? null)) {
+            try {
+                return Crypt::decryptString($candidate['secret']);
+            } catch (DecryptException) {
+                // Fall through: a new key.
+            }
+        }
+
+        if (! $create) {
+            return null;
+        }
+
+        $secret = Totp::generateSecret();
+        $session->put(self::TOTP_CANDIDATE, ['id' => $account->getKey(), 'secret' => Crypt::encryptString($secret)]);
+
+        return $secret;
+    }
+
+    /**
+     * First sign-in: stores the key and marks it confirmed, only when the
+     * code comes from that key. Call inside attempt() (row locked); refuses
+     * an account that already has a confirmed authenticator, so a second
+     * pending session cannot replace it.
+     */
+    public function confirmEnrolment(AdminAccount $row, string $secret, string $code): bool
+    {
+        if ($row->hasTwoFactor()) {
+            return false;
+        }
+
+        $step = Totp::verify($secret, $code, (int) config('admin.two_factor.window', 1), null, now()->getTimestamp());
+        if ($step === null) {
+            return false;
+        }
+
+        $row->forceFill([
+            'totp_secret' => $secret,
+            'totp_confirmed_at' => now(),
+            'totp_last_step' => $step,
+        ])->save();
+
+        return true;
+    }
+
+    /**
+     * Checks a TOTP code against the account's confirmed key. A code (time
+     * step) is accepted once: the step is stored and only a later one passes.
+     */
+    public function verifyTotp(AdminAccount $account, string $code): bool
+    {
+        $secret = (string) $account->totp_secret;
 
         $step = Totp::verify(
             $secret,
@@ -240,7 +350,7 @@ class AdminAuthService
     public function completeLogin(Request $request, AdminAccount $account, string $method): void
     {
         $session = $request->session();
-        $session->forget(self::PENDING);
+        $session->forget([self::PENDING, self::TOTP_CANDIDATE, self::REAUTH_FAILURES]);
 
         Auth::guard('admin')->login($account);
         // login() gives the session a new id, so a pre-login id is useless afterwards.
@@ -285,10 +395,32 @@ class AdminAuthService
         $account->forceFill(['auth_version' => $account->auth_version + 1])->save();
     }
 
-    private function dummyHash(): string
+    /**
+     * A wrong current password or code on the account page of a signed-in
+     * session. Counted in the session; at the limit the session is signed
+     * out. Returns true when it was.
+     */
+    public function registerReauthFailure(Request $request, AdminAccount $account, string $action, string $reason): bool
     {
-        static $hash = null;
+        $max = max(1, (int) config('admin.reauth.max_failures', 3));
+        $failures = (int) $request->session()->get(self::REAUTH_FAILURES, 0) + 1;
 
-        return $hash ??= Hash::make(Str::random(40));
+        $this->audit->record($action, $account, null, ['reason' => $reason, 'failures' => $failures], $account);
+
+        if ($failures < $max) {
+            $request->session()->put(self::REAUTH_FAILURES, $failures);
+
+            return false;
+        }
+
+        $this->audit->record('account.reauth_locked', $account, null, ['reason' => $reason, 'failures' => $failures], $account);
+        $this->logout($request);
+
+        return true;
+    }
+
+    public function clearReauthFailures(Request $request): void
+    {
+        $request->session()->forget(self::REAUTH_FAILURES);
     }
 }

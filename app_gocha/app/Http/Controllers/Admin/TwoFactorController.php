@@ -34,12 +34,9 @@ class TwoFactorController extends Controller
             return view('admin.auth.two-factor');
         }
 
-        // Not confirmed yet: keep one secret until a code proves the app has it.
-        if (empty($account->totp_secret)) {
-            $account->forceFill(['totp_secret' => Totp::generateSecret(), 'totp_last_step' => null])->save();
-        }
-
-        $secret = (string) $account->totp_secret;
+        // Not confirmed yet: a new key for this pending session, kept in the
+        // session only. The account gets it when a code from it is confirmed.
+        $secret = (string) $this->auth->enrolmentSecret($request, $account);
 
         return view('admin.auth.two-factor-setup', [
             'secret' => trim(chunk_split($secret, 4, ' ')),
@@ -55,17 +52,22 @@ class TwoFactorController extends Controller
             return redirect()->route('admin.login');
         }
 
-        if ($account->hasTwoFactor() || empty($account->totp_secret)) {
+        $secret = $account->hasTwoFactor() ? null : $this->auth->enrolmentSecret($request, $account, create: false);
+        if ($secret === null) {
             return redirect()->route('admin.two-factor');
         }
 
         $data = $request->validate(['code' => ['required', 'string', 'max:16']]);
 
-        if (! $this->auth->verifyTotp($account, $data['code'])) {
-            return $this->failed($request, $account, 'totp_setup');
+        $result = $this->auth->attempt(
+            $account,
+            'totp_setup',
+            fn (AdminAccount $row) => $this->auth->confirmEnrolment($row, $secret, $data['code']),
+        );
+        if ($result !== AdminAuthService::OK) {
+            return $this->failed($request, $result);
         }
 
-        $account->forceFill(['totp_confirmed_at' => now()])->save();
         $codes = $this->auth->generateRecoveryCodes($account);
         $this->audit->record('auth.2fa_enrolled', $account, null, ['recovery_codes' => count($codes)], $account);
 
@@ -92,14 +94,17 @@ class TwoFactorController extends Controller
         ]);
 
         if (! empty($data['code'])) {
-            if (! $this->auth->verifyTotp($account, $data['code'])) {
-                return $this->failed($request, $account, 'totp');
+            $result = $this->auth->attempt($account, 'totp', fn (AdminAccount $row) => $this->auth->verifyTotp($row, $data['code']));
+            if ($result !== AdminAuthService::OK) {
+                return $this->failed($request, $result);
             }
 
             $this->auth->completeLogin($request, $account, 'totp');
         } else {
-            if (! $this->auth->useRecoveryCode($account, (string) $data['recovery_code'])) {
-                return $this->failed($request, $account, 'recovery_code');
+            $code = (string) $data['recovery_code'];
+            $result = $this->auth->attempt($account, 'recovery_code', fn (AdminAccount $row) => $this->auth->useRecoveryCode($row, $code));
+            if ($result !== AdminAuthService::OK) {
+                return $this->failed($request, $result);
             }
 
             $this->audit->record('auth.recovery_code_used', $account, null, [
@@ -111,11 +116,10 @@ class TwoFactorController extends Controller
         return redirect()->route('admin.dashboard');
     }
 
-    private function failed(Request $request, AdminAccount $account, string $step): RedirectResponse
+    /** After AdminAuthService::attempt() counted the failure (or refused a locked account). */
+    private function failed(Request $request, string $result): RedirectResponse
     {
-        $this->auth->registerFailure($account, $step);
-
-        if ($account->isLocked()) {
+        if ($result === AdminAuthService::LOCKED) {
             $request->session()->invalidate();
 
             return redirect()->route('admin.login')->withErrors(['email' => LoginController::FAILED]);

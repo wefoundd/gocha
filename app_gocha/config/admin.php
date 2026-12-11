@@ -35,6 +35,15 @@ return [
         'per_ip_per_minute' => 10,
         'per_email_per_minute' => 5,
         'two_factor_per_minute' => 10,
+        // Code step, per account that passed the password step (any address).
+        'two_factor_per_account_per_minute' => 10,
+    ],
+
+    // Current password / code asked again inside a signed-in session (account page).
+    'reauth' => [
+        // Wrong entries in one session before it is signed out.
+        'max_failures' => 3,
+        'per_minute' => 5,
     ],
 
     'password' => [

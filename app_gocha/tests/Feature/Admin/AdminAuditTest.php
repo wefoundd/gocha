@@ -105,7 +105,7 @@ class AdminAuditTest extends TestCase
         $this->adminPost('/admin/logout');
 
         $this->assertSame(
-            ['auth.login_failed', 'auth.login', 'auth.logout'],
+            ['auth.login_failed', 'auth.password_ok', 'auth.login', 'auth.logout'],
             AdminAuditLog::query()->orderBy('id')->pluck('action')->all(),
         );
         $this->assertSame(['step' => 'password'], AdminAuditLog::query()->orderBy('id')->first()->after);
@@ -131,6 +131,14 @@ class AdminAuditTest extends TestCase
             'remember_token' => 'tok',
             'Authorization' => 'Bearer abc',
             'nested' => ['access_token' => 'abc', 'city' => 'Lahore', 'deep' => ['deeper' => ['deepest' => 1]]],
+            // Whole words only: these are not secrets.
+            'passport_number' => 'AB123',
+            'footprint' => 'small',
+            'codes_left' => 7,
+            // ...and these are, in any spelling.
+            'X-Api-Key' => 'xk_abc',
+            'totpSecret' => 'JBSWY3DPEHPK3PXQ',
+            'verificationCode' => '654321',
             'long' => str_repeat('x', 1000),
             'when' => now(),
             'object' => new \stdClass,
@@ -139,7 +147,10 @@ class AdminAuditTest extends TestCase
         $this->assertSame('Cafe Uno', $clean['name']);
         $this->assertSame(250, $clean['fee_bps']);
         $this->assertSame('USD', $clean['currency_code']);
-        foreach (['password', 'new_password_confirmation', 'totp_secret', 'recovery_codes', 'code', 'api_key', 'stripe_webhook_secret', 'remember_token', 'Authorization'] as $key) {
+        $this->assertSame('AB123', $clean['passport_number']);
+        $this->assertSame('small', $clean['footprint']);
+        $this->assertSame(7, $clean['codes_left']);
+        foreach (['password', 'new_password_confirmation', 'totp_secret', 'recovery_codes', 'code', 'api_key', 'stripe_webhook_secret', 'remember_token', 'Authorization', 'X-Api-Key', 'totpSecret', 'verificationCode'] as $key) {
             $this->assertSame('[redacted]', $clean[$key], $key);
         }
         $this->assertSame('[redacted]', $clean['nested']['access_token']);

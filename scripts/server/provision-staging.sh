@@ -315,8 +315,16 @@ vhost_body() {
         try_files \$uri \$uri/ /index.php?\$query_string;
     }
 
-    # Web admin (3-16, docs/ops/admin.md): Laravel, not the SPA.
-    location ^~ /admin {
+    # Web admin (3-16, docs/ops/admin.md): Laravel, not the SPA. Only /admin and /admin/...;
+    # \`^~\` skips the regex blocks, so the dotfile deny is repeated inside.
+    location = /admin {
+        try_files \$uri /index.php?\$query_string;
+    }
+
+    location ^~ /admin/ {
+        location ~ /\. {
+            deny all;
+        }
         try_files \$uri \$uri/ /index.php?\$query_string;
     }
 
