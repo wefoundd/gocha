@@ -242,6 +242,10 @@ export function MyBusinessListingsScreen() {
                       <Text style={{ color: theme.colors.primaryText }}>{t('myListings.unpublish')}</Text>
                     </Pressable>
                   ) : null}
+                  <Pressable
+                    onPress={() => navigation.navigate('BusinessCatalog', { listingId: listing.id })}>
+                    <Text style={{ color: theme.colors.primaryText }}>{t('catalog.title')}</Text>
+                  </Pressable>
                   {canNavigate ? (
                     <Pressable onPress={() => openMaps(listing.address!)}>
                       <Text style={{ color: theme.colors.primaryText }}>{t('myListings.navigate')}</Text>

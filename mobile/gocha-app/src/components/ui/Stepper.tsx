@@ -9,6 +9,8 @@ export type StepperProps = {
   value: number;
   min: number;
   max: number;
+  /** Amount per tap (default 1), e.g. 5 for minutes. Results stay within min..max. */
+  step?: number;
   onChange: (next: number) => void;
   /** Spoken labels of the minus and plus buttons, e.g. t('chat.ride.fewerSeats'). */
   decrementLabel: string;
@@ -29,6 +31,7 @@ export function Stepper({
   value,
   min,
   max,
+  step = 1,
   onChange,
   decrementLabel,
   incrementLabel,
@@ -41,6 +44,8 @@ export function Stepper({
   const font = { fontFamily: theme.typography.sans };
   const canDown = !disabled && value > min;
   const canUp = !disabled && value < max;
+  const down = () => onChange(Math.max(min, value - step));
+  const up = () => onChange(Math.min(max, value + step));
 
   return (
     <View style={[{ gap: spacing.xs, opacity: disabled ? 0.5 : 1 }, style]}>
@@ -51,8 +56,8 @@ export function Stepper({
         accessibilityValue={{ min, max, now: value, text: String(value) }}
         accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
         onAccessibilityAction={(event) => {
-          if (event.nativeEvent.actionName === 'increment' && canUp) onChange(value + 1);
-          if (event.nativeEvent.actionName === 'decrement' && canDown) onChange(value - 1);
+          if (event.nativeEvent.actionName === 'increment' && canUp) up();
+          if (event.nativeEvent.actionName === 'decrement' && canDown) down();
         }}
         style={[
           styles.row,
@@ -69,7 +74,7 @@ export function Stepper({
           icon="remove"
           accessibilityLabel={decrementLabel}
           disabled={!canDown}
-          onPress={() => onChange(value - 1)}
+          onPress={down}
         />
         <Text
           style={[theme.text.label, font, styles.value, { color: colors.text, minWidth: spacing.xl }]}
@@ -80,7 +85,7 @@ export function Stepper({
           icon="add"
           accessibilityLabel={incrementLabel}
           disabled={!canUp}
-          onPress={() => onChange(value + 1)}
+          onPress={up}
         />
       </View>
       {error ? (
