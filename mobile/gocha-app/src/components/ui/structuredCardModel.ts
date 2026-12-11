@@ -237,6 +237,32 @@ export function rowIcon(name: string): IconName {
   return ROW_ICONS[name] ?? 'information-circle-outline';
 }
 
+/**
+ * What a tap sends to `POST .../act` (2-05). Buttons send their `id` and
+ * `choice` unchanged. A choice (poll option, RSVP answer) also sends
+ * `selected`, the state the viewer asked for: the opposite of what the card
+ * showed. The server then never does the reverse of the tap when the card was
+ * stale (a vote made on another device a moment ago).
+ */
+export type CardActRequest = {
+  action: string;
+  choice?: string;
+  selected?: boolean;
+};
+
+export function actionRequest(action: CardAction): CardActRequest {
+  return action.choice ? { action: action.id, choice: action.choice } : { action: action.id };
+}
+
+export function choiceRequest(choice: CardChoice): CardActRequest {
+  return { action: choice.action, choice: choice.id, selected: !choice.selected };
+}
+
+/** Identifies the pressed control while its request is in flight. */
+export function requestKey(request: CardActRequest): string {
+  return `${request.action}:${request.choice ?? ''}`;
+}
+
 /** Share of the leading choice, 0..1, for the result bar. */
 export function choiceShare(count: number, choices: CardChoice[]): number {
   const max = Math.max(0, ...choices.map((choice) => choice.count));

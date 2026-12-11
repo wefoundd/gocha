@@ -541,6 +541,8 @@ class ConversationController extends Controller
         $validated = $request->validate([
             'action' => ['required', 'string', Rule::in(['claim', 'unclaim', 'taken', 'release', 'vote', 'close'])],
             'choice' => ['sometimes', 'nullable', 'string', 'max:40'],
+            // 2-05: the vote's intended state (true = voted, false = not). Shipped apps omit it and toggle.
+            'selected' => ['sometimes', 'nullable', 'boolean'],
         ]);
 
         $updated = $this->groupPosts->act($conversation, $message, $user, $validated);

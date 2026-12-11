@@ -66,10 +66,11 @@ class GroupPostTest extends TestCase
             ->assertJsonPath('message.post.offer.status', 'taken')
             ->assertJsonPath('message.post.offer.canRelease', true);
 
+        // A second "Mark as taken" is a stale tap (2-05): refused, nothing changes.
         $this->actingAs($alice)->postJson("/api/conversations/{$conversationId}/messages/{$messageId}/act", [
             'action' => 'taken',
-        ])->assertOk()
-            ->assertJsonPath('message.post.offer.status', 'taken');
+        ])->assertStatus(409)
+            ->assertJsonPath('code', 'ALREADY_TAKEN');
 
         $this->actingAs($alice)->postJson("/api/conversations/{$conversationId}/messages/{$messageId}/act", [
             'action' => 'release',
