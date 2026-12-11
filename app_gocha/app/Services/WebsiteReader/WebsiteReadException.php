@@ -44,6 +44,8 @@ class WebsiteReadException extends RuntimeException
 
     public const BUDGET_EXCEEDED = 'budget_exceeded';
 
+    public const SAVE_FAILED = 'save_failed';
+
     public const INTERNAL = 'internal';
 
     public function __construct(public readonly string $reason)

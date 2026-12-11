@@ -11,6 +11,11 @@ namespace App\Services\WebsiteReader;
  * ranges inside it. So IPv4-mapped (::ffff:a.b.c.d), IPv4-compatible, NAT64,
  * loopback, link-local, unique-local and multicast IPv6 are all refused
  * without having to be listed one by one.
+ *
+ * On top of that, `gocha.website_reader.blocked_addresses` (env
+ * GOCHA_WEBSITE_READER_BLOCKED_IPS) lists the server's own public addresses,
+ * IPs or CIDRs, IPv4 and IPv6: services that listen on the VPS's public
+ * address must not be reachable through the reader either.
  */
 final class IpGuard
 {
@@ -45,6 +50,10 @@ final class IpGuard
     {
         $binary = self::pack($ip);
         if ($binary === null) {
+            return false;
+        }
+
+        if (self::isConfiguredBlocked($binary)) {
             return false;
         }
 
@@ -95,6 +104,64 @@ final class IpGuard
         $text = inet_ntop($binary);
 
         return $text === false ? null : $text;
+    }
+
+    /**
+     * True when the address is in `blocked_addresses`. An entry that is not a
+     * valid IP or CIDR blocks every address (fail closed): a typo must not
+     * quietly leave the server's own address open.
+     */
+    private static function isConfiguredBlocked(string $binary): bool
+    {
+        foreach (self::configuredBlocklist() as $entry) {
+            if (! self::isValidCidr($entry)) {
+                return true;
+            }
+            if (self::inCidr($binary, $entry)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * @return list<string> entries as "address/bits"
+     */
+    private static function configuredBlocklist(): array
+    {
+        // Plain PHPUnit tests run without the application container.
+        if (! function_exists('app') || ! app()->bound('config')) {
+            return [];
+        }
+
+        $entries = [];
+        foreach ((array) config('gocha.website_reader.blocked_addresses', []) as $entry) {
+            $entry = trim((string) $entry);
+            if ($entry === '') {
+                continue;
+            }
+            if (! str_contains($entry, '/')) {
+                $entry .= str_contains($entry, ':') ? '/128' : '/32';
+            }
+            $entries[] = $entry;
+        }
+
+        return $entries;
+    }
+
+    private static function isValidCidr(string $cidr): bool
+    {
+        $parts = explode('/', $cidr);
+        if (count($parts) !== 2 || ! ctype_digit($parts[1])) {
+            return false;
+        }
+        $binary = self::pack($parts[0]);
+        if ($binary === null) {
+            return false;
+        }
+
+        return (int) $parts[1] <= strlen($binary) * 8;
     }
 
     private static function pack(string $ip): ?string

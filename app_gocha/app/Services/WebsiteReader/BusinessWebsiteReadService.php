@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Support\WebsiteReadStatus;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
+use LengthException;
 use Throwable;
 
 /**
@@ -21,7 +22,7 @@ class BusinessWebsiteReadService
 
     public function enabled(): bool
     {
-        return (bool) config('gocha.website_reader.enabled', true);
+        return (bool) config('gocha.website_reader.enabled', false);
     }
 
     /**
@@ -36,29 +37,41 @@ class BusinessWebsiteReadService
     }
 
     /**
-     * Seconds to wait when a limit is used up, or 0 when a new read may start.
+     * Takes one read from every hourly allowance (business, user, whole
+     * service), or none. Returns 0 when the read may start, otherwise the
+     * seconds to wait.
+     *
+     * Atomic: each counter is incremented first and the new value compared,
+     * so two requests at the same moment can never both see the last free
+     * slot. When any limit is over, the increments of this attempt are taken
+     * back, so a refused request uses up nothing: a user who keeps hitting
+     * their own limit cannot drain the global allowance.
      */
-    public function retryAfter(BusinessListing $listing, User $user): int
+    public function takeAllowance(BusinessListing $listing, User $user): int
     {
-        $wait = 0;
+        $taken = [];
         foreach ($this->limits($listing, $user) as $key => $max) {
-            if (RateLimiter::tooManyAttempts($key, $max)) {
-                $wait = max($wait, RateLimiter::availableIn($key), 1);
+            $count = RateLimiter::hit($key, 3600);
+            $taken[] = $key;
+            if ($count > $max) {
+                $wait = max(RateLimiter::availableIn($key), 1);
+                foreach ($taken as $undo) {
+                    RateLimiter::increment($undo, 3600, -1);
+                }
+
+                return $wait;
             }
         }
 
-        return $wait;
+        return 0;
     }
 
     /**
-     * Records the read and queues the job. $url must already have passed SafeUrl::parse.
+     * Records the read and queues the job. $url must already have passed
+     * SafeUrl::parse, and takeAllowance() must have returned 0.
      */
     public function start(BusinessListing $listing, User $user, SafeUrl $url): BusinessWebsiteRead
     {
-        foreach (array_keys($this->limits($listing, $user)) as $key) {
-            RateLimiter::hit($key, 3600);
-        }
-
         $read = BusinessWebsiteRead::query()->create([
             'business_listing_id' => $listing->id,
             'requested_by_user_id' => $user->id,
@@ -146,21 +159,86 @@ class BusinessWebsiteReadService
             return;
         }
 
-        BusinessWebsiteRead::query()
-            ->whereKey($readId)
-            ->where('status', WebsiteReadStatus::RUNNING)
-            ->update([
-                'status' => WebsiteReadStatus::DONE,
-                'reason' => null,
-                'final_url' => $result['finalUrl'],
-                'robots_policy' => $result['robotsPolicy'],
-                'pages_fetched' => count($result['pages']),
-                'result' => json_encode($result, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR),
-                'finished_at' => now(),
-                'updated_at' => now(),
-            ]);
+        try {
+            $encoded = $this->encodeResult($result);
+            BusinessWebsiteRead::query()
+                ->whereKey($readId)
+                ->where('status', WebsiteReadStatus::RUNNING)
+                ->update([
+                    'status' => WebsiteReadStatus::DONE,
+                    'reason' => null,
+                    'final_url' => $result['finalUrl'],
+                    'robots_policy' => $result['robotsPolicy'],
+                    'pages_fetched' => count($result['pages']),
+                    'result' => $encoded,
+                    'finished_at' => now(),
+                    'updated_at' => now(),
+                ]);
+        } catch (Throwable $e) {
+            // A database error quotes the SQL bindings, which hold the page
+            // text. Class name and read id only; the exception goes no further.
+            Log::warning('gocha.website_reader.save_failed', ['read_id' => $readId, 'exception' => $e::class]);
+            $this->markFailed($readId, WebsiteReadException::SAVE_FAILED);
+
+            return;
+        }
 
         Log::info('gocha.website_reader.done', ['read_id' => $readId, 'pages' => count($result['pages'])]);
+    }
+
+    /**
+     * The result as stored: JSON, at most `max_result_bytes` (1 MB). When it
+     * is over, JSON-LD is dropped page by page (last page first), then page
+     * text is cut (last page first), and `truncated` is set on the result
+     * and on every page that lost text.
+     *
+     * @param  array<string, mixed>  $result
+     *
+     * @throws LengthException when even that is not enough (it cannot be: the rest is capped far below)
+     */
+    public function encodeResult(array $result): string
+    {
+        $max = max(1024, (int) config('gocha.website_reader.max_result_bytes', 1024 * 1024));
+        $encode = static fn (array $value): string => (string) json_encode(
+            $value,
+            JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR
+        );
+
+        $result['truncated'] = (bool) ($result['truncated'] ?? false);
+        $json = $encode($result);
+        if (strlen($json) <= $max) {
+            return $json;
+        }
+
+        $result['truncated'] = true;
+        $json = $encode($result);
+        $last = count($result['pages'] ?? []) - 1;
+
+        for ($i = $last; $i >= 0 && strlen($json) > $max; $i--) {
+            if (($result['pages'][$i]['jsonLd'] ?? []) !== []) {
+                $result['pages'][$i]['jsonLd'] = [];
+                $json = $encode($result);
+            }
+        }
+
+        for ($i = $last; $i >= 0 && strlen($json) > $max; $i--) {
+            $text = (string) ($result['pages'][$i]['text'] ?? '');
+            if ($text === '') {
+                continue;
+            }
+            // Escaping only makes JSON longer than the text, so cutting the
+            // excess from the text is always enough for this page's share.
+            $keep = max(0, strlen($text) - (strlen($json) - $max));
+            $result['pages'][$i]['text'] = mb_strcut($text, 0, $keep, 'UTF-8');
+            $result['pages'][$i]['truncated'] = true;
+            $json = $encode($result);
+        }
+
+        if (strlen($json) > $max) {
+            throw new LengthException('website read result over the cap');
+        }
+
+        return $json;
     }
 
     public function markFailed(int $readId, string $reason): void
@@ -182,6 +260,11 @@ class BusinessWebsiteReadService
     }
 
     /**
+     * Limiter keys live under `website-read:limit:`. They must not equal the
+     * start lock's name (`website-read:business:{id}`, the controller): on a
+     * Redis cache both are plain keys, and a counter under the lock's name
+     * would keep the lock from ever being taken.
+     *
      * @return array<string, int> limiter key => reads per hour
      */
     private function limits(BusinessListing $listing, User $user): array
@@ -189,9 +272,9 @@ class BusinessWebsiteReadService
         $config = (array) config('gocha.website_reader');
 
         return [
-            'website-read:business:'.$listing->id => max(1, (int) $config['per_business_per_hour']),
-            'website-read:user:'.$user->id => max(1, (int) $config['per_user_per_hour']),
-            'website-read:global' => max(1, (int) $config['global_per_hour']),
+            'website-read:limit:business:'.$listing->id => max(1, (int) $config['per_business_per_hour']),
+            'website-read:limit:user:'.$user->id => max(1, (int) $config['per_user_per_hour']),
+            'website-read:limit:global' => max(1, (int) $config['global_per_hour']),
         ];
     }
 }

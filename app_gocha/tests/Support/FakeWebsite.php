@@ -36,6 +36,9 @@ class FakeWebsite implements HostResolver
 
     public int $bytesServed = 0;
 
+    /** @var (callable(string): void)|null Called with the URL of every request before it is answered. */
+    public $onRequest = null;
+
     /**
      * @param  string|list<string>  ...$answers  one or more successive DNS answers
      */
@@ -84,6 +87,9 @@ class FakeWebsite implements HostResolver
     {
         $url = (string) $request->getUri();
         $this->requested[] = $url;
+        if ($this->onRequest !== null) {
+            ($this->onRequest)($url);
+        }
         $this->options[] = $options + ['_user_agent' => $request->getHeaderLine('User-Agent')];
 
         $response = $this->pages[$url] ?? new Response(404, ['Content-Type' => 'text/html'], 'not found');

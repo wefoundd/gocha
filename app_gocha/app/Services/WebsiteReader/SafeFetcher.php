@@ -15,7 +15,9 @@ use Throwable;
  * included:
  *
  *  1. the URL passes SafeUrl (scheme, no userinfo, port, host spelling);
- *  2. the host is resolved here and every address must be public (IpGuard);
+ *  2. the host is resolved here, once per read (FetchBudget remembers the
+ *     answer), and only while the read has time left; every address must be
+ *     public (IpGuard);
  *  3. cURL is pinned to the address that was checked (CURLOPT_RESOLVE), so a
  *     second DNS answer cannot move the connection to an internal address;
  *  4. redirects are not followed by cURL: the Location is parsed and goes
@@ -55,7 +57,7 @@ class SafeFetcher
                 $hopCheck($current);
             }
 
-            $address = $this->checkedAddress($current);
+            $address = $this->checkedAddress($current, $budget);
             $timeout = $budget->take((float) config('gocha.website_reader.request_timeout', 10));
             $response = $this->request($current, $address, $timeout, $maxBytes, $htmlOnly);
 
@@ -88,11 +90,25 @@ class SafeFetcher
      * the host when ANY of its addresses is not public: a name that mixes
      * public and internal answers is not a normal website.
      *
+     * A host already checked in this read is not looked up again: the
+     * address from the first lookup is reused (and pinned) for every later
+     * request to it. No lookup starts once the read's deadline is near,
+     * because the system resolver's own timeout is not ours.
+     *
      * @throws WebsiteReadException
      */
-    public function checkedAddress(SafeUrl $url): string
+    public function checkedAddress(SafeUrl $url, FetchBudget $budget): string
     {
-        $addresses = $url->ipLiteral !== null ? [$url->ipLiteral] : $this->resolver->resolve($url->host);
+        if ($url->ipLiteral !== null) {
+            $addresses = [$url->ipLiteral];
+        } else {
+            $known = $budget->addressFor($url->host);
+            if ($known !== null) {
+                return $known;
+            }
+            $budget->ensureTimeLeft();
+            $addresses = $this->resolver->resolve($url->host);
+        }
         if ($addresses === []) {
             throw new WebsiteReadException(WebsiteReadException::DNS_FAILED);
         }
@@ -106,6 +122,10 @@ class SafeFetcher
             if ($chosen === null || (! IpGuard::isIpv4($chosen) && IpGuard::isIpv4($address))) {
                 $chosen = $address;
             }
+        }
+
+        if ($url->ipLiteral === null) {
+            $budget->rememberAddress($url->host, $chosen);
         }
 
         return $chosen;

@@ -2,17 +2,24 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\Api\BusinessWebsiteReadController;
 use App\Jobs\Business\ReadBusinessWebsite;
 use App\Models\BusinessListing;
 use App\Models\BusinessWebsiteRead;
 use App\Models\User;
+use App\Services\WebsiteReader\BusinessWebsiteReadService;
 use App\Services\WebsiteReader\HostResolver;
 use App\Services\WebsiteReader\SafeFetcher;
 use App\Support\BusinessListingStatus;
 use App\Support\WebsiteReadStatus;
+use Illuminate\Cache\RateLimiter as CacheRateLimiter;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\Support\FakeWebsite;
@@ -31,7 +38,8 @@ class BusinessWebsiteReadTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
-        config(['gocha.website_reader.page_delay_ms' => 0]);
+        // Off by default; these tests turn it on explicitly.
+        config(['gocha.website_reader.enabled' => true, 'gocha.website_reader.page_delay_ms' => 0]);
 
         $this->web = new FakeWebsite;
         $this->app->instance(HostResolver::class, $this->web);
@@ -358,5 +366,232 @@ class BusinessWebsiteReadTest extends TestCase
         }
 
         $this->assertSame(2, BusinessWebsiteRead::query()->count());
+    }
+
+    // ---- review fixes: queue, lock, atomic limits, guarded save, size cap, kill switch ----
+
+    public function test_reads_run_on_their_own_queue(): void
+    {
+        Queue::fake();
+        $owner = User::factory()->create();
+
+        $this->actingAs($owner)->postJson($this->path($this->listing($owner)), ['url' => 'https://luigi.example.org'])
+            ->assertStatus(202);
+
+        Queue::assertPushedOn('website-reader', ReadBusinessWebsite::class);
+    }
+
+    public function test_a_start_that_finds_the_lock_taken_answers_in_progress(): void
+    {
+        Queue::fake();
+        $owner = User::factory()->create();
+        $listing = $this->listing($owner);
+        // Another request for the same business is between its checks and its insert.
+        $held = Cache::lock(BusinessWebsiteReadController::LOCK_PREFIX.$listing->id, 10);
+        $this->assertTrue($held->get());
+
+        $this->actingAs($owner)->postJson($this->path($listing), ['url' => 'https://luigi.example.org'])
+            ->assertStatus(200)
+            ->assertExactJson(['websiteRead' => null]);
+
+        Queue::assertNothingPushed();
+        $this->assertSame(0, BusinessWebsiteRead::query()->count());
+        $this->assertSame(0, RateLimiter::attempts('website-read:limit:global'), 'A refused start uses no allowance.');
+
+        // Once the other request has saved its read, contention returns that read.
+        $other = BusinessWebsiteRead::query()->create([
+            'business_listing_id' => $listing->id, 'requested_by_user_id' => $owner->id,
+            'url' => 'https://luigi.example.org/', 'status' => WebsiteReadStatus::QUEUED,
+        ]);
+        $this->actingAs($owner)->postJson($this->path($listing), ['url' => 'https://luigi.example.org'])
+            ->assertStatus(200)
+            ->assertJsonPath('websiteRead.id', $other->id);
+
+        // The lock is per business and released after use.
+        $this->actingAs($owner)->postJson($this->path($this->listing($owner)), ['url' => 'https://luigi.example.org'])
+            ->assertStatus(202);
+        $held->release();
+        $other->update(['status' => WebsiteReadStatus::DONE]);
+        $this->actingAs($owner)->postJson($this->path($listing), ['url' => 'https://luigi.example.org'])
+            ->assertStatus(202);
+        $this->assertTrue(Cache::lock(BusinessWebsiteReadController::LOCK_PREFIX.$listing->id, 10)->get());
+    }
+
+    public function test_the_limits_are_atomic_when_another_server_takes_the_last_slot(): void
+    {
+        Queue::fake();
+        config(['gocha.website_reader.global_per_hour' => 1]);
+
+        // Another web server takes the last global slot at the very moment this
+        // request counts it: between any check and the increment.
+        $racing = new class(app('cache')->driver()) extends CacheRateLimiter
+        {
+            public bool $raced = false;
+
+            public function hit($key, $decaySeconds = 60)
+            {
+                if ($key === 'website-read:limit:global' && ! $this->raced) {
+                    $this->raced = true;
+                    parent::hit($key, $decaySeconds);
+                }
+
+                return parent::hit($key, $decaySeconds);
+            }
+        };
+        RateLimiter::swap($racing);
+
+        $owner = User::factory()->create();
+        $this->actingAs($owner)->postJson($this->path($this->listing($owner)), ['url' => 'https://luigi.example.org'])
+            ->assertStatus(429)
+            ->assertJsonPath('code', 'RATE_LIMITED');
+
+        $this->assertTrue($racing->raced);
+        Queue::assertNothingPushed();
+        // Only the other server's read counts; this request's increments were taken back.
+        $this->assertSame(1, RateLimiter::attempts('website-read:limit:global'));
+        $this->assertSame(0, RateLimiter::attempts('website-read:limit:user:'.$owner->id));
+    }
+
+    public function test_a_refused_start_uses_up_no_other_allowance(): void
+    {
+        Queue::fake();
+        config(['gocha.website_reader.per_user_per_hour' => 1, 'gocha.website_reader.global_per_hour' => 3]);
+        $spammer = User::factory()->create();
+
+        $this->actingAs($spammer)->postJson($this->path($this->listing($spammer)), ['url' => 'https://luigi.example.org'])
+            ->assertStatus(202);
+        foreach (range(1, 5) as $i) {
+            $this->actingAs($spammer)->postJson($this->path($this->listing($spammer)), ['url' => 'https://luigi.example.org'])
+                ->assertStatus(429);
+        }
+
+        // The spammer's refused attempts did not touch the global allowance: two more fit.
+        foreach (range(1, 2) as $i) {
+            $user = User::factory()->create();
+            $this->actingAs($user)->postJson($this->path($this->listing($user)), ['url' => 'https://luigi.example.org'])
+                ->assertStatus(202);
+        }
+        $last = User::factory()->create();
+        $this->actingAs($last)->postJson($this->path($this->listing($last)), ['url' => 'https://luigi.example.org'])
+            ->assertStatus(429);
+    }
+
+    public function test_a_failed_save_marks_the_read_failed_and_logs_no_content(): void
+    {
+        $owner = User::factory()->create();
+        $listing = $this->listing($owner);
+        $this->web->host('luigi.example.org', '93.184.216.34')
+            ->page('https://luigi.example.org/', '<title>TITLE_MARKER</title><p>BODY_MARKER</p>');
+        // The final update fails. Its QueryException message quotes the SQL bindings: the page text.
+        DB::statement("CREATE TRIGGER website_read_save_fails BEFORE UPDATE ON business_website_reads
+            WHEN NEW.status = 'done' BEGIN SELECT RAISE(ABORT, 'disk full'); END");
+
+        $logged = [];
+        Log::listen(function ($event) use (&$logged) {
+            $logged[] = $event->message.' '.json_encode($event->context);
+        });
+
+        $this->actingAs($owner)->postJson($this->path($listing), ['url' => 'https://luigi.example.org'])
+            ->assertStatus(202);
+
+        $read = BusinessWebsiteRead::query()->firstOrFail();
+        $this->assertSame(WebsiteReadStatus::FAILED, $read->status);
+        $this->assertSame('save_failed', $read->reason);
+        $this->assertNull($read->result);
+
+        $this->assertContains(
+            'gocha.website_reader.save_failed '.json_encode(['read_id' => $read->id, 'exception' => QueryException::class]),
+            $logged
+        );
+        foreach ($logged as $line) {
+            $this->assertStringNotContainsString('MARKER', $line);
+        }
+    }
+
+    public function test_the_stored_result_is_capped_at_one_megabyte(): void
+    {
+        $this->assertSame(1024 * 1024, config('gocha.website_reader.max_result_bytes'));
+
+        // Ten JSON-LD blocks of about 95 KB on each of two pages: about 1.9 MB in all.
+        $block = '<script type="application/ld+json">'.json_encode([
+            '@type' => 'Menu', 'items' => array_fill(0, 60, str_repeat('m', 1500)),
+        ]).'</script>';
+        $page = fn (string $text) => '<html><head>'.str_repeat($block, 10).'</head><body><a href="/menu">Menu</a><p>'.$text.'</p></body></html>';
+        $this->web->host('luigi.example.org', '93.184.216.34')
+            ->page('https://luigi.example.org/', $page('HOME_TEXT'))
+            ->page('https://luigi.example.org/menu', $page('MENU_TEXT'));
+
+        $owner = User::factory()->create();
+        $this->actingAs($owner)->postJson($this->path($this->listing($owner)), ['url' => 'https://luigi.example.org'])
+            ->assertStatus(202);
+
+        $raw = BusinessWebsiteRead::query()->toBase()->value('result');
+        $this->assertLessThanOrEqual(1024 * 1024, strlen($raw));
+        $result = json_decode($raw, true);
+        $this->assertTrue($result['truncated']);
+        $this->assertSame(['home', 'menu'], array_column($result['pages'], 'kind'));
+        // JSON-LD goes first, last page first, only as much as needed; the text stays whole.
+        $this->assertSame([], $result['pages'][1]['jsonLd']);
+        $this->assertCount(10, $result['pages'][0]['jsonLd']);
+        $this->assertStringContainsString('MENU_TEXT', $result['pages'][1]['text']);
+        $this->assertStringContainsString('HOME_TEXT', $result['pages'][0]['text']);
+    }
+
+    public function test_text_is_cut_only_after_all_json_ld_is_gone(): void
+    {
+        config(['gocha.website_reader.max_result_bytes' => 20_000]);
+        $reads = app(BusinessWebsiteReadService::class);
+        $page = fn (string $kind) => [
+            'kind' => $kind, 'url' => 'https://luigi.example.org/'.$kind, 'title' => 'T', 'description' => '',
+            'text' => str_repeat('é', 6000), 'truncated' => false, 'jsonLd' => [['name' => str_repeat('j', 3000)]],
+        ];
+        $result = ['version' => 1, 'pages' => [$page('home'), $page('menu'), $page('about')], 'images' => [], 'truncated' => false];
+
+        $small = $reads->encodeResult(['pages' => [], 'truncated' => false]);
+        $this->assertFalse(json_decode($small, true)['truncated'], 'A result under the cap is not touched.');
+
+        $json = $reads->encodeResult($result);
+        $this->assertLessThanOrEqual(20_000, strlen($json));
+        $decoded = json_decode($json, true, flags: JSON_THROW_ON_ERROR);
+        $this->assertTrue($decoded['truncated']);
+        $this->assertSame([[], [], []], array_column($decoded['pages'], 'jsonLd'));
+        // 3 x 12,000 bytes of text: the last page is cut first, the home page is kept whole.
+        $this->assertSame(str_repeat('é', 6000), $decoded['pages'][0]['text']);
+        $this->assertFalse($decoded['pages'][0]['truncated']);
+        $this->assertTrue($decoded['pages'][2]['truncated']);
+        $this->assertLessThan(6000, mb_strlen($decoded['pages'][2]['text']));
+        $this->assertTrue(mb_check_encoding($decoded['pages'][2]['text'], 'UTF-8'));
+    }
+
+    public function test_the_reader_is_off_by_default(): void
+    {
+        $saved = [$_ENV['GOCHA_WEBSITE_READER_ENABLED'] ?? null, $_SERVER['GOCHA_WEBSITE_READER_ENABLED'] ?? null, getenv('GOCHA_WEBSITE_READER_ENABLED')];
+        unset($_ENV['GOCHA_WEBSITE_READER_ENABLED'], $_SERVER['GOCHA_WEBSITE_READER_ENABLED']);
+        putenv('GOCHA_WEBSITE_READER_ENABLED');
+        try {
+            $config = require config_path('gocha.php');
+        } finally {
+            if ($saved[0] !== null) {
+                $_ENV['GOCHA_WEBSITE_READER_ENABLED'] = $saved[0];
+            }
+            if ($saved[1] !== null) {
+                $_SERVER['GOCHA_WEBSITE_READER_ENABLED'] = $saved[1];
+            }
+            if ($saved[2] !== false) {
+                putenv('GOCHA_WEBSITE_READER_ENABLED='.$saved[2]);
+            }
+        }
+        $this->assertFalse($config['website_reader']['enabled']);
+        $this->assertSame(30, $config['website_reader']['global_per_hour']);
+        $this->assertMatchesRegularExpression('/^GOCHA_WEBSITE_READER_ENABLED=false$/m', file_get_contents(base_path('.env.example')));
+
+        // With the default, a start is refused and nothing is queued.
+        Queue::fake();
+        config(['gocha.website_reader.enabled' => $config['website_reader']['enabled']]);
+        $owner = User::factory()->create();
+        $this->actingAs($owner)->postJson($this->path($this->listing($owner)), ['url' => 'https://luigi.example.org'])
+            ->assertStatus(503)
+            ->assertJsonPath('code', 'UNAVAILABLE');
+        Queue::assertNothingPushed();
     }
 }

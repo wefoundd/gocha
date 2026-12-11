@@ -11,6 +11,7 @@ use App\Services\WebsiteReader\WebsiteReadException;
 use App\Support\CorrelationId;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -19,6 +20,11 @@ use Illuminate\Validation\ValidationException;
  */
 class BusinessWebsiteReadController extends Controller
 {
+    public const LOCK_PREFIX = 'website-read:business:';
+
+    /** Covers the checks and the insert; the job itself runs later on its own queue. */
+    private const LOCK_SECONDS = 10;
+
     public function __construct(private readonly BusinessWebsiteReadService $reads) {}
 
     public function store(Request $request, BusinessListing $businessListing): JsonResponse
@@ -51,20 +57,42 @@ class BusinessWebsiteReadController extends Controller
             ]);
         }
 
-        // One read at a time per business: a second tap returns the one in progress.
-        $active = $this->reads->activeFor($businessListing);
-        if ($active !== null) {
-            return response()->json(['websiteRead' => $active->toOwnerPayload(false)], 200);
+        // The check for a read in progress, the limits and the start run under
+        // one short lock per business, so two taps at the same moment cannot
+        // both start a read. The loser gets the "in progress" answer.
+        $lock = Cache::lock(self::LOCK_PREFIX.$businessListing->id, self::LOCK_SECONDS);
+        if (! $lock->get()) {
+            return $this->inProgress($this->reads->activeFor($businessListing));
         }
 
-        $wait = $this->reads->retryAfter($businessListing, $request->user());
-        if ($wait > 0) {
-            return $this->error(429, 'RATE_LIMITED', 'Too many website reads. Try again in '.$wait.' seconds.', true, $wait);
-        }
+        try {
+            // One read at a time per business: a second tap returns the one in progress.
+            $active = $this->reads->activeFor($businessListing);
+            if ($active !== null) {
+                return $this->inProgress($active);
+            }
 
-        $read = $this->reads->start($businessListing, $request->user(), $url);
+            $wait = $this->reads->takeAllowance($businessListing, $request->user());
+            if ($wait > 0) {
+                return $this->error(429, 'RATE_LIMITED', 'Too many website reads. Try again in '.$wait.' seconds.', true, $wait);
+            }
+
+            $read = $this->reads->start($businessListing, $request->user(), $url);
+        } finally {
+            $lock->release();
+        }
 
         return response()->json(['websiteRead' => $read->fresh()->toOwnerPayload(false)], 202);
+    }
+
+    /**
+     * 200 with the read in progress. Under lock contention the other request
+     * may not have saved its read yet: then `websiteRead` is null and the
+     * client polls GET .../website-read for the latest.
+     */
+    private function inProgress(?BusinessWebsiteRead $active): JsonResponse
+    {
+        return response()->json(['websiteRead' => $active?->toOwnerPayload(false)], 200);
     }
 
     public function latest(Request $request, BusinessListing $businessListing): JsonResponse

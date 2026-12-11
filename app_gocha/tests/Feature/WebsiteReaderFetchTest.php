@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Services\WebsiteReader\CappedSink;
 use App\Services\WebsiteReader\FetchBudget;
 use App\Services\WebsiteReader\HtmlExtractor;
+use App\Services\WebsiteReader\IpGuard;
 use App\Services\WebsiteReader\RobotsRules;
 use App\Services\WebsiteReader\SafeFetcher;
 use App\Services\WebsiteReader\SafeUrl;
@@ -129,6 +130,120 @@ class WebsiteReaderFetchTest extends TestCase
         // The next request looks the name up again, gets the internal answer and is refused.
         $this->assertRefused(WebsiteReadException::ADDRESS_BLOCKED, fn () => $this->fetch('http://rebind.example.org/'));
         $this->assertCount(1, $this->web->requested);
+    }
+
+    // ---- DNS: deadline, one lookup per host, the server's own address ----
+
+    public function test_no_dns_lookup_starts_once_the_read_is_out_of_time(): void
+    {
+        // Under a second left: a lookup is not under our timeout, so none may start.
+        $this->web->host('slow.example.org', '93.184.216.34')->page('http://slow.example.org/', 'ok');
+
+        $this->assertRefused(
+            WebsiteReadException::BUDGET_EXCEEDED,
+            fn () => $this->fetch('http://slow.example.org/', budget: new FetchBudget(16, 0.5))
+        );
+        $this->assertSame([], $this->web->lookups);
+        $this->assertSame([], $this->web->requested);
+    }
+
+    public function test_a_redirect_to_a_new_host_is_not_looked_up_after_the_deadline(): void
+    {
+        $budget = new FetchBudget(16, 45);
+        $this->web->host('example.org', '93.184.216.34')->host('late.example.org', '93.184.216.35')
+            ->redirect('http://example.org/', 'http://late.example.org/')
+            ->page('http://late.example.org/', 'ok');
+        // The first server is slow: by the time its redirect arrives, the read is out of time.
+        $this->web->onRequest = static function () use ($budget): void {
+            (new \ReflectionProperty(FetchBudget::class, 'deadline'))->setValue($budget, microtime(true) + 0.5);
+        };
+
+        $this->assertRefused(
+            WebsiteReadException::BUDGET_EXCEEDED,
+            fn () => $this->fetch('http://example.org/', budget: $budget)
+        );
+        $this->assertSame(['example.org'], $this->web->lookups);
+        $this->assertSame(['http://example.org/'], $this->web->requested);
+    }
+
+    public function test_each_host_is_resolved_once_per_read(): void
+    {
+        $robots = ['Content-Type' => 'text/plain'];
+        $this->web->host('example.org', '93.184.216.34')->host('www.example.org', '93.184.216.35')
+            ->page('https://example.org/robots.txt', "User-agent: *\nAllow: /\n", 200, $robots)
+            ->redirect('https://example.org/', 'https://www.example.org/')
+            ->page('https://www.example.org/robots.txt', "User-agent: *\nAllow: /\n", 200, $robots)
+            ->page('https://www.example.org/', '<a href="/menu">Menu</a><a href="/contact">Contact</a><p>Home</p>')
+            ->redirect('https://www.example.org/menu', 'https://www.example.org/menu/')
+            ->page('https://www.example.org/menu/', '<p>Menu</p>')
+            ->page('https://www.example.org/contact', '<p>Contact</p>');
+
+        $result = $this->read('https://example.org/');
+
+        $this->assertSame(['home', 'menu', 'contact'], array_column($result['pages'], 'kind'));
+        // The robots check, robots.txt, the page and every redirect to the same host share one lookup.
+        $this->assertSame(['example.org', 'www.example.org'], $this->web->lookups);
+        $this->assertCount(7, $this->web->requested);
+        foreach ($this->web->requested as $url) {
+            $this->assertSame(
+                str_contains($url, '://www.') ? 'www.example.org:443:93.184.216.35' : 'example.org:443:93.184.216.34',
+                $this->web->pinFor($url),
+                $url
+            );
+        }
+    }
+
+    public static function ownServerAddresses(): array
+    {
+        return [
+            'v4 single address' => ['212.47.68.106', true],
+            'v4 next address' => ['212.47.68.107', false],
+            'v4 in CIDR' => ['198.100.7.200', true],
+            'v4 outside CIDR' => ['198.100.8.1', false],
+            'v6 single address' => ['2a02:c207:2001:2345::1', true],
+            'v6 same address, other spelling' => ['2a02:c207:2001:2345:0:0:0:1', true],
+            'v6 in CIDR' => ['2a02:c207:2001:9999:abcd::7', true],
+            'v6 outside CIDR' => ['2a02:c207:2002::1', false],
+        ];
+    }
+
+    #[DataProvider('ownServerAddresses')]
+    public function test_the_servers_own_addresses_are_refused(string $ip, bool $blocked): void
+    {
+        config(['gocha.website_reader.blocked_addresses' => [
+            '212.47.68.106', '198.100.7.0/24', '2a02:c207:2001:2345::1', '2a02:c207:2001:9999::/64',
+        ]]);
+
+        $this->assertSame(! $blocked, IpGuard::isPublic($ip));
+
+        $this->web->host('own.example.org', $ip)->page('http://own.example.org/', 'ok');
+        if ($blocked) {
+            $this->assertRefused(WebsiteReadException::ADDRESS_BLOCKED, fn () => $this->fetch('http://own.example.org/'));
+            $this->assertSame([], $this->web->requested);
+        } else {
+            $this->assertSame(200, $this->fetch('http://own.example.org/')->status);
+        }
+    }
+
+    public function test_the_servers_own_address_is_refused_as_a_literal_too(): void
+    {
+        config(['gocha.website_reader.blocked_addresses' => ['212.47.68.106', '2a02:c207::/32']]);
+
+        $this->assertRefused(WebsiteReadException::ADDRESS_BLOCKED, fn () => SafeUrl::parse('http://212.47.68.106/'));
+        $this->assertRefused(WebsiteReadException::ADDRESS_BLOCKED, fn () => SafeUrl::parse('http://[2a02:c207::1]/'));
+        $this->assertSame('212.47.68.107', SafeUrl::parse('http://212.47.68.107/')->ipLiteral);
+    }
+
+    public function test_a_malformed_blocked_address_entry_blocks_everything(): void
+    {
+        config(['gocha.website_reader.blocked_addresses' => ['212.47.68.106/33']]);
+        $this->assertFalse(IpGuard::isPublic('93.184.216.34'));
+
+        config(['gocha.website_reader.blocked_addresses' => ['not-an-ip']]);
+        $this->assertFalse(IpGuard::isPublic('2606:4700:4700::1111'));
+
+        config(['gocha.website_reader.blocked_addresses' => []]);
+        $this->assertTrue(IpGuard::isPublic('93.184.216.34'));
     }
 
     // ---- redirects ----

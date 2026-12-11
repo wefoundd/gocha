@@ -225,7 +225,16 @@ return [
     // Safe website reader (3-04, docs/design/website-reader.md). Reads a business
     // owner's own website in a queued job. Everything it returns is untrusted.
     'website_reader' => [
-        'enabled' => (bool) env('GOCHA_WEBSITE_READER_ENABLED', true),
+        // Off unless turned on: it makes outbound requests to user-chosen addresses
+        // and needs its own queue worker (docs/design/website-reader.md).
+        'enabled' => (bool) env('GOCHA_WEBSITE_READER_ENABLED', false),
+        // This server's own public IPv4 and IPv6 (IPs or CIDRs, comma-separated).
+        // Refused like internal addresses, so nothing listening on the VPS's public
+        // address can be reached through the reader.
+        'blocked_addresses' => array_values(array_filter(array_map(
+            'trim',
+            explode(',', (string) env('GOCHA_WEBSITE_READER_BLOCKED_IPS', ''))
+        ), static fn (string $entry): bool => $entry !== '')),
         // Sent on every request and matched in robots.txt by its product token.
         'user_agent' => 'GochaBot/1.0 (+https://gocha.ai)',
         'robots_token' => 'gochabot',
@@ -248,10 +257,13 @@ return [
         // Per page, in characters.
         'max_text_chars' => 15000,
         'max_images' => 40,
+        // The whole stored result, JSON-encoded. Over it, JSON-LD is dropped first, then text is cut.
+        'max_result_bytes' => 1024 * 1024,
         // New reads per hour.
         'per_business_per_hour' => (int) env('GOCHA_WEBSITE_READER_PER_BUSINESS_PER_HOUR', 3),
         'per_user_per_hour' => (int) env('GOCHA_WEBSITE_READER_PER_USER_PER_HOUR', 6),
-        'global_per_hour' => (int) env('GOCHA_WEBSITE_READER_GLOBAL_PER_HOUR', 120),
+        // One worker reads one site at a time, up to 45 s each: 30 an hour leaves headroom.
+        'global_per_hour' => (int) env('GOCHA_WEBSITE_READER_GLOBAL_PER_HOUR', 30),
         // A read still queued or running after this long is reported as failed.
         'stale_after_seconds' => 600,
         // Older reads of a business are deleted when a new one starts.

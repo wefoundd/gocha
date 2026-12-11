@@ -55,8 +55,9 @@ class WebsiteReader
 
         $robotsCheck = function (SafeUrl $hop) use (&$robots, $budget): void {
             // Address check first, so a blocked or unknown host is reported as
-            // that and not as "robots.txt unreachable". fetch() checks again and pins.
-            $this->fetcher->checkedAddress($hop);
+            // that and not as "robots.txt unreachable". The budget remembers the
+            // answer: the robots.txt request and fetch() reuse it and pin it.
+            $this->fetcher->checkedAddress($hop, $budget);
             $rules = $robots[$hop->origin()] ??= $this->robotsFor($hop, $budget);
             if (! $rules->isAllowed($hop->pathAndQuery)) {
                 throw new WebsiteReadException(
@@ -146,6 +147,8 @@ class WebsiteReader
             ],
             'skipped' => $skipped,
             'requests' => $budget->requests(),
+            // Set when the stored result was cut to fit its size cap (BusinessWebsiteReadService::encodeResult).
+            'truncated' => false,
         ];
     }
 
