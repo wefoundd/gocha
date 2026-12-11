@@ -12,6 +12,7 @@ use App\Events\Calls\CallRinging;
 use App\Models\Call;
 use App\Models\CallParticipant;
 use App\Models\ConversationParticipant;
+use App\Models\User;
 use App\Support\CallParticipantState;
 use Closure;
 use Illuminate\Support\Facades\DB;
@@ -185,7 +186,8 @@ class CallRealtime
      */
     private function send(string $event, array $userIds, array $payload): void
     {
-        $userIds = array_values(array_unique(array_map('intval', $userIds)));
+        // Never to a disabled user (3-17): a socket they still hold open hears nothing more.
+        $userIds = User::withoutDisabled($userIds);
         if ($userIds === []) {
             return;
         }

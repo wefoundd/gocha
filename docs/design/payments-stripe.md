@@ -364,7 +364,7 @@ The PLAN's acceptance test stands: after the test-mode run the ledger equals Str
 3. **`StripeGateway` interface** with a real and a fake implementation. Every Stripe call goes through it. Tests never touch the network.
 4. **Tables**
    - `business_stripe_accounts`: business (unique), `stripe_account_id` (unique), country, default currency, `charges_enabled`, `payouts_enabled`, `details_submitted`, requirements (JSON), `disabled_reason`, `current_deadline`, `livemode`, `payment_domain_registered_at`, `disconnected_at`, `synced_at`
-   - `platform_fee_settings` (history): `fee_bps`, `refund_returns_fee`, `changed_by`, `effective_at`. The newest row is current. 3-17 builds the page
+   - `platform_fee_settings` (history): `fee_bps`, `refund_returns_fee`, `changed_by`, `effective_at`. The newest row is current. Changed only on the 3-17 web admin page (`/admin/fees`)
    - `orders`: add `fee_refundable`, `stripe_account_id`, `charge_id`, `last_payment_error`. `fee_bps`, `fee_minor`, `payment_intent_id` exist
    - `order_refunds`, `order_disputes`, `stripe_payouts`, `stripe_events`, `payment_ledger`, `payment_reconciliation_issues` (sections 3, 4, 5, 10)
 5. **Fee snapshot** in `CommerceService` (section 2.3), and the gates `PAYMENTS_UNAVAILABLE` and `BELOW_MINIMUM` at creation.
@@ -475,7 +475,7 @@ The server side of sections 1 to 8, 10 and 11 is built on `feature/3-14-stripe`.
 | Ledger, reconciliation | `LedgerService`, `ReconciliationService`, `gocha:payments-reconcile` (daily 03:20, `--days=` to widen) |
 | Event replay | `StripeWebhookService::replayDue`, `gocha:payments-events-replay` (every 5 minutes) |
 | Paid step | `PaidStep::apply`: the webhook, any event that proves a payment, and expiry at the cap |
-| Admin fee | `GET|PUT /api/admin/payments/fee` (`feeBps`, `refundReturnsFee`). The page is 3-17 |
+| Admin fee | Web admin only: `GET|POST /admin/fees` (3-17, `FeeController`, 2FA, audit row `fees.changed`), through `PlatformFeeSettings::change`. 3-14's `GET|PUT /api/admin/payments/fee` (`is_admin` only, no 2FA, no audit) was removed in the 3-17 review; the app never called it |
 
 ### 15.2 Decisions made while building
 

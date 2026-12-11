@@ -281,12 +281,12 @@ class AdminPagesTest extends TestCase
 
         $this->adminGet('/admin/admins')->assertOk()->assertSee($other->email);
 
-        $this->adminPost('/admin/admins', ['email' => 'helper@example.com', 'role' => 'support', 'password' => 'short', 'password_confirmation' => 'short'])->assertRedirect();
+        $this->adminPost('/admin/admins', ['email' => 'helper@example.com', 'role' => 'support', 'password' => 'short', 'password_confirmation' => 'short', 'current_password' => self::ADMIN_PASSWORD])->assertRedirect();
         $this->assertAdminErrors('password');
-        $this->adminPost('/admin/admins', ['email' => 'nobody@example.com', 'role' => 'support', 'password' => str_repeat('p', 14), 'password_confirmation' => str_repeat('p', 14)])->assertRedirect();
+        $this->adminPost('/admin/admins', ['email' => 'nobody@example.com', 'role' => 'support', 'password' => str_repeat('p', 14), 'password_confirmation' => str_repeat('p', 14), 'current_password' => self::ADMIN_PASSWORD])->assertRedirect();
         $this->assertAdminErrors('email');
 
-        $this->adminPost('/admin/admins', ['email' => 'Helper@Example.com', 'role' => 'support', 'password' => str_repeat('p', 14), 'password_confirmation' => str_repeat('p', 14)])->assertRedirect('/admin/admins');
+        $this->adminPost('/admin/admins', ['email' => 'Helper@Example.com', 'role' => 'support', 'password' => str_repeat('p', 14), 'password_confirmation' => str_repeat('p', 14), 'current_password' => self::ADMIN_PASSWORD])->assertRedirect('/admin/admins');
         $created = AdminAccount::query()->where('user_id', $newUser->id)->sole();
         $this->assertSame('support', $created->role);
         $this->assertFalse($created->hasTwoFactor());
@@ -295,7 +295,7 @@ class AdminPagesTest extends TestCase
         $this->assertStringNotContainsString(str_repeat('p', 14), json_encode($row->after));
 
         // Not twice.
-        $this->adminPost('/admin/admins', ['email' => 'helper@example.com', 'role' => 'admin', 'password' => str_repeat('q', 14), 'password_confirmation' => str_repeat('q', 14)])->assertRedirect();
+        $this->adminPost('/admin/admins', ['email' => 'helper@example.com', 'role' => 'admin', 'password' => str_repeat('q', 14), 'password_confirmation' => str_repeat('q', 14), 'current_password' => self::ADMIN_PASSWORD])->assertRedirect();
         $this->assertAdminErrors('email');
         $this->assertSame('support', $created->refresh()->role);
 
@@ -309,7 +309,7 @@ class AdminPagesTest extends TestCase
         $this->assertNull($other->refresh()->disabled_at);
         $this->assertAudit('admins.enabled', $other->id, ['disabled' => false]);
 
-        $this->adminPost("/admin/admins/{$other->id}/reset-2fa")->assertRedirect('/admin/admins');
+        $this->adminPost("/admin/admins/{$other->id}/reset-2fa", ['current_password' => self::ADMIN_PASSWORD])->assertRedirect('/admin/admins');
         $this->assertFalse($other->refresh()->hasTwoFactor());
         $this->assertAudit('admins.2fa_reset', $other->id, ['two_factor' => false]);
 
@@ -317,6 +317,71 @@ class AdminPagesTest extends TestCase
         $this->adminPost("/admin/admins/{$me->id}/disable")->assertRedirect();
         $this->assertAdminErrors('admin');
         $this->assertNull($me->refresh()->disabled_at);
+        $this->adminGet('/admin')->assertOk();
+    }
+
+    public function test_creating_an_admin_or_resetting_2fa_needs_your_password_again(): void
+    {
+        $me = $this->makeAdmin();
+        $other = $this->makeAdmin('support');
+        User::factory()->create(['email' => 'helper@example.com']);
+        $this->signInAdmin($me);
+        $create = fn (array $extra = []) => $this->adminPost('/admin/admins', $extra + [
+            'email' => 'helper@example.com', 'role' => 'support',
+            'password' => str_repeat('p', 14), 'password_confirmation' => str_repeat('p', 14),
+        ]);
+
+        $create()->assertRedirect();
+        $this->assertAdminErrors('current_password');
+        $create(['current_password' => 'wrong password'])->assertRedirect('/admin/admins');
+        $this->assertAdminErrors('current_password');
+        $this->adminPost("/admin/admins/{$other->id}/reset-2fa", ['current_password' => 'wrong again'])->assertRedirect('/admin/admins');
+        $this->assertTrue($other->refresh()->hasTwoFactor());
+        $this->assertSame(0, AdminAccount::query()->where('email', 'helper@example.com')->count());
+        $this->assertSame(1, AdminAuditLog::query()->where('action', 'admins.create_refused')->count());
+        $this->assertSame(1, AdminAuditLog::query()->where('action', 'admins.2fa_reset_refused')->count());
+
+        // The third wrong entry in this session signs it out (the account page's rule).
+        $create(['current_password' => 'still wrong'])->assertRedirect('/admin/login');
+        $this->adminGet('/admin')->assertRedirect('/admin/login');
+        $this->assertNotNull(AdminAuditLog::query()->where('action', 'account.reauth_locked')->first());
+
+        // Signed in again (after the `admin-reauth` minute: 5 tries a minute), the right password works.
+        $this->travel(61)->seconds();
+        $this->signInAdmin($me->refresh());
+        $create(['current_password' => self::ADMIN_PASSWORD])->assertRedirect('/admin/admins');
+        $this->adminPost("/admin/admins/{$other->id}/reset-2fa", ['current_password' => self::ADMIN_PASSWORD])->assertRedirect('/admin/admins');
+        $this->assertFalse($other->refresh()->hasTwoFactor());
+    }
+
+    public function test_a_sign_in_made_on_the_admins_page_must_choose_its_own_password_first(): void
+    {
+        $me = $this->makeAdmin();
+        User::factory()->create(['email' => 'helper@example.com']);
+        $this->signInAdmin($me);
+        $first = str_repeat('p', 14);
+        $this->adminPost('/admin/admins', [
+            'email' => 'helper@example.com', 'role' => 'support', 'password' => $first, 'password_confirmation' => $first,
+            'current_password' => self::ADMIN_PASSWORD,
+        ])->assertRedirect('/admin/admins');
+        $created = AdminAccount::query()->where('email', 'helper@example.com')->sole();
+        $this->assertTrue($created->password_change_required);
+
+        // After the first sign-in (password + authenticator), only the account page.
+        $created->forceFill(['totp_secret' => \App\Admin\Totp::generateSecret(), 'totp_confirmed_at' => now()])->save();
+        $this->signInAdmin($created->refresh());
+        $this->adminGet('/admin')->assertRedirect('/admin/account');
+        $this->adminGet('/admin/reports')->assertRedirect('/admin/account');
+        $this->adminGet('/admin/account')->assertOk()->assertSee('Choose your own password');
+
+        $new = str_repeat('n', 14);
+        $this->adminPost('/admin/account/password', ['current_password' => $first, 'password' => $new, 'password_confirmation' => $new])
+            ->assertRedirect('/admin/account');
+        $this->assertFalse($created->refresh()->password_change_required);
+        $this->adminGet('/admin/reports')->assertOk();
+
+        // Sign-ins made by the commands, and existing ones, are not affected.
+        $this->signInAdmin($me);
         $this->adminGet('/admin')->assertOk();
     }
 

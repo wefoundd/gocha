@@ -23,8 +23,10 @@
                                 <button type="submit" class="{{ $row->disabled_at ? '' : 'danger' }}">{{ $row->disabled_at ? 'Turn on' : 'Turn off' }}</button>
                             </form>
                             @if ($row->totp_confirmed_at)
-                                <form method="post" action="{{ route('admin.admins.reset-2fa', $row) }}">
+                                <form method="post" action="{{ route('admin.admins.reset-2fa', $row) }}" autocomplete="off">
                                     @csrf
+                                    <label for="reset-pw-{{ $row->id }}" class="small">Your password</label>
+                                    <input id="reset-pw-{{ $row->id }}" name="current_password" type="password" required autocomplete="current-password">
                                     <button type="submit" class="danger">Reset two-step</button>
                                 </form>
                             @endif
@@ -57,8 +59,9 @@
             </div>
             <div><label for="password">Password (at least {{ $minPassword }} characters)</label><input id="password" name="password" type="password" required autocomplete="new-password"></div>
             <div><label for="password_confirmation">Password again</label><input id="password_confirmation" name="password_confirmation" type="password" required autocomplete="new-password"></div>
+            <div><label for="current_password">Your own password (to confirm)</label><input id="current_password" name="current_password" type="password" required autocomplete="current-password"></div>
         </div>
-        <p class="muted small">The person must have signed in to the Gocha app once. They set up an authenticator at the first sign-in and should change the password on their account page.</p>
+        <p class="muted small">The person must have signed in to the Gocha app once, and must not be disabled. They set up an authenticator and choose their own password at the first sign-in.</p>
         <button type="submit">Create</button>
     </form>
 @endsection

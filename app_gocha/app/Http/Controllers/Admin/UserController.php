@@ -95,30 +95,35 @@ class UserController extends AdminController
                 'disabled' => true,
                 'reason' => $data['reason'],
                 'sessions_revoked' => $result['tokensRevoked'],
+                'admin_sign_in_disabled' => $result['adminSignInDisabled'],
                 'changed' => $result['changed'],
             ]);
 
             return $result;
         });
 
-        return redirect()->route('admin.users.show', $person->id)->with('admin_notice', $result['changed']
+        $adminNote = $result['adminSignInDisabled'] ? ' Their web admin sign-in was turned off too.' : '';
+
+        return redirect()->route('admin.users.show', $person->id)->with('admin_notice', ($result['changed']
             ? 'User disabled. '.$result['tokensRevoked'].' sign-in token(s) revoked.'
-            : 'This user was already disabled. Nothing changed.');
+            : 'This user was already disabled. Nothing changed.').$adminNote);
     }
 
     public function enable(Request $request, int|string $user): RedirectResponse
     {
         $person = User::query()->findOrFail($user);
+        $by = $this->actingUser($request);
 
-        $changed = DB::transaction(function () use ($person) {
-            $changed = $this->disabler->enable($person);
+        $changed = DB::transaction(function () use ($person, $by) {
+            // Refuses your own account (a disabled admin must not lift their own disable).
+            $changed = $this->disabler->enable($person, $by);
             $this->audit->record('users.enabled', ['User', $person->id], ['disabled' => $changed], ['disabled' => false, 'changed' => $changed]);
 
             return $changed;
         });
 
         return redirect()->route('admin.users.show', $person->id)->with('admin_notice', $changed
-            ? 'User enabled. They can sign in again with a code.'
+            ? 'User enabled. They can sign in again with a code. A web admin sign-in they had stays off until it is turned on in Admins.'
             : 'This user was not disabled. Nothing changed.');
     }
 }

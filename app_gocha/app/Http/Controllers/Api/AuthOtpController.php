@@ -141,10 +141,8 @@ class AuthOtpController extends Controller
             'userId' => ['sometimes', 'nullable', 'integer'],
         ]);
 
-        $actor = $request->user();
-        if (! $actor) {
-            $actor = $this->deviceTokens->resolveUser($request->bearerToken());
-        }
+        // A disabled user (3-17) is no actor: nothing is linked to them.
+        $actor = $this->optionalActor($request);
 
         $presentedDeviceToken = $validated['deviceToken'] ?? null;
         $hasPresentedToken = is_string($presentedDeviceToken) && $presentedDeviceToken !== '';
@@ -392,16 +390,23 @@ class AuthOtpController extends Controller
         return $actor;
     }
 
+    /**
+     * The account already signed in on this device, from its web session or
+     * its device token. A disabled user (3-17) is no actor: their session may
+     * still sit in a session file on these public routes, but nothing may be
+     * linked to them or rewrite their email or phone.
+     */
     private function optionalActor(Request $request): ?User
     {
         $user = $request->user();
-        if ($user instanceof User) {
+        if ($user instanceof User && ! $user->isDisabled()) {
             return $user;
         }
 
+        // findValid already refuses a disabled user's device token; checked again here.
         $resolved = $this->deviceTokens->resolveUser($request->bearerToken());
 
-        return $resolved instanceof User ? $resolved : null;
+        return $resolved instanceof User && ! $resolved->isDisabled() ? $resolved : null;
     }
 
     private function requestCountry(Request $request): ?string

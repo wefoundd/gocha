@@ -44,6 +44,13 @@ class BusinessListingService
 
     public function update(BusinessListing $listing, array $data): BusinessListing
     {
+        // Status checks and the write on the locked row (3-17: a suspension
+        // made meanwhile is seen, never edited around).
+        return DB::transaction(fn () => $this->updateLocked($this->lockedRow($listing), $data));
+    }
+
+    private function updateLocked(BusinessListing $listing, array $data): BusinessListing
+    {
         if ($listing->status === BusinessListingStatus::SUSPENDED) {
             throw ValidationException::withMessages([
                 'listing' => [self::SUSPENDED_MESSAGE],
@@ -84,20 +91,28 @@ class BusinessListingService
 
     public function saveDraft(BusinessListing $listing, array $data): BusinessListing
     {
-        $listing = $this->update($listing, $data);
+        return DB::transaction(function () use ($listing, $data) {
+            $locked = $this->lockedRow($listing);
+            $this->updateLocked($locked, $data);
 
-        if ($listing->status !== BusinessListingStatus::PENDING_REVIEW) {
-            $listing->forceFill([
-                'status' => BusinessListingStatus::DRAFT,
-                'submitted_at' => null,
-                'rejection_reason' => null,
-            ])->save();
-        }
+            if ($locked->status !== BusinessListingStatus::PENDING_REVIEW) {
+                $locked->forceFill([
+                    'status' => BusinessListingStatus::DRAFT,
+                    'submitted_at' => null,
+                    'rejection_reason' => null,
+                ])->save();
+            }
 
-        return $listing->fresh();
+            return $locked->fresh();
+        });
     }
 
     public function submitForReview(BusinessListing $listing): BusinessListing
+    {
+        return DB::transaction(fn () => $this->submitLocked($this->lockedRow($listing)));
+    }
+
+    private function submitLocked(BusinessListing $listing): BusinessListing
     {
         if ($listing->status === BusinessListingStatus::SUSPENDED) {
             throw ValidationException::withMessages([
@@ -128,17 +143,24 @@ class BusinessListingService
 
     public function unpublish(BusinessListing $listing): BusinessListing
     {
-        if ($listing->status !== BusinessListingStatus::APPROVED) {
-            throw ValidationException::withMessages([
-                'listing' => ['Only live listings can be unpublished.'],
-            ]);
-        }
+        // Check and write on the locked row: a stale `approved` must never
+        // overwrite a suspension an admin made meanwhile (3-17).
+        return DB::transaction(function () use ($listing) {
+            $locked = $this->lockedRow($listing);
+            if ($locked->status !== BusinessListingStatus::APPROVED) {
+                throw ValidationException::withMessages([
+                    'listing' => [$locked->status === BusinessListingStatus::SUSPENDED
+                        ? self::SUSPENDED_MESSAGE
+                        : 'Only live listings can be unpublished.'],
+                ]);
+            }
 
-        $listing->forceFill([
-            'status' => BusinessListingStatus::UNPUBLISHED,
-        ])->save();
+            $locked->forceFill([
+                'status' => BusinessListingStatus::UNPUBLISHED,
+            ])->save();
 
-        return $listing->fresh();
+            return $locked->fresh();
+        });
     }
 
     public function delete(BusinessListing $listing): void
@@ -220,32 +242,43 @@ class BusinessListingService
         return $this->create($user, $data, true);
     }
 
+    /**
+     * Approve and reject (the web admin and the app's /api/admin) run on the
+     * locked row, so the suspension check and the write are one step: a
+     * suspension made meanwhile is seen and refused, never overwritten.
+     */
     public function approve(BusinessListing $listing, User $admin): BusinessListing
     {
-        $this->refuseIfSuspended($listing);
+        return DB::transaction(function () use ($listing, $admin) {
+            $locked = $this->lockedRow($listing);
+            $this->refuseIfSuspended($locked);
 
-        $listing->forceFill([
-            'status' => BusinessListingStatus::APPROVED,
-            'reviewed_at' => now(),
-            'reviewed_by_user_id' => $admin->id,
-            'rejection_reason' => null,
-        ])->save();
+            $locked->forceFill([
+                'status' => BusinessListingStatus::APPROVED,
+                'reviewed_at' => now(),
+                'reviewed_by_user_id' => $admin->id,
+                'rejection_reason' => null,
+            ])->save();
 
-        return $listing->fresh();
+            return $locked->fresh();
+        });
     }
 
     public function reject(BusinessListing $listing, User $admin, string $reason): BusinessListing
     {
-        $this->refuseIfSuspended($listing);
+        return DB::transaction(function () use ($listing, $admin, $reason) {
+            $locked = $this->lockedRow($listing);
+            $this->refuseIfSuspended($locked);
 
-        $listing->forceFill([
-            'status' => BusinessListingStatus::REJECTED,
-            'reviewed_at' => now(),
-            'reviewed_by_user_id' => $admin->id,
-            'rejection_reason' => $reason,
-        ])->save();
+            $locked->forceFill([
+                'status' => BusinessListingStatus::REJECTED,
+                'reviewed_at' => now(),
+                'reviewed_by_user_id' => $admin->id,
+                'rejection_reason' => $reason,
+            ])->save();
 
-        return $listing->fresh();
+            return $locked->fresh();
+        });
     }
 
     /**
@@ -303,7 +336,16 @@ class BusinessListingService
         });
     }
 
-    /** Approve and reject never lift a suspension: only unsuspend does (the API path included). */
+    /** The listing's row, read again under a row lock (call inside a transaction). */
+    private function lockedRow(BusinessListing $listing): BusinessListing
+    {
+        return BusinessListing::query()->whereKey($listing->id)->lockForUpdate()->firstOrFail();
+    }
+
+    /**
+     * Approve and reject never lift a suspension: only unsuspend does (the API
+     * path included). Pass the locked row (lockedRow), never a model read earlier.
+     */
     private function refuseIfSuspended(BusinessListing $listing): void
     {
         if ($listing->status === BusinessListingStatus::SUSPENDED) {

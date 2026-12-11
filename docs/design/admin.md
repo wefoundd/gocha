@@ -474,6 +474,17 @@ from `approved`; unsuspend returns to `approved`. Rules:
   so its Orders screen is still reachable.
 - **Only unsuspend lifts it.** `approve` and `reject` refuse a suspended listing on every
   path, the app's `/api/admin` included.
+- **No stale write over a suspension** (3-17 review). `BusinessListingService::approve`,
+  `reject`, `unpublish`, `update`, `saveDraft` and `submitForReview` read the listing again
+  under `lockForUpdate` and check and write that row in one transaction; the suspension
+  check (`refuseIfSuspended`) reads the locked row. So an owner's unpublish or an
+  `/api/admin` approve that read `approved` just before an admin suspended it is refused
+  instead of overwriting `suspended`.
+- **No calls either** (3-17 review). `CallService::start` applies
+  `BusinessChatService::assertCustomerCanSend` to a business chat: the customer gets 403
+  `BUSINESS_CHAT_UNAVAILABLE` for a business that is gone, not approved (suspended
+  included) or has chat off, exactly like a message. The owner can still call the
+  customer back, as they can still reply.
 
 ### 10.2 Verifications
 
@@ -500,7 +511,11 @@ and reason; oldest open first. Close a report as resolved (action taken) or dism
 breach) with a required note (`resolution_note`, new column; `dismissed` is a new status
 value). `ContentReportService::close` is the one rule, also used by
 `POST /api/admin/reports/{id}/resolve` now: an open report closes once, closing it again the
-same way changes nothing, a closed report is not closed the other way. The page shows the
+same way changes nothing, a closed report is not closed the other way. The API route is
+idempotent for the app (3-17 review): resolving a report that is already closed, also one
+dismissed on the web, answers 200 with the report as it is now (status `dismissed` stays);
+nothing is overwritten. The app's `AdminReviewScreen` does not show reports today; the
+answer is ready if it ever does. The page shows the
 message excerpt the reporter sent with the report; no other message content.
 
 ### 10.4 Users
@@ -522,6 +537,35 @@ There was no way to disable a user, so 3-17 adds one (`users.disabled_at`,
   file ends at its next request (401, and the web session is invalidated).
 - Refused: disabling yourself, and the configured store review account
   (`gocha.review_login.email`). Enable clears the fields; the person signs in again.
+  Enable refuses yourself too (`UserDisableService::enable($user, $by)`).
+- **Their web admin sign-in goes too** (3-17 review). `disable` turns off the person's
+  `admin_accounts` row through `AdminAccountManager::setDisabled` (which raises
+  `auth_version`) and writes `admins.disabled` (`after.because = user_disabled`) in the
+  same transaction as `users.disabled`; it also does this when the user was already
+  disabled, to repair an older disable. Independently, `AdminAccount::isActive()` is false
+  while the linked user is disabled, so `AuthenticateAdmin` ends a live `/admin` session at
+  its next page and the password step refuses it. Enabling the user leaves the admin
+  sign-in off; the Admins page refuses to turn it on while the user is disabled, and
+  refuses to create a sign-in for a disabled user.
+- **Realtime stops at once** (3-17 review). An open socket is not closed by the server,
+  but nothing more is sent to it: `ChatRealtime::audience()` drops disabled participants
+  (messages, updates including order and booking cards, deletes, typing, receipts,
+  conversation rows), `conversationChanged` with a fixed list and the "me" delete go
+  through `User::withoutDisabled()`, and `CallRealtime::send` filters every call event the
+  same way. Pushes need a push token, and those were deleted. The socket fails at its
+  next channel auth or reconnect (`auth:sanctum` refuses them).
+- **Out of every call** (3-17 review). After the commit, `CallService::endForDisabledUser`
+  makes them leave each live call they are in (the hang-up path): a 1:1 call ends and its
+  LiveKit room is deleted, a group call goes on and they are removed from the room. That
+  cuts their media whatever join token they hold. A call that only rings for them runs to
+  its ring timeout (they have no session to fetch a join token with). A failure here is
+  reported and never undoes the disable.
+- **No actor on the public sign-in routes** (3-17 review). A disabled user's web session
+  can still sit in a session file on `POST /api/auth/otp/request|verify`,
+  `/api/auth/switch` and `/api/auth/review/login`, which are outside `auth:sanctum`. There
+  `AuthOtpController::optionalActor` / `requireActor`, the switch and the review login's
+  "link current account" treat them as signed out: nothing is linked to them and their
+  email or phone is never rewritten (link mode answers 401).
 - Content, chats and businesses stay. A disabled owner's business is not suspended
   automatically: the page says to suspend it separately.
 
@@ -540,12 +584,14 @@ open; the branch first had a "not installed" fallback, removed after the merge).
 
 - **Fee**: current value, refund rule, history with who changed it, and a change (percent
   with up to two decimals, stored as basis points, plus "return the fee on refunds").
-  Reads and changes go through 3-14's `App\Services\Payments\PlatformFeeSettings`, the
-  same rule as `PUT /api/admin/payments/fee`: the newest row is current, before any row
+  Reads and changes go through 3-14's `App\Services\Payments\PlatformFeeSettings`: the
+  newest row is current, before any row
   the config default (100 bps), 0 to `payments.max_fee_bps` (1000). A change is a new
   history row and an audit row `fees.changed` (before / after). It applies to orders
   created after it: 3-14 copies `fee_bps` / `fee_minor` / `fee_refundable` onto each order
-  at creation, and nothing here touches orders.
+  at creation, and nothing here touches orders. This page is the only way to change the
+  fee: 3-14's `GET|PUT /api/admin/payments/fee` (`is_admin` only, no 2FA, no audit row)
+  was removed in the 3-17 review; nothing in the app called either.
 - **Payouts**: ledger totals per currency for 7 / 30 / 90 / 365 days (gross, Gocha fee,
   Stripe fee as Stripe reported it, net, not yet reconciled), totals per business, the
   connected accounts summary, the latest `stripe_payouts`, and open reconciliation
@@ -560,6 +606,20 @@ the password is never in the audit row), turn one off or on, reset its 2FA. The 
 `AdminAccountManager` as the commands, so `auth_version` rises and sessions end the same
 way. An admin cannot turn off or reset their own sign-in here.
 
+**Step-up** (3-17 review). Create and reset-2fa ask for the acting admin's own password
+again (`current_password`), with the account page's re-check rules: the routes use the
+`admin-reauth` limiter (5 a minute per account), a wrong entry is audited
+(`admins.create_refused`, `admins.2fa_reset_refused`), and the third wrong entry in a
+session signs it out (`account.reauth_locked`).
+
+**First password** (3-17 review). A sign-in created here gets
+`admin_accounts.password_change_required` (migration
+`2026_12_23_000002_add_password_change_required_to_admin_accounts`): after its first
+sign-in and authenticator setup, `EnsureAdminTwoFactor` sends every page except the account
+page, the password change and sign-out to the account page until it has chosen its own
+password; the change clears the flag. Sign-ins made by `gocha:admin-create` are not
+forced (the operator sets that password at the console).
+
 ### 10.9 Tests
 
 `tests/Feature/Admin/AdminPagesTest.php` and `AdminModerationRulesTest.php`: support is
@@ -573,15 +633,39 @@ note, not reopened; a fee change is a new row, new orders take it and an earlier
 keeps its own; a suspended business takes no payment on an unpaid order until unsuspended;
 disable revokes tokens and push tokens, refuses the old token, a web session, OTP sign-in
 and the review login, and enable restores sign-in; admin sign-ins created, toggled and
-reset, never on yourself; orders pages are read only. The 3-16 sweeps (sign-in and 2FA on
+reset, never on yourself; orders pages are read only. After the review: a disabled user's
+admin session ends and the password step refuses it, disable turns off the admin sign-in
+with its audit row, nobody enables themselves, no sign-in for a disabled user; realtime
+events of every kind skip a disabled member, call events too, and disable ends their 1:1
+call and removes them from a group call (`RealtimeTest`, `CallTest`); a stale `approved`
+never overwrites `suspended` on unpublish, approve, reject, draft or submit; customers
+cannot call a suspended or chat-off business; a disabled actor is no actor on the OTP,
+switch and review-login routes, and the review login itself still works; the API report
+resolve answers the current state; step-up on create and reset-2fa, sign-out after 3
+wrong entries; a sign-in made on the page must change its password first; the fee API is
+gone (`PaymentFeeTest` now changes the fee through `/admin/fees`). The 3-16 sweeps (sign-in and 2FA on
 every page, CSRF and an audit row on every changing route, a known permission on every
 route) cover the new routes automatically.
 
+Mutation check after the review (each change made, the named test failed, the change
+undone): `isActive()` ignoring the user; disable leaving the admin sign-in on; enable
+allowing yourself; create allowing a disabled user; chat audience keeping disabled users;
+`conversationChanged` fixed list keeping them; call events keeping them; disable leaving
+calls alone; unpublish, approve or reject on the stale model; no business gate on call
+start; a disabled OTP or review-login actor kept; reset-2fa without step-up; no forced
+password change. Two survive by design: `saveDraft` and `submitForReview` on the stale
+model, because a stale `approved` is already refused by their own status rules (the lock
+is defence in depth).
+
 ### 10.10 Leftovers
 
-- 3-14's `PUT /api/admin/payments/fee` still changes the fee behind `is_admin` only (no
-  2FA, no admin audit row). Remove it, or move fee changes to the web admin only.
-- Disabling a user does not drop a realtime socket that is already open; it fails at the
-  next reconnect or channel auth.
+- **In-app admin API has no 2FA or audit; gate or remove later.** `/api/admin/reports`,
+  `/api/admin/business-listings/*/approve|reject` and `/api/admin/verifications/*/approve|reject`
+  (used by the app's `AdminReviewScreen`) still need only `users.is_admin` and a Sanctum
+  session, and write no `admin_audit_log` row. They follow the same service rules as the
+  web pages (suspension, locked rows, verification once, report close), but a stolen app
+  session of an `is_admin` user can act on them.
+- An open realtime socket of a disabled user is not closed by the server; it only stops
+  receiving (see 10.4).
 - No live Stripe balance on the payouts page (the ledger only).
 - Admin pages were checked in a local browser only, not behind nginx.

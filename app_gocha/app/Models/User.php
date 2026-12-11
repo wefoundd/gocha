@@ -128,6 +128,25 @@ class User extends Authenticatable
         return $this->disabled_at !== null;
     }
 
+    /**
+     * $userIds without the disabled users, order kept. Realtime fan-out uses
+     * it so a socket a disabled user still holds open hears nothing more.
+     *
+     * @param  array<int, int>  $userIds
+     * @return list<int>
+     */
+    public static function withoutDisabled(array $userIds): array
+    {
+        $userIds = array_values(array_unique(array_map('intval', $userIds)));
+        if ($userIds === []) {
+            return [];
+        }
+
+        $disabled = static::query()->whereIn('id', $userIds)->whereNotNull('disabled_at')->pluck('id')->map(fn ($id) => (int) $id)->all();
+
+        return $disabled === [] ? $userIds : array_values(array_diff($userIds, $disabled));
+    }
+
     /** Whether this user agreed to send their content to the AI provider (OpenAI). */
     public function allowsAiProcessing(): bool
     {

@@ -101,9 +101,10 @@ Route::middleware('admin.panel')->group(function () {
     // Admin sign-ins (admin): the web side of gocha:admin-create / -disable / -reset-2fa.
     Route::get('admins', [AdminAccountController::class, 'index'])->middleware('admin.can:'.P::ADMINS_VIEW)->name('admins');
     Route::middleware('admin.can:'.P::ADMINS_MANAGE)->group(function () {
-        Route::post('admins', [AdminAccountController::class, 'store'])->name('admins.store');
+        // Create and reset-2fa re-check the acting admin's password (step-up): throttled like the account page.
+        Route::post('admins', [AdminAccountController::class, 'store'])->middleware('throttle:admin-reauth')->name('admins.store');
         Route::post('admins/{adminAccount}/disable', [AdminAccountController::class, 'disable'])->name('admins.disable');
         Route::post('admins/{adminAccount}/enable', [AdminAccountController::class, 'enable'])->name('admins.enable');
-        Route::post('admins/{adminAccount}/reset-2fa', [AdminAccountController::class, 'resetTwoFactor'])->name('admins.reset-2fa');
+        Route::post('admins/{adminAccount}/reset-2fa', [AdminAccountController::class, 'resetTwoFactor'])->middleware('throttle:admin-reauth')->name('admins.reset-2fa');
     });
 });

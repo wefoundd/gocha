@@ -51,10 +51,11 @@ class AuthReviewLoginController extends Controller
         }
 
         if ($validated['linkCurrentAccount'] ?? false) {
+            // A disabled user (3-17) is no actor: nothing is linked to them.
             $actor = $request->user();
-            if (! $actor instanceof User) {
+            if (! $actor instanceof User || $actor->isDisabled()) {
                 $resolved = $this->deviceTokens->resolveUser($request->bearerToken());
-                $actor = $resolved instanceof User ? $resolved : null;
+                $actor = $resolved instanceof User && ! $resolved->isDisabled() ? $resolved : null;
             }
             if (! $actor) {
                 return response()->json([

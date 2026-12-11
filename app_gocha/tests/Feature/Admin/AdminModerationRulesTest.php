@@ -2,16 +2,24 @@
 
 namespace Tests\Feature\Admin;
 
+use App\Admin\AdminAuthService;
+use App\Models\AccountLink;
+use App\Models\AdminAccount;
 use App\Models\AdminAuditLog;
+use App\Models\BusinessListing;
+use App\Models\ContentReport;
 use App\Models\DevicePushToken;
 use App\Models\LoginOtp;
 use App\Models\Order;
 use App\Models\User;
 use App\Services\Auth\DeviceTokenService;
+use App\Services\Auth\UserDisableService;
+use App\Services\Business\BusinessListingService;
 use App\Support\BusinessListingStatus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Tests\Support\ActsAsAdmin;
 use Tests\Support\CommerceFixtures;
 use Tests\Support\PaymentFixtures;
@@ -197,6 +205,176 @@ class AdminModerationRulesTest extends TestCase
         $review->forceFill(['disabled_at' => now()])->save();
         $this->postJson('/api/auth/review/login', ['email' => 'google-review@gocha.ai', 'password' => 'GochaReview2026!'])
             ->assertForbidden()->assertJsonPath('code', 'ACCOUNT_DISABLED');
+    }
+
+    public function test_an_admin_whose_gocha_user_is_disabled_loses_the_panel_at_the_next_page(): void
+    {
+        $other = $this->makeAdmin();
+        $this->signInAdmin($other);
+        $this->adminGet('/admin')->assertOk();
+
+        // The user is disabled while the admin sign-in itself is still on (an older
+        // disable, or any path that does not go through UserDisableService).
+        $other->user->forceFill(['disabled_at' => now()])->save();
+        $this->assertNull($other->refresh()->disabled_at);
+
+        $this->adminGet('/admin')->assertRedirect('/admin/login');
+        $this->adminGet('/admin/users')->assertRedirect('/admin/login');
+        // Nor can they sign in again with the right password.
+        $this->assertNull(app(AdminAuthService::class)->checkPassword($other->email, self::ADMIN_PASSWORD));
+        $this->assertFalse($other->refresh()->isActive());
+    }
+
+    public function test_disabling_a_user_turns_off_their_admin_sign_in_and_nobody_enables_themselves(): void
+    {
+        $me = $this->makeAdmin();
+        $other = $this->makeAdmin();
+        $this->signInAdmin($me);
+
+        $this->adminPost("/admin/users/{$other->user_id}/disable", ['reason' => 'Compromised'])->assertRedirect("/admin/users/{$other->user_id}");
+
+        $other->refresh();
+        $this->assertNotNull($other->disabled_at);
+        $row = AdminAuditLog::query()->where('action', 'admins.disabled')->sole();
+        $this->assertSame((string) $other->id, $row->target_id);
+        $this->assertSame('user_disabled', $row->after['because']);
+        $this->assertSame($me->id, (int) $row->admin_account_id);
+        $this->assertTrue(AdminAuditLog::query()->where('action', 'users.disabled')->sole()->after['admin_sign_in_disabled']);
+
+        // Their session, even rebuilt with the new auth_version, is over.
+        $this->signInAdmin($other);
+        $this->adminGet('/admin')->assertRedirect('/admin/login');
+
+        // Their admin sign-in cannot be turned on while the user is disabled.
+        $this->signInAdmin($me);
+        $this->adminPost("/admin/admins/{$other->id}/enable")->assertRedirect();
+        $this->assertAdminErrors('admin');
+        $this->assertNotNull($other->refresh()->disabled_at);
+
+        // Enabling the user does not turn the admin sign-in back on.
+        $this->adminPost("/admin/users/{$other->user_id}/enable")->assertRedirect();
+        $this->assertFalse($other->user->refresh()->isDisabled());
+        $this->assertNotNull($other->refresh()->disabled_at);
+        $this->adminPost("/admin/admins/{$other->id}/enable")->assertRedirect('/admin/admins');
+        $this->assertNull($other->refresh()->disabled_at);
+
+        // Never on yourself: not from the page, not through the service.
+        $this->adminPost("/admin/users/{$me->user_id}/enable")->assertRedirect();
+        $this->assertAdminErrors('user');
+        $mine = $me->user;
+        $mine->forceFill(['disabled_at' => now()])->save();
+        try {
+            app(UserDisableService::class)->enable($mine, $mine);
+            $this->fail('A disabled user enabled themselves.');
+        } catch (ValidationException) {
+            $this->assertTrue($mine->refresh()->isDisabled());
+        }
+    }
+
+    public function test_a_disabled_user_gets_no_admin_sign_in(): void
+    {
+        $me = $this->makeAdmin();
+        $person = User::factory()->create(['email' => 'banned@example.com', 'disabled_at' => now()]);
+        $this->signInAdmin($me);
+
+        $this->adminPost('/admin/admins', [
+            'email' => 'banned@example.com', 'role' => 'support',
+            'password' => str_repeat('p', 14), 'password_confirmation' => str_repeat('p', 14),
+            'current_password' => self::ADMIN_PASSWORD,
+        ])->assertRedirect();
+        $this->assertAdminErrors('email');
+        $this->assertFalse(AdminAccount::query()->where('user_id', $person->id)->exists());
+    }
+
+    public function test_a_stale_read_never_overwrites_a_suspension(): void
+    {
+        $owner = User::factory()->create();
+        $apiAdmin = User::factory()->create(['is_admin' => true]);
+        $listing = $this->listing($owner);
+        $service = app(BusinessListingService::class);
+
+        // Each path read the listing as `approved`, then an admin suspended it.
+        $stale = BusinessListing::query()->findOrFail($listing->id);
+        $this->signInAdmin($this->makeAdmin());
+        $this->adminPost("/admin/businesses/{$listing->id}/suspend", ['reason' => 'Fraud'])->assertRedirect();
+        $this->assertSame(BusinessListingStatus::APPROVED, $stale->status);
+
+        foreach ([
+            'unpublish' => fn () => $service->unpublish($stale),
+            'approve' => fn () => $service->approve($stale, $apiAdmin),
+            'reject' => fn () => $service->reject($stale, $apiAdmin, 'No'),
+            'saveDraft' => fn () => $service->saveDraft($stale, ['name' => 'Renamed']),
+            'submitForReview' => fn () => $service->submitForReview($stale),
+        ] as $path => $run) {
+            try {
+                $run();
+                $this->fail("{$path} wrote over the suspension.");
+            } catch (ValidationException) {
+                $this->assertSame(BusinessListingStatus::SUSPENDED, $listing->refresh()->status, $path);
+            }
+        }
+
+        // The app's admin API refuses it too, approve and reject.
+        $this->actingAs($apiAdmin)->postJson("/api/admin/business-listings/{$listing->id}/approve")->assertStatus(422);
+        $this->actingAs($apiAdmin)->postJson("/api/admin/business-listings/{$listing->id}/reject", ['reason' => 'x'])->assertStatus(422);
+        $this->assertSame(BusinessListingStatus::SUSPENDED, $listing->refresh()->status);
+        $this->assertSame('Fraud', $listing->suspension_reason);
+    }
+
+    public function test_a_disabled_user_is_no_actor_on_the_public_sign_in_routes(): void
+    {
+        config([
+            'gocha.review_login.email' => 'google-review@gocha.ai',
+            'gocha.review_login.password' => 'GochaReview2026!',
+        ]);
+        $banned = User::factory()->create(['email' => 'banned@example.com', 'phone' => null, 'disabled_at' => now()]);
+        $other = User::factory()->create(['email' => 'other@example.com']);
+        $review = User::factory()->create(['email' => 'google-review@gocha.ai']);
+        $otherToken = app(DeviceTokenService::class)->issue($other)->plainTextToken;
+
+        // Linking a new email to the disabled account: no actor, so sign-in required.
+        $this->actingAs($banned)->postJson('/api/auth/otp/request', ['email' => 'new@example.com', 'mode' => 'link'])->assertUnauthorized();
+        $this->otp('new@example.com', '111111');
+        $this->actingAs($banned)->postJson('/api/auth/otp/verify', ['email' => 'new@example.com', 'code' => '111111', 'mode' => 'link'])->assertUnauthorized();
+        $this->assertSame('banned@example.com', $banned->refresh()->email);
+
+        // Signing in to another account with "link current": nothing is linked to them.
+        $this->otp('other@example.com', '222222');
+        $this->actingAs($banned)->postJson('/api/auth/otp/verify', ['email' => 'other@example.com', 'code' => '222222', 'mode' => 'signin', 'linkCurrentAccount' => true])
+            ->assertUnauthorized();
+
+        // A device-token switch from their session: the switch works, no link is made.
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($banned)->postJson('/api/auth/switch', ['deviceToken' => $otherToken])->assertOk()->assertJsonPath('user.id', $other->id);
+
+        // The review login with "link current": refused, nothing linked; the review login itself still works.
+        $this->app['auth']->forgetGuards();
+        $this->actingAs($banned)->postJson('/api/auth/review/login', ['email' => 'google-review@gocha.ai', 'password' => 'GochaReview2026!', 'linkCurrentAccount' => true])
+            ->assertUnauthorized()->assertJsonPath('code', 'UNAUTHENTICATED');
+        $this->app['auth']->forgetGuards();
+        $this->app['auth']->setDefaultDriver('web');
+        auth('web')->logout();
+        $this->postJson('/api/auth/review/login', ['email' => 'google-review@gocha.ai', 'password' => 'GochaReview2026!'])
+            ->assertOk()->assertJsonPath('user.id', $review->id);
+
+        $this->assertSame(0, AccountLink::query()->count());
+    }
+
+    public function test_the_app_admin_api_resolving_a_report_closed_on_the_web_answers_its_current_state(): void
+    {
+        $reporter = User::factory()->create();
+        $reported = User::factory()->create();
+        $report = ContentReport::query()->create([
+            'reporter_user_id' => $reporter->id, 'reported_user_id' => $reported->id, 'reason' => 'spam', 'status' => ContentReport::STATUS_OPEN,
+        ]);
+        $this->signInAdmin($this->makeAdmin('support'));
+        $this->adminPost("/admin/reports/{$report->id}/close", ['outcome' => 'dismissed', 'note' => 'No breach'])->assertRedirect();
+
+        $apiAdmin = User::factory()->create(['is_admin' => true]);
+        $this->actingAs($apiAdmin)->postJson("/api/admin/reports/{$report->id}/resolve")
+            ->assertOk()->assertJsonPath('report.status', 'dismissed');
+        $this->assertSame('No breach', $report->refresh()->resolution_note);
+        $this->assertSame(ContentReport::STATUS_DISMISSED, $report->status);
     }
 
     private function otp(string $email, string $code): void

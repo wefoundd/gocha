@@ -17,6 +17,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Throwable;
 
 /**
@@ -218,8 +219,14 @@ class SafetyController extends Controller
 
     public function resolveReport(Request $request, ContentReport $contentReport): JsonResponse
     {
-        // Same rule as the web admin (3-17). Resolving again is a no-op.
-        app(ContentReportService::class)->close($contentReport, ContentReport::STATUS_RESOLVED, $request->user());
+        // Same rule as the web admin (3-17). Idempotent for the app: resolving
+        // again, or a report a web admin already closed (dismissed included),
+        // answers 200 with the report as it is now. Nothing is overwritten.
+        try {
+            app(ContentReportService::class)->close($contentReport, ContentReport::STATUS_RESOLVED, $request->user());
+        } catch (ValidationException) {
+            // Already closed the other way (ContentReportService refuses to flip it).
+        }
 
         return response()->json(['report' => $contentReport->fresh(['reporter', 'reportedUser'])->toAdminPayload()]);
     }

@@ -24,7 +24,7 @@ use Throwable;
  * Decides who hears about a chat change and sends the realtime events
  * (docs/design/realtime.md). Every event goes to private user channels, and
  * the audience is worked out here, on the server, each time: someone who was
- * removed or blocked stops receiving at once. Events go out after the
+ * removed, blocked or disabled (3-17) stops receiving at once. Events go out after the
  * surrounding transaction commits, and a failure here never fails the request
  * that caused it.
  *
@@ -127,7 +127,7 @@ class ChatRealtime
             // user, blocked or not: anyone who may hold the message must drop it.
             $userIds = $scope === 'everyone'
                 ? $this->audience($conversation->loadMissing('participants'))->map(fn (User $user) => (int) $user->id)->all()
-                : [(int) $actor->id];
+                : User::withoutDisabled([(int) $actor->id]);
 
             if ($userIds === []) {
                 return;
@@ -160,7 +160,7 @@ class ChatRealtime
     {
         $this->afterCommit(function () use ($conversation, $reason, $onlyUserIds) {
             $userIds = $onlyUserIds !== null
-                ? array_values(array_unique(array_map('intval', $onlyUserIds)))
+                ? User::withoutDisabled($onlyUserIds)
                 : $this->audience($conversation->loadMissing('participants'))->map(fn (User $user) => (int) $user->id)->all();
 
             if ($userIds === []) {
@@ -332,7 +332,9 @@ class ChatRealtime
     /**
      * Users who can list the conversation: its participants, or only the owner
      * for a broadcast list. Mirrors Conversation::allowsParticipant(). Expects
-     * participants to be freshly loaded by the caller.
+     * participants to be freshly loaded by the caller. A disabled user (3-17)
+     * is never in it: a socket they still hold open must hear nothing more.
+     * Every event of this class reaches users through here or withoutDisabled().
      *
      * @return Collection<int, User>
      */
@@ -340,6 +342,7 @@ class ChatRealtime
     {
         return $conversation->participants
             ->filter(fn (User $user) => ! $conversation->isBroadcast() || $conversation->isBroadcastOwner($user))
+            ->reject(fn (User $user) => $user->isDisabled())
             ->values();
     }
 
