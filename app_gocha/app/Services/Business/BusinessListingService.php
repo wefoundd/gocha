@@ -5,8 +5,10 @@ namespace App\Services\Business;
 use App\Models\BusinessListing;
 use App\Models\Conversation;
 use App\Models\User;
+use App\Models\VerificationSubmission;
 use App\Services\Business\Extraction\BusinessDraftService;
 use App\Services\Commerce\CommerceService;
+use App\Services\Media\PrivateMedia;
 use App\Support\BusinessListingStatus;
 use App\Support\OpeningHours;
 use Illuminate\Support\Facades\DB;
@@ -180,6 +182,12 @@ class BusinessListingService
         // Read before the transaction: no plain read may come before the
         // locks inside it (CommerceService::settleBusinessDeletion).
         $chatIds = Conversation::query()->where('business_listing_id', $listing->id)->orderBy('id')->pluck('id');
+        $verificationPaths = VerificationSubmission::query()
+            ->where('business_listing_id', $listing->id)
+            ->pluck('document_path')
+            ->filter(fn ($path) => is_string($path) && PrivateMedia::isVerificationPath($path))
+            ->values()
+            ->all();
 
         DB::transaction(function () use ($listing, $chatIds) {
             // The business's chats first, then its open orders and
@@ -193,6 +201,10 @@ class BusinessListingService
 
             $listing->delete();
         });
+
+        // The verification rows cascade with the listing; their documents do
+        // not. Removed after the commit, like account deletion does.
+        app(PrivateMedia::class)->delete($verificationPaths);
     }
 
     public function storeCoverPhoto(BusinessListing $listing, string $contents, string $extension): BusinessListing

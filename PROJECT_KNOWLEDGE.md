@@ -639,7 +639,7 @@ The web admin is server-side at `/admin` (3-16, section 2 "Web admin"); it is no
   - `/auth/switch` needs the target account's device token (1A-18) unless the `GOCHA_SWITCH_REQUIRES_DEVICE_TOKEN` kill switch is off. `GET /auth/clear-session` still exists for shipped builds; cross-site browser requests are ignored.
   - Rolling the API code back past 1A-17 stops the token slide and signs new-build users out 180 days later: use the kill switch instead (`docs/design/auth-tokens.md` section 3).
   - Media files are stored in plain form on disk; signed URLs control access only. Database and backup encryption (1A-19) are prepared, not applied.
-  - Deleting one business listing (`BusinessListingService::delete`) cascades its `verification_submissions` row but leaves the document file on the private disk (account deletion does remove it, through `AccountDeletionService::collectFiles`). Found in 3-18, not fixed.
+  - Deleting one business listing (`BusinessListingService::delete`) cascades its `verification_submissions` row but used to leave the document file on the private disk. **Fixed:** `delete` now removes those files (private disk and old public location) after the commit, like account deletion; test `BusinessListingDeleteFilesTest`.
 - **Operations:**
   - The Phase 1A migrations have not run on production MariaDB; rehearse on staging with a production copy. The same holds for the Phase 3 migrations (order and rollback notes: `docs/ops/release-3-18.md` section 2; rolling back orders or payments after real use deletes sale and ledger records). The production database engine and version, Rydit's Reverb port and the PHP upload limits are not verified.
   - Realtime and push depend on a queue worker; with a `sync` queue they stay off by design.
