@@ -29,6 +29,17 @@ $app->make(Kernel::class)->bootstrap();
 // Stripe never answers from the network here (3-14): every refund this
 // worker asks for "succeeds" at once, so only our own locks stand between
 // two workers and refunding more than was paid.
+//
+// The fake's own state (Gocha's application fee) lives in two scratch tables,
+// read and written on a connection of its own. Stripe is outside our
+// database: what it answers never depends on our transaction. On the main
+// connection, a read made inside the order lock's transaction would come from
+// that transaction's REPEATABLE READ snapshot, which `lockOrder` opens with an
+// unlocked read BEFORE waiting for the lock, so it would miss a fee refund
+// another worker made while this one waited. Real Stripe cannot answer stale
+// like that; the fake must not either.
+config(['database.connections.fake_stripe' => config('database.connections.'.config('database.default'))]);
+
 $app->instance(StripeGateway::class, new class extends Tests\Support\FakeStripeGateway
 {
     public function createRefund(string $account, array $params, string $idempotencyKey): array
@@ -45,11 +56,12 @@ $app->instance(StripeGateway::class, new class extends Tests\Support\FakeStripeG
     // tables the fee test creates (Stripe's state is one, the workers many).
     public function retrieveApplicationFee(string $feeId): array
     {
-        if (! Schema::hasTable('fake_stripe_fees')) {
+        if (! Schema::connection('fake_stripe')->hasTable('fake_stripe_fees')) {
             return parent::retrieveApplicationFee($feeId);
         }
-        $fee = DB::table('fake_stripe_fees')->where('id', $feeId)->first();
-        // Hold the answer a moment, so two workers both read before either refunds.
+        $fee = DB::connection('fake_stripe')->table('fake_stripe_fees')->where('id', $feeId)->first();
+        // Hold the answer a moment: without the order lock around the true-up,
+        // two workers would both read before either refunds.
         usleep(300_000);
 
         return [
@@ -60,20 +72,21 @@ $app->instance(StripeGateway::class, new class extends Tests\Support\FakeStripeG
 
     public function refundApplicationFee(string $feeId, int $amount, string $idempotencyKey): array
     {
-        if (! Schema::hasTable('fake_stripe_fees')) {
+        $stripe = DB::connection('fake_stripe');
+        if (! Schema::connection('fake_stripe')->hasTable('fake_stripe_fees')) {
             return parent::refundApplicationFee($feeId, $amount, $idempotencyKey);
         }
         // Stripe's idempotency: the same key is the same fee refund.
-        if ($done = DB::table('fake_stripe_fee_refunds')->where('idempotency_key', $idempotencyKey)->first()) {
+        if ($done = $stripe->table('fake_stripe_fee_refunds')->where('idempotency_key', $idempotencyKey)->first()) {
             return ['id' => 'fr_'.$done->id, 'amount' => (int) $done->amount];
         }
-        $moved = DB::table('fake_stripe_fees')->where('id', $feeId)
+        $moved = $stripe->table('fake_stripe_fees')->where('id', $feeId)
             ->whereRaw('amount_refunded + ? <= amount', [$amount])
             ->increment('amount_refunded', $amount);
         if ($moved !== 1) {
             throw new App\Services\Payments\StripeGatewayException('amount_too_large', 400);
         }
-        $id = DB::table('fake_stripe_fee_refunds')->insertGetId(['fee_id' => $feeId, 'amount' => $amount, 'idempotency_key' => $idempotencyKey]);
+        $id = $stripe->table('fake_stripe_fee_refunds')->insertGetId(['fee_id' => $feeId, 'amount' => $amount, 'idempotency_key' => $idempotencyKey]);
 
         return ['id' => 'fr_'.$id, 'amount' => $amount];
     }
@@ -115,6 +128,8 @@ try {
 
             return ['status' => $refunds->settle($job['orderId'])->status];
         })(),
+        // A second refund event for refunds already stored: only the settle step.
+        'settle' => ['status' => $app->make(RefundService::class)->settle($job['orderId'])->status],
         'refund-job' => (function () use ($app, $job) {
             $app->make(RefundService::class)->refundRequested($job['orderId']);
 
