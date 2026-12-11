@@ -98,6 +98,12 @@ class RouteServiceProvider extends ServiceProvider
                 ->by('calls-read:'.($request->user()?->id ?: $request->ip()));
         });
 
+        // Creating an order or reservation holds stock or a slot (3-10).
+        RateLimiter::for('orders-create', function (Request $request) {
+            return Limit::perMinute((int) config('orders.create_per_minute', 10))
+                ->by('orders-create:'.($request->user()?->id ?: $request->ip()));
+        });
+
         // The call service posts from a few addresses, several events per call.
         // The signature is the real gate; this only stops a flood.
         RateLimiter::for('calls-webhook', function (Request $request) {

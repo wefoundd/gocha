@@ -12,6 +12,8 @@ use App\Models\LoginOtp;
 use App\Models\Message;
 use App\Models\ProfileCard;
 use App\Models\StatusItem;
+use App\Models\Order;
+use App\Models\Reservation;
 use App\Models\User;
 use App\Models\VerificationSubmission;
 use App\Services\Business\CatalogService;
@@ -55,6 +57,15 @@ class AccountDeletionService
 
             // Other people's AI summaries may quote this user; they regenerate.
             CatchUpBrief::query()->whereIn('conversation_id', $conversationIds)->delete();
+
+            // Orders and reservations stay as records of a sale (their user
+            // link becomes NULL); what the customer typed does not.
+            Order::query()->where('customer_user_id', $user->id)->update([
+                'delivery_address' => null,
+                'pickup_note' => null,
+                'customer_note' => null,
+            ]);
+            Reservation::query()->where('customer_user_id', $user->id)->update(['customer_note' => null]);
 
             $user->delete();
 
