@@ -126,7 +126,7 @@ Agents: do not report a deploy job complete until every post-deploy URL below re
 
 ### Pre-deploy
 
-Production deploys come from `main`. Phase 1A work merges into `phase/1a` first (task PRs use `--base phase/1a`), and `phase/1a` merges into `main` only at release.
+Production deploys come from `main`. Phase work merges into its phase branch first (task PRs use `--base phase/<n>`, `phase/3` now), and the phase branch merges into `main` only at release. Phase 3 release steps: `docs/ops/release-3-18.md`.
 
 Run in order before push:
 
@@ -187,6 +187,25 @@ Chat media, offer images and verification documents are served only from `/api/m
 - GET `https://app.gocha.ai/api/media/conversation-media/1/smoke.jpg` (no `expires`/`signature`) → 403 JSON `FORBIDDEN`. Never 200, never 404.
 - Signed in, open a chat that has a photo and take its `mediaUrl` from `GET /api/conversations/{id}/messages`: it is `https://app.gocha.ai/api/media/...?expires=...&signature=...`. GET it → 200 with `X-Content-Type-Options: nosniff` and `Cache-Control` containing `private`. The same URL with one character of `signature` changed → 403.
 - After `gocha:media-make-private --delete-public`: an old `https://app.gocha.ai/storage/conversation-media/...` URL → 200 SPA shell (`text/html`), not the file.
+
+### Phase 3: business, orders, payments, admin
+
+Run after a deploy that includes `phase/3` (`docs/ops/release-3-18.md`). Defaults: payments, the website reader and AI extraction are off.
+
+- GET `https://app.gocha.ai/api/meta` → 200 JSON with `payments: {enabled: false}` and `businessAi: {extraction: false, websiteReader: false}` until the owner switches them on (`businessAi` stays false while `QUEUE_CONNECTION=sync`)
+- GET `https://app.gocha.ai/api/businesses` → 200 JSON `{listings, paging, categories}` (public, approved listings only)
+- GET `https://app.gocha.ai/api/businesses/industries` → 200 JSON
+- GET `https://app.gocha.ai/api/businesses/no-such-slug-smoke` → 404 JSON `NOT_FOUND`
+- GET `https://app.gocha.ai/api/orders` without a session → 401 `UNAUTHENTICATED`
+- GET `https://app.gocha.ai/api/reservations` without a session → 401 `UNAUTHENTICATED`
+- GET `https://app.gocha.ai/api/businesses/mine/1/orders` without a session → 401 `UNAUTHENTICATED`
+- POST `https://app.gocha.ai/api/orders/1/payment` without a session → 401 `UNAUTHENTICATED`
+- POST `https://app.gocha.ai/api/webhooks/stripe/connect` with body `{}` and no `Stripe-Signature` → 400 JSON `WEBHOOK_SIGNATURE_INVALID` (same for `/platform`). Never 404, 419 or 500
+- GET `https://app.gocha.ai/api/payments/onboarding/1/return` (no signature) → 403 JSON `FORBIDDEN`
+- After the nginx `/admin` rule (`docs/ops/admin.md`): HEAD `https://app.gocha.ai/admin` → 302 to `/admin/login`; GET `/admin/login` → 200 with a `gocha_admin_session` cookie (`path=/admin; secure; httponly; samesite=strict`) and no `XSRF-TOKEN` cookie. Before the rule, `/admin` returns the app shell (200 HTML)
+- After the nginx `/storage/` rule (`docs/ops/security-hotfix-svg.md`): any business photo URL from `GET /api/businesses/{slug}` (`listing.photos[].url`) → 200 `image/jpeg` with `X-Content-Type-Options: nosniff` and the sandbox `Content-Security-Policy`
+- On the server: `crontab -l` contains Gocha's `schedule:run` line (`gocha:orders-expire` runs every minute; unpaid orders expire only with it)
+- Signed in on https://app.gocha.ai/ with a test account: Discover → Businesses lists businesses, a business page opens, and Settings shows My business listings and Order history
 
 ### Realtime and queue
 
