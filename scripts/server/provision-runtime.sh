@@ -73,6 +73,7 @@ fi
 
 supervisor_name_is_ours gocha-reverb
 supervisor_name_is_ours gocha-queue
+supervisor_name_is_ours gocha-website-reader
 
 [[ -f "$SITE_FILE" ]] || die "nginx site file $SITE_FILE not found (set GOCHA_NGINX_SITE_FILE)"
 refuse_rydit "$SITE_FILE"
@@ -304,23 +305,29 @@ if [[ "$BROADCAST_NOW" == "reverb" && ( -z "$QUEUE_NOW" || "$QUEUE_NOW" == "sync
 fi
 
 # ---------------------------------------------------------------------------------------
-section "5. Supervisor programs: gocha-queue, gocha-reverb"
+section "5. Supervisor programs: gocha-queue, gocha-website-reader, gocha-reverb"
 
 # --timeout (60) stays below retry_after (90, config/queue.php) so a job is never run twice.
 # --max-time recycles a worker every hour; supervisor starts it again.
 write_supervisor_program gocha-queue "$PROD_PATH" "$QUEUE_PROCS" 75 \
   "$PHP_BIN" artisan queue:work redis --queue=default --sleep=1 --tries=3 --backoff=5 --timeout=60 --max-time=3600 --max-jobs=1000
 QUEUE_CHANGED="$LAST_CHANGED"
+# Website reader (3-04): its own queue and one process, so slow third-party sites never hold
+# back the default queue. --timeout (85) matches the job and stays below retry_after (90).
+write_supervisor_program gocha-website-reader "$PROD_PATH" 1 95 \
+  "$PHP_BIN" artisan queue:work redis --queue=website-reader --sleep=3 --tries=1 --timeout=85 --max-time=3600 --max-jobs=200
+READER_CHANGED="$LAST_CHANGED"
 write_supervisor_program gocha-reverb "$PROD_PATH" 1 15 \
   "$PHP_BIN" artisan reverb:start --host=127.0.0.1 --port="$REVERB_PORT"
 REVERB_CHANGED="$LAST_CHANGED"
 
-if [[ "$QUEUE_CHANGED" -eq 1 || "$REVERB_CHANGED" -eq 1 ]]; then
+if [[ "$QUEUE_CHANGED" -eq 1 || "$READER_CHANGED" -eq 1 || "$REVERB_CHANGED" -eq 1 ]]; then
   run mkdir -p "$SUPERVISOR_LOG_DIR"
-  supervisor_update gocha-queue gocha-reverb
+  supervisor_update gocha-queue gocha-website-reader gocha-reverb
 fi
 PROGRAMS_OK=1
 supervisor_wait_running gocha-queue || PROGRAMS_OK=0
+supervisor_wait_running gocha-website-reader || PROGRAMS_OK=0
 supervisor_wait_running gocha-reverb || PROGRAMS_OK=0
 if is_apply; then
   if port_in_use "$REVERB_PORT" && port_loopback_only "$REVERB_PORT"; then

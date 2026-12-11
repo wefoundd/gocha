@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\AuthReviewLoginController;
 use App\Http\Controllers\Api\AuthTokenController;
 use App\Services\Auth\ReviewLoginService;
 use App\Http\Controllers\Api\BusinessListingController;
+use App\Http\Controllers\Api\BusinessWebsiteReadController;
 use App\Http\Controllers\Api\CatalogController;
 use App\Http\Controllers\Api\CallController;
 use App\Http\Controllers\Api\CallWebhookController;
@@ -246,6 +247,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/businesses/mine/{businessListing}/sync-reviews', [BusinessListingController::class, 'syncReviews']);
     Route::post('/businesses/mine/{businessListing}/chat', [BusinessListingController::class, 'setChat']);
     Route::delete('/businesses/mine/{businessListing}', [BusinessListingController::class, 'destroy']);
+    // Safe website reader (3-04). Owner only; per-business and per-user limits are in the service.
+    Route::post('/businesses/mine/{businessListing}/website-read', [BusinessWebsiteReadController::class, 'store']);
+    Route::get('/businesses/mine/{businessListing}/website-read', [BusinessWebsiteReadController::class, 'latest']);
+    Route::get('/businesses/mine/{businessListing}/website-read/{websiteRead}', [BusinessWebsiteReadController::class, 'show']);
     // Chat with a business (3-02). New threads have their own hourly/daily cap in BusinessChatService.
     Route::post('/businesses/{businessListing}/conversation', [ConversationController::class, 'startBusiness'])
         ->whereNumber('businessListing')
