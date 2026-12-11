@@ -6,6 +6,7 @@ import type { PublicCatalogItem } from '../../business/catalogApi';
 import { formatDelta, formatMinor } from '../../business/catalogMoney';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
+import { isolate } from '../ui/structuredCardModel';
 
 export type CatalogTag = { label: string; tone: 'neutral' | 'danger' | 'primary' };
 
@@ -28,7 +29,10 @@ type Props = {
  */
 export function CatalogItemRow({ item, tags = [], showOptions = false, right, onPress, divider = false, accessibilityHint }: Props) {
   const { theme } = useGochaTheme();
-  const { t, language } = useLanguage();
+  const { t, language, rtl } = useLanguage();
+  // Every line starts on the app's side whatever script the owner typed in;
+  // user text sits in a first-strong isolate (as the structured card does).
+  const line = { writingDirection: rtl ? 'rtl' : 'ltr', textAlign: 'auto' } as const;
   const { colors, spacing, radii, sizes } = theme;
   const font = { fontFamily: theme.typography.sans };
   const price = formatMinor(item.priceMinor, item.currency, item.currencyDecimals, language);
@@ -68,23 +72,23 @@ export function CatalogItemRow({ item, tags = [], showOptions = false, right, on
         </View>
       )}
       <View style={[styles.flex, { gap: spacing.xs / 2 }]}>
-        <Text style={[theme.text.label, font, styles.start, { color: colors.text }]} numberOfLines={2}>
-          {item.name}
+        <Text style={[theme.text.label, font, line, { color: colors.text }]} numberOfLines={2}>
+          {isolate(item.name)}
         </Text>
         {item.description ? (
-          <Text style={[theme.text.caption, font, styles.start, { color: colors.textSecondary }]} numberOfLines={3}>
-            {item.description}
+          <Text style={[theme.text.caption, font, line, { color: colors.textSecondary }]} numberOfLines={3}>
+            {isolate(item.description)}
           </Text>
         ) : null}
         {showOptions
           ? item.options.map((group) => (
-              <Text key={group.id} style={[theme.text.caption, font, styles.start, { color: colors.textSecondary }]}>
-                {group.name}
+              <Text key={group.id} style={[theme.text.caption, font, line, { color: colors.textSecondary }]}>
+                {isolate(group.name)}
                 {group.required ? ` (${t('catalog.required')})` : ''}:{' '}
                 {group.values
                   .map((value) => {
                     const delta = formatDelta(value.priceDeltaMinor, item.currency, item.currencyDecimals, language);
-                    return delta ? `${value.name} ${delta}` : value.name;
+                    return delta ? `${isolate(value.name)} ${isolate(delta)}` : isolate(value.name);
                   })
                   .join(' · ')}
               </Text>
@@ -130,6 +134,5 @@ const styles = StyleSheet.create({
   photo: { width: 64, height: 64, overflow: 'hidden' },
   center: { alignItems: 'center', justifyContent: 'center' },
   flex: { flex: 1, minWidth: 0 },
-  start: { textAlign: 'auto' },
   tags: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center' },
 });

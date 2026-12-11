@@ -168,20 +168,6 @@ export function CatalogItemSheet({ visible, onClose, listingId, item, catalog, o
         <View style={{ gap: spacing.sm }}>
           {serverError ? <Banner tone="error" message={serverError} /> : null}
           <Button label={t('common.save')} loading={saving} fullWidth onPress={() => void save()} />
-          {item ? (
-            <Button
-              label={t('catalog.delete')}
-              variant="destructive"
-              disabled={saving}
-              fullWidth
-              onPress={() => void remove()}
-            />
-          ) : null}
-          {deleteArmed ? (
-            <Text style={[theme.text.caption, font, styles.center, { color: colors.dangerText }]}>
-              {t('catalog.deleteConfirm')}
-            </Text>
-          ) : null}
         </View>
       }>
       <View style={{ gap: spacing.lg, paddingBottom: spacing.lg }}>
@@ -426,6 +412,24 @@ export function CatalogItemSheet({ visible, onClose, listingId, item, catalog, o
             style={styles.selfStart}
           />
         </View>
+
+        {item ? (
+          <View style={{ gap: spacing.sm }}>
+            <Button
+              label={t('catalog.delete')}
+              variant="destructive"
+              icon="trash-outline"
+              disabled={saving}
+              fullWidth
+              onPress={() => void remove()}
+            />
+            {deleteArmed ? (
+              <Text style={[theme.text.caption, font, styles.center, { color: colors.dangerText }]}>
+                {t('catalog.deleteConfirm')}
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
       </View>
     </Sheet>
   );
