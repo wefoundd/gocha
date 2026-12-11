@@ -126,13 +126,16 @@ feature)`, `canProcessContentOf(sender, feature)`, `canShowOutputTo(viewer, feat
 `filterMessages(messages, feature)`. The pipeline asks it in two places: the hook
 (`messageMayStartWork`: did this sender agree to any scope?) and the gate (`canTrigger` for the
 feature). `CatchUpBriefGenerator` asks it too, with the flag on and off: `canTrigger($reader)`,
-`filterMessages()` for the senders, and `stillAllows()` again before a brief is stored. Each
+`filterMessages()` for the senders, and `stillAllowsContentOf()` (the reader and every sender in
+the prompt, rows locked) again before a brief is stored. Each
 feature needs a consent version (`gocha.ai.consent.feature_versions`): `catch_up` and
 `assistant_chat` need 1, `retrieval_index`, `attention` and `suggested_replies` need 2 (the
 always-on wording), so a consumer of those must pass its own feature name to
 `filterMessages`. On withdrawal `PurgeAiDerivedData` runs the purgers in
-`gocha.ai.consent.purgers`; a consumer that stores derived data adds one. The ledger holds no
-content and is kept.
+`gocha.ai.consent.purgers` with the withdrawal time (`purge(userId, before)`: only data made up
+to it); a consumer that stores derived data adds one. Until a purge succeeds
+`users.ai_purge_pending_at` stays set and `gocha:ai-consent-purge-retry` runs it again every 5
+minutes. The ledger holds no content and is kept.
 
 ## 5. Budgets
 

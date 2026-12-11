@@ -21,6 +21,7 @@ use App\Services\Alerts\SuperAdminAlerter;
 use App\Support\MessagePreview;
 use App\Support\MessageType;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -193,6 +194,13 @@ class CatchUpBriefGenerator
         );
 
         if ($messages->isEmpty()) {
+            // Nothing left that may be summarized (for example the only other
+            // sender turned AI off): an older brief would still show their words.
+            CatchUpBrief::query()
+                ->where('user_id', $user->id)
+                ->where('conversation_id', $conversation->id)
+                ->delete();
+
             return self::SKIPPED;
         }
 
@@ -248,27 +256,47 @@ class CatchUpBriefGenerator
             throw $e;
         }
 
-        // Asked again: the reader may have turned AI off while the model was
-        // answering, and the purge has then already run. Nothing is stored.
-        if (! $this->consent->stillAllows((int) $user->id, AiConsent::CATCH_UP)) {
-            return self::SKIPPED;
-        }
+        // Asked again: the reader, or anyone whose messages are in the prompt, may
+        // have turned AI off while the model was answering, and the purge has then
+        // already run. Nothing is stored. Their user rows stay locked until the
+        // brief is written, so a withdrawal saved meanwhile waits for it and its
+        // purge then deletes it.
+        // The reader is one of them.
+        $people = $messages->pluck('sender_user_id')->push($user->id)->map(fn ($id) => (int) $id)->unique()->values()->all();
+        $stored = DB::transaction(function () use ($user, $conversation, $people, $validated, $latest) {
+            if (! $this->consent->stillAllowsContentOf($people, AiConsent::CATCH_UP, lock: true)) {
+                return false;
+            }
 
-        CatchUpBrief::query()->updateOrCreate(
-            [
+            CatchUpBrief::query()->updateOrCreate(
+                [
+                    'user_id' => $user->id,
+                    'conversation_id' => $conversation->id,
+                ],
+                [
+                    'summary' => $validated['summary'],
+                    'attention' => $validated['attention'],
+                    'plans' => $validated['plans'],
+                    'priority' => $validated['priority'],
+                    'source_message_id' => $latest->id,
+                    'source_created_at' => $latest->created_at,
+                    'generated_at' => now(),
+                ],
+            );
+
+            return true;
+        });
+
+        if (! $stored) {
+            Log::info('gocha.catch_up.brief_discarded', [
+                'correlation_id' => $correlationId,
                 'user_id' => $user->id,
                 'conversation_id' => $conversation->id,
-            ],
-            [
-                'summary' => $validated['summary'],
-                'attention' => $validated['attention'],
-                'plans' => $validated['plans'],
-                'priority' => $validated['priority'],
-                'source_message_id' => $latest->id,
-                'source_created_at' => $latest->created_at,
-                'generated_at' => now(),
-            ],
-        );
+                'reason' => 'consent',
+            ]);
+
+            return self::SKIPPED;
+        }
 
         Log::info('gocha.catch_up.brief_written', [
             'correlation_id' => $correlationId,

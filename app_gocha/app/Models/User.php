@@ -69,6 +69,7 @@ class User extends Authenticatable
         'ai_consent_version' => 'integer',
         'ai_consent_version_agreed_at' => 'datetime',
         'ai_consent_reask_deferred_version' => 'integer',
+        'ai_purge_pending_at' => 'datetime',
         'read_receipts_enabled' => 'boolean',
         'notify_messages' => 'boolean',
         'notify_previews' => 'boolean',

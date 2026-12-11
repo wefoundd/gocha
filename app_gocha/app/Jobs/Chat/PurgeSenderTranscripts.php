@@ -5,6 +5,7 @@ namespace App\Jobs\Chat;
 use App\Models\Message;
 use App\Services\Chat\ChatRealtime;
 use App\Services\Chat\VoiceTranscriptionService;
+use Carbon\CarbonImmutable;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -25,11 +26,13 @@ class PurgeSenderTranscripts implements ShouldQueue
 
     public int $timeout = 85;
 
-    public function __construct(public int $userId) {}
+    /** @param  int|null  $before  Unix time of the withdrawal; only transcripts queued up to it go. */
+    public function __construct(public int $userId, public ?int $before = null) {}
 
     public function handle(VoiceTranscriptionService $transcripts, ChatRealtime $realtime): void
     {
-        foreach (array_chunk($transcripts->purgeForSender($this->userId), self::BATCH) as $ids) {
+        $before = $this->before !== null ? CarbonImmutable::createFromTimestamp($this->before) : null;
+        foreach (array_chunk($transcripts->purgeForSender($this->userId, $before), self::BATCH) as $ids) {
             Message::query()->with(['sender', 'transcript'])->whereIn('id', $ids)->get()
                 ->each(fn (Message $message) => $realtime->messageUpdated($message, 'transcript'));
         }

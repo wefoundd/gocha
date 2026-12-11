@@ -6,6 +6,9 @@ use App\Jobs\Ai\PurgeAiDerivedData;
 use App\Models\Message;
 use App\Models\User;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
+use Throwable;
 
 /**
  * The one place that decides AI consent (4-02, docs/design/ai-consent.md).
@@ -102,9 +105,36 @@ class AiConsent
      * moment just before a result is stored: consent may have been withdrawn
      * while the model was answering.
      */
-    public function stillAllows(int $userId, string $feature): bool
+    public function stillAllows(int $userId, string $feature, bool $lock = false): bool
     {
-        return $this->canTrigger(User::query()->find($userId), $feature);
+        return $this->stillAllowsContentOf([$userId], $feature, $lock);
+    }
+
+    /**
+     * Do all these people still allow this feature? Read from the database
+     * again in one query, for the moment just before a result built from their
+     * content is stored. A person who is gone counts as no.
+     *
+     * With `$lock` (inside a transaction) the user rows are locked until the
+     * commit: a withdrawal saved meanwhile waits for the result to be stored,
+     * and its purge, which runs after that commit, then deletes it. Without the
+     * lock a withdrawal could land between this check and the write.
+     *
+     * @param  array<int, int>  $userIds
+     */
+    public function stillAllowsContentOf(array $userIds, string $feature, bool $lock = false): bool
+    {
+        $ids = array_values(array_unique(array_map('intval', $userIds)));
+        if ($ids === []) {
+            return true;
+        }
+
+        $users = User::query()->whereIn('id', $ids)->when($lock, fn ($query) => $query->lockForUpdate())->get();
+        if ($users->count() !== count($ids)) {
+            return false;
+        }
+
+        return $users->every(fn (User $user) => $this->canTrigger($user, $feature));
     }
 
     // ------------------------------------------------------------- versions
@@ -196,19 +226,35 @@ class AiConsent
     /**
      * The person turned AI off. From this save on every question above answers
      * no for them, also in jobs that were already queued (they ask again when
-     * they run). Their derived data is deleted by a job after the commit.
+     * they run). Their derived data is deleted by a job after the commit; the
+     * same save sets `ai_purge_pending_at`, which only a purge that finished
+     * clears, so a purge that failed or was never queued is run again by
+     * `gocha:ai-consent-purge-retry`.
      */
     public function withdraw(User $user): void
     {
+        $at = now()->startOfSecond();
         $user->forceFill([
             'ai_features_enabled' => false,
-            'ai_consent_decided_at' => now(),
+            'ai_consent_decided_at' => $at,
             'ai_consent_version' => null,
             'ai_consent_version_agreed_at' => null,
             'ai_consent_reask_deferred_version' => null,
+            // Durable until a purge succeeds: gocha:ai-consent-purge-retry runs it again.
+            'ai_purge_pending_at' => $at,
         ])->save();
 
-        PurgeAiDerivedData::dispatch((int) $user->id)->afterCommit();
+        $userId = (int) $user->id;
+        DB::afterCommit(function () use ($userId, $at) {
+            // The switch is saved and the marker is set, so a failure here must not
+            // turn "AI off" into an error: on a sync queue the purge runs inside
+            // this request. It is reported and the scheduled retry finishes it.
+            try {
+                Bus::dispatch(new PurgeAiDerivedData($userId, $at->getTimestamp()));
+            } catch (Throwable $e) {
+                report($e);
+            }
+        });
     }
 
     /** "Not now" on the re-ask sheet: keep what they agreed to and do not show the sheet again for this version. */

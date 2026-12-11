@@ -2,6 +2,8 @@
 
 namespace App\Services\Ai\Consent;
 
+use Carbon\CarbonInterface;
+
 /**
  * Deletes one kind of AI-derived data of one user after they withdrew AI
  * consent (4-02, docs/design/ai-consent.md). Registered in
@@ -13,5 +15,10 @@ namespace App\Services\Ai\Consent;
  */
 interface AiDerivedDataPurger
 {
-    public function purge(int $userId): void;
+    /**
+     * @param  CarbonInterface|null  $before  the withdrawal time: delete only what was
+     *                                        made up to it, so data made after the person
+     *                                        turned AI back on stays. Null: everything.
+     */
+    public function purge(int $userId, ?CarbonInterface $before = null): void;
 }

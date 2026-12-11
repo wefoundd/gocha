@@ -5,21 +5,29 @@ namespace Tests\Feature;
 use App\Jobs\Ai\ProcessConversationAi;
 use App\Jobs\Ai\PurgeAiDerivedData;
 use App\Models\CatchUpBrief;
+use App\Models\ConversationParticipant;
 use App\Models\Message;
 use App\Models\MessageTranscript;
 use App\Models\User;
+use App\Services\Ai\Consent\AiDerivedDataPurger;
+use App\Services\Ai\Consent\Purgers\MessageTranslationPurger;
 use App\Services\Ai\OpenAiCallResult;
 use App\Services\Ai\Pipeline\AiConsent;
 use App\Services\Ai\Pipeline\AiFeature;
 use App\Services\Ai\Pipeline\AiGate;
 use App\Services\Ai\Pipeline\AiPipeline;
 use App\Services\Ai\Pipeline\AiRefusedException;
+use App\Services\CatchUp\CatchUpBriefGenerator;
+use Carbon\CarbonInterface;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
+use RuntimeException;
 use Tests\Support\InteractsWithAiPipeline;
 use Tests\TestCase;
 
@@ -266,9 +274,12 @@ class AiConsentTest extends TestCase
         Queue::fake([ProcessConversationAi::class]);
         $alice = User::factory()->aiAlwaysOn()->create();
         $bob = User::factory()->aiEnabled()->create();
+        $carol = User::factory()->aiEnabled()->create();
         $conversationId = $this->startAiConversation($alice, $bob);
+        $withoutAlice = $this->startAiConversation($bob, $carol);
         $this->sendAiText($alice, $conversationId, 'Hallo zusammen');
         $this->sendAiText($bob, $conversationId, 'Hello back');
+        $this->sendAiText($carol, $withoutAlice, 'Just us');
         [$fromAlice, $fromBob] = Message::query()->where('conversation_id', $conversationId)->orderBy('id')->get()->all();
         $fromAlice->forceFill(['metadata' => ['source_language' => 'de', 'translations' => ['en' => 'Hello everyone']]])->save();
         $fromBob->forceFill(['metadata' => ['source_language' => 'en', 'translations' => ['de' => 'Hallo zurück']]])->save();
@@ -279,6 +290,10 @@ class AiConsentTest extends TestCase
                 'attention' => [], 'plans' => [], 'priority' => 'low', 'source_message_id' => $fromBob->id, 'generated_at' => now(),
             ]);
         }
+        CatchUpBrief::query()->create([
+            'user_id' => $bob->id, 'conversation_id' => $withoutAlice, 'summary' => 'Carol said hi.',
+            'attention' => [], 'plans' => [], 'priority' => 'low', 'source_message_id' => $fromBob->id, 'generated_at' => now(),
+        ]);
 
         $this->actingAs($alice)->postJson('/api/profile/ai-consent', ['enabled' => false])
             ->assertOk()
@@ -293,15 +308,20 @@ class AiConsentTest extends TestCase
         $this->assertSame(MessageTranscript::UNAVAILABLE, $transcript->status);
         $this->assertNull($transcript->text);
         $this->assertNull($alice->fresh()->ai_consent_version);
+        // The purge finished, so nothing is left for the scheduled retry.
+        $this->assertNull($alice->fresh()->ai_purge_pending_at);
 
-        // Bob's: untouched. His existing brief is not rewritten.
-        $this->assertDatabaseHas('catch_up_briefs', ['user_id' => $bob->id, 'summary' => 'They said hello.']);
+        // Strict: every reader's brief of a chat Alice is in goes (no model call);
+        // it is written again later without her messages.
+        $this->assertDatabaseMissing('catch_up_briefs', ['conversation_id' => $conversationId]);
+        // Bob's brief of a chat without Alice and his own translations: untouched.
+        $this->assertDatabaseHas('catch_up_briefs', ['user_id' => $bob->id, 'conversation_id' => $withoutAlice, 'summary' => 'Carol said hi.']);
         $this->assertSame('Hallo zurück', $fromBob->fresh()->metadata['translations']['de']);
 
         // Safe to run again, with nothing left to delete.
         (new PurgeAiDerivedData((int) $alice->id))->handle();
         (new PurgeAiDerivedData((int) $alice->id))->handle();
-        $this->assertDatabaseHas('catch_up_briefs', ['user_id' => $bob->id]);
+        $this->assertDatabaseHas('catch_up_briefs', ['user_id' => $bob->id, 'conversation_id' => $withoutAlice]);
         $this->assertSame('Hallo zusammen', $fromAlice->fresh()->body);
     }
 
@@ -360,6 +380,268 @@ class AiConsentTest extends TestCase
         $this->artisan('gocha:catch-up-generate')->assertSuccessful();
 
         $this->assertDatabaseMissing('catch_up_briefs', ['user_id' => $alice->id]);
+    }
+
+    // ---------------------------------------- PR #113 review: translations (H1, L1)
+
+    public function test_a_stored_translation_is_not_shown_once_its_sender_turned_ai_off(): void
+    {
+        Http::fake();
+        Queue::fake([ProcessConversationAi::class]);
+        $sender = User::factory()->aiEnabled()->create(['language' => 'he']);
+        $viewer = User::factory()->aiEnabled()->create(['language' => 'en']);
+        $conversationId = $this->startAiConversation($sender, $viewer);
+        $this->sendAiText($sender, $conversationId, 'שלום מה נשמע');
+        $message = Message::query()->where('conversation_id', $conversationId)->firstOrFail();
+        $message->forceFill(['metadata' => ['source_language' => 'he', 'translations' => ['en' => 'STORED-TRANSLATION']]])->save();
+
+        // Shown while the sender allows it.
+        $this->actingAs($viewer)->getJson("/api/conversations/{$conversationId}/messages")
+            ->assertJsonPath('messages.0.text', 'STORED-TRANSLATION');
+
+        // The sender's switch is off but the purge has not removed it yet (pending, failed, or racing).
+        $sender->forceFill(['ai_features_enabled' => false, 'ai_consent_version' => null])->save();
+
+        $messages = $this->actingAs($viewer)->getJson("/api/conversations/{$conversationId}/messages")->assertOk()
+            ->assertJsonPath('messages.0.isTranslated', false)
+            ->assertJsonPath('messages.0.text', 'שלום מה נשמע');
+        $list = $this->actingAs($viewer)->getJson('/api/conversations')->assertOk();
+        foreach ([$messages, $list] as $response) {
+            $this->assertStringNotContainsString('STORED-TRANSLATION', $response->getContent());
+        }
+        Http::assertNothingSent();
+    }
+
+    public function test_a_translation_in_flight_when_the_sender_withdraws_stores_nothing_and_restores_nothing(): void
+    {
+        Queue::fake([ProcessConversationAi::class]);
+        $sender = User::factory()->aiEnabled()->create(['language' => 'he']);
+        $viewer = User::factory()->aiEnabled()->create(['language' => 'en']);
+        $conversationId = $this->startAiConversation($sender, $viewer);
+        $this->sendAiText($sender, $conversationId, 'שלום מה נשמע');
+        $message = Message::query()->where('conversation_id', $conversationId)->firstOrFail();
+        // A translation made earlier for a German reader.
+        $message->forceFill(['metadata' => ['source_language' => 'he', 'translations' => ['de' => 'STORED-DE']]])->save();
+
+        Http::fake(function () use ($sender) {
+            // The sender turns AI off while OpenAI is translating. On the sync queue the purge runs now.
+            app(AiConsent::class)->withdraw($sender->fresh());
+
+            return Http::response(['choices' => [['message' => ['content' => json_encode(['source' => 'he', 'text' => 'LATE-EN'])]]]]);
+        });
+
+        $response = $this->actingAs($viewer)->getJson("/api/conversations/{$conversationId}/messages")->assertOk()
+            ->assertJsonPath('messages.0.isTranslated', false);
+        $this->assertStringNotContainsString('LATE-EN', $response->getContent());
+        Http::assertSentCount(1);
+
+        // Neither the new translation nor the one the purge removed is written back.
+        $metadata = $message->fresh()->metadata;
+        $this->assertArrayNotHasKey('translations', $metadata);
+        $this->assertSame('he', $metadata['source_language']);
+    }
+
+    public function test_the_translation_purge_keeps_a_metadata_key_written_while_it_runs(): void
+    {
+        Queue::fake([ProcessConversationAi::class]);
+        $alice = User::factory()->aiEnabled()->create();
+        $bob = User::factory()->aiEnabled()->create();
+        $conversationId = $this->startAiConversation($alice, $bob);
+        $this->sendAiText($alice, $conversationId, 'Hallo');
+        $message = Message::query()->where('conversation_id', $conversationId)->firstOrFail();
+        $message->forceFill(['metadata' => ['source_language' => 'de', 'translations' => ['en' => 'Hello']]])->save();
+
+        // Someone else writes another key right after the purge has found the row.
+        $written = false;
+        DB::listen(function ($query) use (&$written, $message) {
+            // The purge's search for rows (quotes differ between SQLite and MariaDB).
+            if (! $written && str_contains(str_replace(['"', '`'], '', $query->sql), 'from messages where sender_user_id')) {
+                $written = true;
+                DB::table('messages')->where('id', $message->id)->update([
+                    'metadata' => json_encode(['source_language' => 'de', 'translations' => ['en' => 'Hello'], 'pinned_by' => 7]),
+                ]);
+            }
+        });
+
+        app(MessageTranslationPurger::class)->purge((int) $alice->id);
+
+        $this->assertTrue($written);
+        $this->assertEquals(['source_language' => 'de', 'pinned_by' => 7], $message->fresh()->metadata);
+    }
+
+    // ------------------------------------- PR #113 review: purge retry (M1)
+
+    public function test_a_purge_that_fails_on_the_sync_queue_still_turns_ai_off_and_the_schedule_finishes_it(): void
+    {
+        $this->assertSame('sync', config('queue.default'));
+        Queue::fake([ProcessConversationAi::class]);
+        $alice = User::factory()->aiEnabled()->create();
+        $bob = User::factory()->aiEnabled()->create();
+        $conversationId = $this->startAiConversation($alice, $bob);
+        $this->sendAiText($bob, $conversationId, 'From Bob');
+        CatchUpBrief::query()->create([
+            'user_id' => $alice->id, 'conversation_id' => $conversationId, 'summary' => 'Bob wrote.',
+            'attention' => [], 'plans' => [], 'priority' => 'low', 'source_message_id' => 1, 'generated_at' => now(),
+        ]);
+
+        $failing = true;
+        $runs = 0;
+        // A purger whose storage is down; by reference so the test can count and fix it.
+        app()->bind('test.flaky-purger', function () use (&$failing, &$runs) {
+            return new class($failing, $runs) implements AiDerivedDataPurger
+            {
+                public function __construct(private bool &$failing, private int &$runs) {}
+
+                public function purge(int $userId, ?CarbonInterface $before = null): void
+                {
+                    $this->runs++;
+                    if ($this->failing) {
+                        throw new RuntimeException('storage is down');
+                    }
+                }
+            };
+        });
+        config(['gocha.ai.consent.purgers' => [...config('gocha.ai.consent.purgers'), 'test.flaky-purger']]);
+
+        // The switch saved, so "AI off" answers 200 even though the purge threw inside the request.
+        $this->actingAs($alice)->postJson('/api/profile/ai-consent', ['enabled' => false])
+            ->assertOk()
+            ->assertJsonPath('user.aiFeaturesEnabled', false)
+            ->assertJsonPath('user.aiConsent.enabled', false);
+        $this->assertSame(1, $runs);
+        $this->assertFalse(app(AiConsent::class)->canTrigger($alice->fresh(), AiConsent::CATCH_UP));
+        $this->assertNotNull($alice->fresh()->ai_purge_pending_at);
+        // The other purgers still ran.
+        $this->assertDatabaseMissing('catch_up_briefs', ['user_id' => $alice->id]);
+
+        // The retry leaves a fresh marker to the queued job, then keeps trying while it fails.
+        $this->artisan('gocha:ai-consent-purge-retry')->assertSuccessful();
+        $this->assertSame(1, $runs);
+        $this->travel(6)->minutes();
+        $this->artisan('gocha:ai-consent-purge-retry')->assertFailed();
+        $this->assertSame(2, $runs);
+        $this->assertNotNull($alice->fresh()->ai_purge_pending_at);
+
+        $failing = false;
+        $this->artisan('gocha:ai-consent-purge-retry')->assertSuccessful();
+        $this->assertSame(3, $runs);
+        $this->assertNull($alice->fresh()->ai_purge_pending_at);
+
+        // Nothing pending: the next run does nothing.
+        $this->artisan('gocha:ai-consent-purge-retry')->assertSuccessful();
+        $this->assertSame(3, $runs);
+    }
+
+    public function test_the_purge_retry_is_scheduled(): void
+    {
+        $events = collect(app(Schedule::class)->events())
+            ->filter(fn ($event) => str_contains((string) $event->command, 'gocha:ai-consent-purge-retry'));
+
+        $this->assertCount(1, $events);
+        $this->assertSame('*/5 * * * *', $events->first()->expression);
+    }
+
+    // ------------------------------------- PR #113 review: Catch Up (M2)
+
+    public function test_a_brief_with_nothing_left_to_summarize_is_deleted_without_a_model_call(): void
+    {
+        Http::fake();
+        Queue::fake([ProcessConversationAi::class]);
+        $alice = User::factory()->aiEnabled()->create();
+        $bob = User::factory()->aiEnabled()->create();
+        $conversationId = $this->startAiConversation($alice, $bob);
+        $this->sendAiText($alice, $conversationId, 'ALICE-ONLY');
+        $message = Message::query()->where('conversation_id', $conversationId)->firstOrFail();
+        CatchUpBrief::query()->create([
+            'user_id' => $bob->id, 'conversation_id' => $conversationId, 'summary' => 'ALICE-SAID-THINGS',
+            'attention' => [], 'plans' => [], 'priority' => 'low', 'source_message_id' => $message->id, 'generated_at' => now(),
+        ]);
+
+        // Alice's switch is off; her messages may no longer be summarized.
+        $alice->forceFill(['ai_features_enabled' => false, 'ai_consent_version' => null])->save();
+        $this->artisan('gocha:catch-up-generate')->assertSuccessful();
+
+        $this->assertDatabaseMissing('catch_up_briefs', ['user_id' => $bob->id, 'conversation_id' => $conversationId]);
+        Http::assertNothingSent();
+    }
+
+    public function test_a_brief_is_discarded_when_a_sender_in_the_prompt_withdraws_while_the_model_answers(): void
+    {
+        Queue::fake([ProcessConversationAi::class]);
+        $alice = User::factory()->aiEnabled()->create();
+        $bob = User::factory()->aiEnabled()->create();
+        $conversationId = $this->startAiConversation($alice, $bob);
+        $this->sendAiText($alice, $conversationId, 'ALICE-IN-THE-PROMPT');
+        $this->sendAiText($bob, $conversationId, 'From Bob');
+
+        Http::fake(function (Request $request) use ($alice) {
+            $this->assertStringContainsString('ALICE-IN-THE-PROMPT', $request->body());
+            // Alice, a sender in Bob's prompt, turns AI off while OpenAI writes Bob's brief.
+            app(AiConsent::class)->withdraw($alice->fresh());
+
+            return Http::response(['choices' => [['message' => ['content' => json_encode(['summary' => 'LATE', 'attention' => [], 'plans' => [], 'priority' => 'low'])]]]]);
+        });
+
+        $participant = ConversationParticipant::query()->where('conversation_id', $conversationId)->where('user_id', $bob->id)->firstOrFail();
+        $result = app(CatchUpBriefGenerator::class)->refreshParticipant($participant, 'test');
+
+        $this->assertSame(CatchUpBriefGenerator::SKIPPED, $result);
+        $this->assertDatabaseMissing('catch_up_briefs', ['user_id' => $bob->id]);
+        Http::assertSentCount(1);
+    }
+
+    // ---------------------------- PR #113 review: only what was made before (L2)
+
+    public function test_a_late_purge_keeps_what_was_made_after_ai_was_turned_back_on(): void
+    {
+        Queue::fake([ProcessConversationAi::class, PurgeAiDerivedData::class]);
+        $alice = User::factory()->aiEnabled()->create();
+        $bob = User::factory()->aiEnabled()->create();
+        $conversationId = $this->startAiConversation($alice, $bob);
+        $this->sendAiText($alice, $conversationId, 'Erste Nachricht');
+        $old = Message::query()->where('conversation_id', $conversationId)->firstOrFail();
+        $old->forceFill(['metadata' => ['source_language' => 'de', 'translations' => ['en' => 'OLD-TRANSLATION']]])->save();
+        MessageTranscript::query()->create(['message_id' => $old->id, 'status' => MessageTranscript::DONE, 'text' => 'OLD-TRANSCRIPT']);
+        CatchUpBrief::query()->create([
+            'user_id' => $alice->id, 'conversation_id' => $conversationId, 'summary' => 'OLD-BRIEF',
+            'attention' => [], 'plans' => [], 'priority' => 'low', 'source_message_id' => $old->id, 'generated_at' => now(),
+        ]);
+
+        // A worker queue: the purge is queued with the time of the withdrawal...
+        $this->travel(1)->minutes();
+        $this->actingAs($alice)->postJson('/api/profile/ai-consent', ['enabled' => false])->assertOk();
+        $job = null;
+        Queue::assertPushed(PurgeAiDerivedData::class, function (PurgeAiDerivedData $pushed) use (&$job) {
+            $job = $pushed;
+
+            return true;
+        });
+        $this->assertSame($alice->fresh()->ai_purge_pending_at->getTimestamp(), $job->withdrawnAt);
+
+        // ...and runs only after Alice turned AI back on and new AI data was made.
+        $this->travel(2)->minutes();
+        $this->actingAs($alice)->postJson('/api/profile/ai-consent', ['enabled' => true])->assertOk();
+        $this->sendAiText($alice, $conversationId, 'Zweite Nachricht');
+        $new = Message::query()->where('conversation_id', $conversationId)->orderByDesc('id')->firstOrFail();
+        $new->forceFill(['metadata' => ['source_language' => 'de', 'translations' => ['en' => 'NEW-TRANSLATION']]])->save();
+        MessageTranscript::query()->create(['message_id' => $new->id, 'status' => MessageTranscript::DONE, 'text' => 'NEW-TRANSCRIPT']);
+        CatchUpBrief::query()->where('user_id', $alice->id)->delete();
+        CatchUpBrief::query()->create([
+            'user_id' => $alice->id, 'conversation_id' => $conversationId, 'summary' => 'NEW-BRIEF',
+            'attention' => [], 'plans' => [], 'priority' => 'low', 'source_message_id' => $new->id, 'generated_at' => now(),
+        ]);
+        $this->travel(1)->minutes();
+
+        $job->handle();
+
+        // Made before the withdrawal: gone.
+        $this->assertArrayNotHasKey('translations', $old->fresh()->metadata);
+        $this->assertNull(MessageTranscript::query()->where('message_id', $old->id)->value('text'));
+        // Made after AI was turned back on: kept.
+        $this->assertSame('NEW-TRANSLATION', $new->fresh()->metadata['translations']['en']);
+        $this->assertSame('NEW-TRANSCRIPT', MessageTranscript::query()->where('message_id', $new->id)->firstOrFail()->text);
+        $this->assertDatabaseHas('catch_up_briefs', ['user_id' => $alice->id, 'summary' => 'NEW-BRIEF']);
+        $this->assertNull($alice->fresh()->ai_purge_pending_at);
     }
 
     // -------------------------------------------------------------- helpers

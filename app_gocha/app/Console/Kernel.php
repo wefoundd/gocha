@@ -25,6 +25,12 @@ class Kernel extends ConsoleKernel
             ->everyFiveMinutes()
             ->withoutOverlapping(10);
 
+        // AI consent withdrawals whose purge failed or never ran (4-02, docs/design/ai-consent.md
+        // section 6): `users.ai_purge_pending_at` is still set. A no-op while nothing is pending.
+        $schedule->command('gocha:ai-consent-purge-retry')
+            ->everyFiveMinutes()
+            ->withoutOverlapping(10);
+
         $schedule->command('gocha:status-prune')
             ->hourly()
             ->withoutOverlapping(10);

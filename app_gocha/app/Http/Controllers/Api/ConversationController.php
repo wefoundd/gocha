@@ -964,7 +964,8 @@ class ConversationController extends Controller
 
         $messages = $latestIds->isEmpty()
             ? collect()
-            : Message::query()->whereIn('id', $latestIds)->get()->keyBy('conversation_id');
+            // The sender: a stored translation is shown only while they allow AI (4-02).
+            : Message::query()->with('sender')->whereIn('id', $latestIds)->get()->keyBy('conversation_id');
 
         foreach ($ids as $id) {
             $this->latestIncoming[(int) $id] = $messages->get($id);

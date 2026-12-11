@@ -1,5 +1,6 @@
 import type { AuthUser } from '../src/api/client';
 import {
+  AI_CONSENT_ALWAYS_ON_VERSION,
   aiConsentUpdateAvailable,
   aiConsentWordingVersion,
   shouldAskAiConsentAgain,
@@ -41,6 +42,18 @@ describe('AI consent re-ask (4-02)', () => {
     expect(aiConsentUpdateAvailable(off)).toBe(false);
     // Turning it on now records the wording the server asks for.
     expect(aiConsentWordingVersion(off)).toBe(2);
+  });
+
+  it('does not offer a wording newer than this build ships, so the sheet cannot loop', () => {
+    // The server asks for version 3; this build can only show up to 2. Agreeing
+    // would record 2, the server would still say reask, and the sheet would return.
+    const newer = user({ aiConsent: { ...status, requiredVersion: AI_CONSENT_ALWAYS_ON_VERSION + 1 } });
+    expect(shouldAskAiConsentAgain(newer)).toBe(false);
+    expect(aiConsentUpdateAvailable(newer)).toBe(false);
+
+    const shipped = user({ aiConsent: { ...status, requiredVersion: AI_CONSENT_ALWAYS_ON_VERSION } });
+    expect(shouldAskAiConsentAgain(shipped)).toBe(true);
+    expect(aiConsentUpdateAvailable(shipped)).toBe(true);
   });
 
   it('never records a wording this build has no copy for', () => {

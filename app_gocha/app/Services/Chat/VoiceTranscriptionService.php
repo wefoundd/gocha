@@ -17,6 +17,7 @@ use App\Services\Locale\MessageTranslationService;
 use App\Services\Media\PrivateMedia;
 use App\Support\AppLanguage;
 use App\Support\MessageType;
+use Carbon\CarbonInterface;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -239,14 +240,16 @@ class VoiceTranscriptionService
      * The sender turned AI processing off: wipe the transcripts of their notes
      * (text and translations gone, status unavailable). Returns the ids of the
      * messages that changed, for the caller to announce. Run by the
-     * PurgeSenderTranscripts job.
+     * PurgeSenderTranscripts job. With `$before` (the withdrawal time), only
+     * transcripts queued up to then: one made after they turned AI back on stays.
      *
      * @return list<int>
      */
-    public function purgeForSender(int $userId): array
+    public function purgeForSender(int $userId, ?CarbonInterface $before = null): array
     {
         $ids = MessageTranscript::query()
             ->whereIn('message_id', Message::query()->select('id')->where('sender_user_id', $userId))
+            ->when($before !== null, fn ($query) => $query->where('created_at', '<=', $before))
             ->where(fn ($query) => $query->where('status', '!=', MessageTranscript::UNAVAILABLE)
                 ->orWhereNotNull('text')
                 ->orWhereNotNull('translations'))

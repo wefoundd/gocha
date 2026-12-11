@@ -24,15 +24,22 @@ class AiConsentArchitectureTest extends TestCase
     ];
 
     /**
-     * The classes approved to hold the OpenAI client. Each one must ask
-     * AiConsent itself; the rule it applies is in docs/design/ai-consent.md.
+     * The classes approved to hold the OpenAI client, each with the AiConsent
+     * decisions it must make itself (called as `$this->consent->name(`). The
+     * rule each one applies is in docs/design/ai-consent.md section 2; taking
+     * one of these calls out of the class fails the test.
      */
     private const MODEL_CALLERS = [
-        'Services/CatchUp/CatchUpBriefGenerator.php',
-        'Services/GochaAi/GochaAiChatService.php',
-        'Services/Locale/MessageTranslationService.php',
-        'Services/Chat/VoiceTranscriptionService.php',
-        'Services/Business/Extraction/BusinessDraftService.php',
+        // Reader may trigger; each message by its sender; reader and every sender asked again before storing.
+        'Services/CatchUp/CatchUpBriefGenerator.php' => ['canTrigger', 'filterMessages', 'stillAllowsContentOf'],
+        // The user's own chat with the assistant.
+        'Services/GochaAi/GochaAiChatService.php' => ['canTrigger'],
+        // Viewer may see output; sender before a call and before showing a stored one; sender again before storing.
+        'Services/Locale/MessageTranslationService.php' => ['canShowOutputTo', 'canProcessMessage', 'stillAllows'],
+        // Sender at queue and job start; sender again before storing; viewer at read time.
+        'Services/Chat/VoiceTranscriptionService.php' => ['canProcessContentOf', 'stillAllows', 'canShowOutputTo'],
+        // The listing owner is sender and viewer.
+        'Services/Business/Extraction/BusinessDraftService.php' => ['canTrigger'],
     ];
 
     /** The client itself and files that only name it in a comment. */
@@ -42,6 +49,14 @@ class AiConsentArchitectureTest extends TestCase
         'Services/Ai/Pipeline/AiReservation.php',
         'Services/Ai/Pipeline/AiPipelineConsumer.php',
     ];
+
+    /**
+     * Where OpenAI lives or its key: the host, the key's env names (Infisical
+     * stores OPEN_AI_API_KEY), the key and base URL config, the whole
+     * `gocha.openai` array (which holds the key) and `services.openai`.
+     * `gocha.openai.model` and the timeouts may be read anywhere.
+     */
+    private const OPENAI_ACCESS = '/openai\.com|OPEN_?AI_(API_)?KEY|OPEN_?AI_BASE_URL|env\(\s*[\'"]OPEN_?AI|gocha\.openai\.(api_key|base_url|key|url|organization)|gocha\.openai[\'"]|\[\s*[\'"]openai[\'"]\s*\]|services\.openai/i';
 
     /** The files that may know where OpenAI lives or hold its key. */
     private const OPENAI_CONFIG_READERS = [
@@ -66,26 +81,39 @@ class AiConsentArchitectureTest extends TestCase
     public function test_only_approved_classes_hold_the_openai_client_and_each_asks_ai_consent(): void
     {
         $unapproved = [];
-        $withoutConsent = [];
+        $missing = [];
         foreach ($this->appFiles() as $path => $source) {
             if (! str_contains($source, 'MeteredOpenAiClient') || in_array($path, self::CLIENT_INFRASTRUCTURE, true)) {
                 continue;
             }
-            if (! in_array($path, self::MODEL_CALLERS, true)) {
+            if (! array_key_exists($path, self::MODEL_CALLERS)) {
                 $unapproved[] = $path;
 
                 continue;
             }
-            if (preg_match('/\$this->consent->(canTrigger|canProcessContentOf|canProcessMessage|filterMessages|canShowOutputTo)\(/', $source) !== 1) {
-                $withoutConsent[] = $path;
+            foreach (self::MODEL_CALLERS[$path] as $method) {
+                if (preg_match('/\$this->consent->'.preg_quote($method, '/').'\(/', $source) !== 1) {
+                    $missing[] = $path.' '.$method;
+                }
             }
         }
 
         $this->assertSame([], $unapproved, 'A new class uses MeteredOpenAiClient. It must ask AiConsent, then be added to MODEL_CALLERS.');
-        $this->assertSame([], $withoutConsent, 'An approved model caller no longer asks AiConsent.');
+        $this->assertSame([], $missing, 'An approved model caller no longer makes an AiConsent decision it must make.');
 
-        foreach (self::MODEL_CALLERS as $path) {
+        foreach (array_keys(self::MODEL_CALLERS) as $path) {
             $this->assertArrayHasKey($path, $this->appFiles(), 'MODEL_CALLERS names a file that is gone: '.$path);
+        }
+    }
+
+    public function test_every_required_decision_is_a_real_ai_consent_method(): void
+    {
+        $consent = $this->appFiles()['Services/Ai/Pipeline/AiConsent.php'];
+        foreach (self::MODEL_CALLERS as $path => $methods) {
+            $this->assertNotSame([], $methods, $path);
+            foreach ($methods as $method) {
+                $this->assertMatchesRegularExpression('/public function '.preg_quote($method, '/').'\(/', $consent, $path.' must call AiConsent::'.$method);
+            }
         }
     }
 
@@ -96,7 +124,7 @@ class AiConsentArchitectureTest extends TestCase
             if (in_array($path, self::OPENAI_CONFIG_READERS, true)) {
                 continue;
             }
-            if (preg_match('/api\.openai\.com|gocha\.openai\.(api_key|base_url)|services\.openai/', $source)) {
+            if (preg_match(self::OPENAI_ACCESS, $source)) {
                 $offenders[] = $path;
             }
         }

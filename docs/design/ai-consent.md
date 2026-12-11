@@ -20,8 +20,11 @@ Every decision names a feature.
 
 Helpers on the same class: `canProcessMessage(message, feature)` and
 `filterMessages(messages, feature)` (decided by the sender), `messageMayStartWork(message)` (the
-pipeline hook: the sender agreed to any scope), `stillAllows(userId, feature)` (reads the user
-again from the database, for the moment just before a result is stored).
+pipeline hook: the sender agreed to any scope), `stillAllows(userId, feature, lock)` and
+`stillAllowsContentOf(userIds, feature, lock)` (read the people again from the database, for the
+moment just before a result is stored; with `lock`, inside a transaction, their user rows stay
+locked until the result is written, so a withdrawal saved meanwhile waits and its purge then
+deletes the result).
 
 The answer is always: the switch is on **and** the consent version the person agreed to is at
 least the version the feature needs.
@@ -30,8 +33,8 @@ least the version the feature needs.
 
 | Path | Class that holds the client | Rule |
 |---|---|---|
-| Catch Up (sweep and pipeline) | `CatchUpBriefGenerator` | Reader: `canTrigger`. Each message: `filterMessages` (sender). Asked again before the brief is stored. `GET /api/catch-up`: `canShowOutputTo`. Pipeline: `AiGate` asks `canTrigger(user, feature)`; the hook asks `messageMayStartWork`. |
-| Message translation | `MessageTranslationService` | Viewer `canShowOutputTo` first (also for a translation already stored); sender `canProcessMessage` before a call. |
+| Catch Up (sweep and pipeline) | `CatchUpBriefGenerator` | Reader: `canTrigger`. Each message: `filterMessages` (sender). Nothing left after the filter: the reader's old brief of that chat is deleted (no call). Before the brief is stored, the reader **and every sender in the prompt** are asked again (`stillAllowsContentOf`, rows locked); if anyone withdrew during the call the answer is thrown away. `GET /api/catch-up`: `canShowOutputTo`. Pipeline: `AiGate` asks `canTrigger(user, feature)`; the hook asks `messageMayStartWork`. |
+| Message translation | `MessageTranslationService` | Viewer `canShowOutputTo` first (also for a translation already stored); sender `canProcessMessage` before a call **and before a stored translation is shown** (so it is hidden at once on withdrawal, before the purge). Before storing, the sender is asked again (`stillAllows`, user row locked) and the message row is read again under a row lock; only the new key is changed in that fresh row, never the metadata loaded at the start of the request. If the sender withdrew during the call nothing is stored and the reader gets the original. |
 | Voice transcription (2-08) | `VoiceTranscriptionService` | Sender `canProcessContentOf` at queue, job start and again before the text is stored; viewer `canShowOutputTo` at read time; translations only for members who may see output. |
 | Gocha AI chat | `GochaAiChatService` | `canTrigger` in the controller (403 `AI_CONSENT_REQUIRED`) and again in the service. The history is the user's own chat with the assistant. |
 | AI business draft (3-05) | `BusinessDraftService` | `canTrigger(listing owner)`, read from the database at start, upload and every job stage. |
@@ -49,11 +52,16 @@ needs version 1 (it describes sending the owner's own files, not always-on readi
 1. `allowsAiProcessing(`, `ai_features_enabled` or the consent version columns appear outside
    `Models/User.php` and `AiConsent.php`;
 2. a file names `MeteredOpenAiClient` and is not in the approved list `MODEL_CALLERS`, or an
-   approved one no longer calls an `AiConsent` decision method;
-3. anything but the client mentions `api.openai.com` or the OpenAI key and base URL config.
+   approved one no longer makes **each** `AiConsent` decision listed for it there (for example
+   `CatchUpBriefGenerator` must call `canTrigger`, `filterMessages` and `stillAllowsContentOf`;
+   deleting `filterMessages` fails the test);
+3. anything but the client mentions OpenAI's host (`openai.com`), the key's env names
+   (`OPENAI_API_KEY`, `OPEN_AI_API_KEY`, any `env('OPENAI…')`), the key or base URL config, the whole
+   `gocha.openai` array (it holds the key) or `services.openai`. `gocha.openai.model` and the
+   timeouts may be read anywhere.
 
 Adding an AI feature therefore means: ask `AiConsent` in the class that talks to the client, then
-add the class to `MODEL_CALLERS`. That edit is the review point. It is a source check, not a
+add the class to `MODEL_CALLERS` with the decisions it must make. That edit is the review point. It is a source check, not a
 proof: it cannot see whether the right person is asked. `AiConsentTest` covers behaviour.
 
 ## 4. Versions
@@ -99,6 +107,10 @@ proof: it cannot see whether the right person is asked. `AiConsentTest` covers b
     changes. The sheet does not come back for this version. If that request fails the sheet still
     closes and returns on a later start.
   - After "Not now", Settings → AI shows a row "Gocha AI can do more" that opens the same sheet.
+- The app shows the sheet (and the Settings row) only when `requiredVersion` is at most the newest
+  wording it ships copy for (`AI_CONSENT_ALWAYS_ON_VERSION`, 2). A later server asking for a version
+  this build cannot show would otherwise record the older version on Agree, keep `reask` true and
+  bring the sheet back on every start.
 - People who have AI **off** are not shown the sheet (they said no; asking again would be
   nagging). They see the current wording next to the switch in Settings and on the consent
   screen, and turning it on records the required version.
@@ -112,32 +124,50 @@ proof: it cannot see whether the right person is asked. `AiConsentTest` covers b
    question in section 1 then answers no. Jobs already queued carry ids only and ask again when
    they run: the pipeline job skips the person as reader and leaves their messages out of other
    prompts; the transcription job ends `unavailable`; the business draft stage fails `consent`.
-   A call already in flight is caught by `stillAllows` before the result is stored (Catch Up
-   briefs, transcripts).
-2. **Deletes derived data** in `App\Jobs\Ai\PurgeAiDerivedData` (user id only, dispatched after
-   the commit, 3 tries, no model call, so it also runs on a `sync` queue). It runs every class in
+   A call already in flight is caught before the result is stored: Catch Up briefs (reader and
+   every sender in the prompt), translations (sender), transcripts (sender). Stored translations of
+   their messages are hidden from every reader at once, before the purge removes them.
+2. **Deletes derived data** in `App\Jobs\Ai\PurgeAiDerivedData` (user id and the withdrawal time,
+   dispatched after the commit, 3 tries on a worker queue, no model call). It runs every class in
    `gocha.ai.consent.purgers`; each is safe to run twice:
 
 | Purger | Deletes |
 |---|---|
-| `CatchUpBriefPurger` | Catch Up briefs where the user is the reader |
+| `CatchUpBriefPurger` | **Every reader's** Catch Up briefs of every conversation the user is in or has written in (strict, owner decision after the PR #113 review), and the user's own briefs. No model call; they are written again on the next sweep without this person's messages |
 | `TranscriptPurger` | Text and translations of the transcripts of their voice notes (rows become `unavailable`, chats are told) |
-| `MessageTranslationPurger` | Stored translations of their messages (`messages.metadata.translations`); the message stays |
+| `MessageTranslationPurger` | Stored translations of their messages (`messages.metadata.translations`); the message and its detected language stay. Each row is read fresh under a row lock and only `translations` is removed, so a write to another metadata key at the same time is kept |
 | `BusinessDraftPurger` | AI business drafts and the uploaded menu files of their listings |
 
+   - **Only what was made up to the withdrawal.** The job carries the withdrawal time and each
+     purger deletes only data made up to it: transcripts queued, messages sent (their
+     translations), briefs generated, drafts and uploads created. On a slow worker queue, or when
+     the scheduled retry runs later, what was made after the person turned AI back on stays.
+     A translation of an older message made after AI was turned back on cannot be told apart and
+     goes too (it is made again on the next read).
+   - **Durable until done.** The same save that turns AI off sets `users.ai_purge_pending_at`
+     (migration `2026_12_25_000002`). Only a run in which every purger succeeded clears it (and only
+     for that withdrawal or an earlier one). `gocha:ai-consent-purge-retry` runs every 5 minutes and
+     runs the job inline again, with the same withdrawal time, for users whose marker is older than
+     `gocha.ai.consent.purge_retry_after_minutes` (5), up to `purge_retry_batch` (50) per run. A
+     failure leaves the marker for the next run.
+   - **Sync queue (production today).** The job runs inside the "AI off" request. If a purger
+     throws, the others still run, the failure is reported (`report()`) and the request still
+     answers 200 with AI off, because the switch is already saved; the marker makes the scheduled
+     retry finish the deletion. A dispatch that fails on a worker queue (queue down) is handled
+     the same way.
    - **Embeddings (4-03): the hook.** 4-03 adds a class implementing
-     `App\Services\Ai\Consent\AiDerivedDataPurger` to `gocha.ai.consent.purgers`. Nothing else
-     changes.
+     `App\Services\Ai\Consent\AiDerivedDataPurger` (`purge(userId, before)`) to
+     `gocha.ai.consent.purgers`. Nothing else changes.
    - Transcripts are deleted on every withdrawal, not only "on request" as the plan allows. This
      is the behaviour 2-08 shipped with and it is the stricter one.
-   - The job deletes even if the person turned AI back on before it ran. What was made under the
-     withdrawn consent goes; anything newer is rebuilt.
    - Not deleted: `ai_usage_ledger` and `ai_budget_counters` (ids and money, no content).
-3. **Summaries other people already have** that used this person's messages are **not
-   rewritten**. From the withdrawal on, no new summary, translation or transcript includes their
-   content. A reader's existing brief is replaced the next time that chat gets a message.
-   (Rewriting would mean new model calls over other people's data on someone else's action, and
-   the brief is a paraphrase the other reader has already seen.) Lawyer to confirm.
+3. **Summaries other people already have** that used this person's messages are **deleted**, for
+   every reader of every conversation the person is in (strict option, owner decision). Nothing is
+   rewritten by a model on someone else's action: a reader's brief comes back on the next sweep,
+   built only from messages whose senders allow it. If nothing is left to summarize (for example
+   the only other sender withdrew), the old brief is deleted and none is written. A brief whose
+   model call was running when a sender in its prompt withdrew is thrown away. Lawyer to confirm
+   the wording; the behaviour is the strict one.
 
 ## 7. Copy
 
@@ -146,6 +176,10 @@ proof: it cannot see whether the right person is asked. `AiConsentTest` covers b
   in all 8 languages, marked **draft, needs lawyer review**. The translations were written with
   the English and have not been reviewed by a native speaker or a lawyer.
 - The consent screen and Settings show the version 2 wording only when `requiredVersion` is 2.
+- The draft says turning AI off "deletes the summaries, transcripts and other AI data made from
+  your content". Since the PR #113 review that is what happens, including other readers' Catch Up
+  briefs of the person's chats (section 6.3); before it, those briefs were kept and the copy
+  promised more than the code did. Keep the two in step when either changes.
 
 ## 8. Turning the new wording on (owner)
 
@@ -163,9 +197,9 @@ need it, raise the required version.
 
 - Lawyer: the version 2 wording and its translations; the group rule (today: only consenting
   members' messages are read, so a summary of a mixed group can be incomplete); whether Catch Up
-  through the event pipeline needs version 2; whether existing summaries held by others must be
-  rewritten on withdrawal; whether transcription and business drafts are covered by wording 1
-  (both are built but off).
+  through the event pipeline needs version 2; whether transcription and business drafts are
+  covered by wording 1 (both are built but off). Decided by the owner (PR #113 review): on
+  withdrawal, other readers' briefs of the person's conversations are deleted, not kept.
 - Owner / client: whether people who declined AI should also be shown the sheet once; when to
   raise the required version.
 
@@ -175,7 +209,18 @@ need it, raise the required version.
 apply the feature version; re-ask, "Not now" and agreeing later; what version is recorded; a
 non-consenting sender is left out of translation, transcription, Catch Up (sweep and pipeline)
 and the hook; a non-consenting viewer gets no brief, stored translation, transcript or Gocha AI
-answer; withdrawal deletes derived data, leaves other people's, and can run again; the deletion
-job is queued with the id only; a queued pipeline job does nothing for someone who withdrew; a
-brief is not stored when consent is withdrawn during the call. `tests/Unit/AiConsentArchitectureTest.php`
-(section 3). App: `__tests__/aiConsent.test.ts` (when the sheet shows, which wording is recorded).
+answer; withdrawal deletes derived data (every reader's briefs of the person's chats, not briefs
+of other chats or other people's translations) and can run again; the deletion job is queued with
+the id and withdrawal time only; a queued pipeline job does nothing for someone who withdrew; a
+brief is not stored when the reader withdraws during the call.
+
+After the PR #113 review: a stored translation is hidden once its sender turned AI off; a
+translation in flight when the sender withdraws stores nothing and does not write back what the
+purge removed; the translation purge keeps a metadata key written while it runs; a purge that fails
+on the sync queue still answers 200 with AI off and the marker set, and the scheduled retry
+finishes it and clears the marker (and is scheduled every 5 minutes); a brief with nothing left to
+summarize is deleted without a model call; a brief is thrown away when a sender in its prompt
+withdraws during the call; a late purge keeps what was made after AI was turned back on. The
+MariaDB CI job runs `AiConsentTest` and the architecture test too (row locks, JSON text).
+`tests/Unit/AiConsentArchitectureTest.php` (section 3). App: `__tests__/aiConsent.test.ts` (when the
+sheet shows, which wording is recorded, no sheet for a wording newer than the build ships).

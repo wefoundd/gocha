@@ -562,6 +562,10 @@ return [
             // Classes that delete one kind of AI-derived data when a user
             // withdraws (App\Services\Ai\Consent\AiDerivedDataPurger). 4-03 adds
             // its embeddings purger here.
+            // gocha:ai-consent-purge-retry (every 5 minutes) runs the purge again for
+            // users whose `ai_purge_pending_at` is older than this, up to the batch per run.
+            'purge_retry_after_minutes' => 5,
+            'purge_retry_batch' => 50,
             'purgers' => [
                 App\Services\Ai\Consent\Purgers\CatchUpBriefPurger::class,
                 App\Services\Ai\Consent\Purgers\TranscriptPurger::class,
