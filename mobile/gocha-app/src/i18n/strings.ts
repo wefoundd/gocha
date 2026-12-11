@@ -130,6 +130,8 @@ export type StringKey =
   | 'calls.audioOnly'
   | 'calls.outcomeLeft'
   | 'calls.outcomeTooLarge'
+  | 'calls.encrypted'
+  | 'calls.outcomeEncryptionFailed'
   | 'calls.nextPage'
   | 'calls.previousPage'
   | 'calls.historyEmpty'
@@ -273,6 +275,8 @@ const en: Dictionary = {
   'calls.audioOnly': 'Video paused: weak connection',
   'calls.outcomeLeft': 'You left the call',
   'calls.outcomeTooLarge': 'Too many people for this call',
+  'calls.encrypted': 'Encrypted',
+  'calls.outcomeEncryptionFailed': 'Couldn\'t encrypt this call on this device',
   'calls.nextPage': 'Next page',
   'calls.previousPage': 'Previous page',
   'calls.historyEmpty': 'No calls yet',
@@ -409,6 +413,8 @@ const he: Dictionary = {
   'calls.audioOnly': 'הווידאו הושהה: חיבור חלש',
   'calls.outcomeLeft': 'יצאת מהשיחה',
   'calls.outcomeTooLarge': 'יותר מדי אנשים לשיחה הזו',
+  'calls.encrypted': 'מוצפנת',
+  'calls.outcomeEncryptionFailed': 'לא ניתן להצפין את השיחה במכשיר הזה',
   'calls.nextPage': 'הדף הבא',
   'calls.previousPage': 'הדף הקודם',
   'calls.historyEmpty': 'אין עדיין שיחות',
@@ -513,6 +519,8 @@ const es: Dictionary = {
   'calls.audioOnly': 'Video en pausa: conexión débil',
   'calls.outcomeLeft': 'Saliste de la llamada',
   'calls.outcomeTooLarge': 'Demasiadas personas para esta llamada',
+  'calls.encrypted': 'Cifrada',
+  'calls.outcomeEncryptionFailed': 'No se pudo cifrar la llamada en este dispositivo',
   'calls.nextPage': 'Página siguiente',
   'calls.previousPage': 'Página anterior',
   'calls.historyEmpty': 'Aún no hay llamadas',
@@ -617,6 +625,8 @@ const fr: Dictionary = {
   'calls.audioOnly': 'Vidéo en pause : connexion faible',
   'calls.outcomeLeft': 'Vous avez quitté l’appel',
   'calls.outcomeTooLarge': 'Trop de personnes pour cet appel',
+  'calls.encrypted': 'Chiffré',
+  'calls.outcomeEncryptionFailed': 'Impossible de chiffrer l’appel sur cet appareil',
   'calls.nextPage': 'Page suivante',
   'calls.previousPage': 'Page précédente',
   'calls.historyEmpty': 'Aucun appel pour l’instant',
@@ -721,6 +731,8 @@ const ar: Dictionary = {
   'calls.audioOnly': 'الفيديو متوقف: اتصال ضعيف',
   'calls.outcomeLeft': 'غادرت المكالمة',
   'calls.outcomeTooLarge': 'عدد كبير جدًا لهذه المكالمة',
+  'calls.encrypted': 'مشفّرة',
+  'calls.outcomeEncryptionFailed': 'تعذر تشفير المكالمة على هذا الجهاز',
   'calls.nextPage': 'الصفحة التالية',
   'calls.previousPage': 'الصفحة السابقة',
   'calls.historyEmpty': 'لا توجد مكالمات بعد',
@@ -825,6 +837,8 @@ const ru: Dictionary = {
   'calls.audioOnly': 'Видео приостановлено: слабая связь',
   'calls.outcomeLeft': 'Вы вышли из звонка',
   'calls.outcomeTooLarge': 'Слишком много людей для этого звонка',
+  'calls.encrypted': 'Зашифровано',
+  'calls.outcomeEncryptionFailed': 'Не удалось зашифровать звонок на этом устройстве',
   'calls.nextPage': 'Следующая страница',
   'calls.previousPage': 'Предыдущая страница',
   'calls.historyEmpty': 'Звонков пока нет',
@@ -929,6 +943,8 @@ const de: Dictionary = {
   'calls.audioOnly': 'Video pausiert: schwache Verbindung',
   'calls.outcomeLeft': 'Du hast den Anruf verlassen',
   'calls.outcomeTooLarge': 'Zu viele Personen für diesen Anruf',
+  'calls.encrypted': 'Verschlüsselt',
+  'calls.outcomeEncryptionFailed': 'Anruf konnte auf diesem Gerät nicht verschlüsselt werden',
   'calls.nextPage': 'Nächste Seite',
   'calls.previousPage': 'Vorherige Seite',
   'calls.historyEmpty': 'Noch keine Anrufe',
@@ -1033,6 +1049,8 @@ const pt: Dictionary = {
   'calls.audioOnly': 'Vídeo pausado: conexão fraca',
   'calls.outcomeLeft': 'Você saiu da chamada',
   'calls.outcomeTooLarge': 'Pessoas demais para esta chamada',
+  'calls.encrypted': 'Criptografada',
+  'calls.outcomeEncryptionFailed': 'Não foi possível criptografar a chamada neste dispositivo',
   'calls.nextPage': 'Próxima página',
   'calls.previousPage': 'Página anterior',
   'calls.historyEmpty': 'Nenhuma chamada ainda',

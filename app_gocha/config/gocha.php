@@ -108,6 +108,10 @@ return [
             'api_key' => env('LIVEKIT_API_KEY'),
             'api_secret' => env('LIVEKIT_API_SECRET'),
         ],
+        // End-to-end media encryption for new calls (1B-07). Off until the owner turns it on
+        // after real-device tests. On: a build that does not send `X-Gocha-Call-E2EE: 1`
+        // cannot start or answer a call (426 CALL_UPDATE_REQUIRED).
+        'e2ee' => env('GOCHA_CALLS_E2EE', false),
         // An unanswered call stops ringing and is recorded as missed.
         'ring_timeout_seconds' => 45,
         // How long a join token may be used to enter the room. Not the call length.

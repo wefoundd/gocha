@@ -16,6 +16,7 @@ use App\Support\CallParticipantState;
 use App\Support\CallState;
 use App\Support\ConversationType;
 use Closure;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -65,6 +66,12 @@ class CallService
         return max(5, (int) config('gocha.calls.ring_timeout_seconds', 45));
     }
 
+    /** New calls get end-to-end media encryption (1B-07). Fixed per call when it starts. */
+    public static function e2eeForNewCalls(): bool
+    {
+        return (bool) config('gocha.calls.e2ee');
+    }
+
     /**
      * The device a request comes from, for "answered elsewhere". The app's own
      * device id when it sends one, otherwise the sign-in it uses.
@@ -90,13 +97,21 @@ class CallService
      * the start. When nobody can be rung because they are all in another call,
      * the call is recorded as missed (busy) and returned in that state.
      */
-    public function start(Conversation $conversation, User $initiator, string $kind, string $device): Call
-    {
+    public function start(
+        Conversation $conversation,
+        User $initiator,
+        string $kind,
+        string $device,
+        bool $e2eeCapable = false,
+    ): Call {
         if (! $conversation->isDirectMessage() && ! $conversation->isGroup()) {
             throw new CallException('CALL_NOT_SUPPORTED', 'Calls are not available in this chat.', 422);
         }
 
-        $call = $this->transaction(function () use ($conversation, $initiator, $kind, $device) {
+        // Read once: the call is encrypted or not for its whole life.
+        $e2ee = self::e2eeForNewCalls();
+
+        $call = $this->transaction(function () use ($conversation, $initiator, $kind, $device, $e2ee, $e2eeCapable) {
             // One start at a time per conversation; the unique index is the backstop.
             Conversation::query()->whereKey($conversation->id)->lockForUpdate()->first();
 
@@ -127,6 +142,11 @@ class CallService
 
             if (CallParticipant::query()->where('active_user_id', $initiatorId)->exists()) {
                 throw $this->alreadyInCall($initiatorId);
+            }
+
+            // After the answers that send the app to another call, before anyone is rung.
+            if ($e2ee && ! $e2eeCapable) {
+                throw $this->updateRequired();
             }
 
             // Group only: a block between a member and the caller means that member is not rung.
@@ -160,6 +180,9 @@ class CallService
                     'state' => $rings ? CallState::RINGING : CallState::MISSED,
                     'end_reason' => $rings ? null : CallEndReason::BUSY,
                     'room_name' => self::newRoomName(),
+                    'e2ee' => $e2ee,
+                    // A call that is over at once (everyone busy) never has a key.
+                    'e2ee_key' => $e2ee && $rings ? self::newE2eeKey() : null,
                     'active_conversation_id' => $rings ? $conversation->id : null,
                     'started_at' => $now,
                     'ended_at' => $rings ? null : $now,
@@ -231,7 +254,7 @@ class CallService
      * still a member, no block, the call is live, and only the device that
      * answered.
      */
-    public function rejoin(Call $call, User $user, string $device): Call
+    public function rejoin(Call $call, User $user, string $device, bool $e2eeCapable = false): Call
     {
         $call->refresh();
         $userId = (int) $user->id;
@@ -261,6 +284,10 @@ class CallService
             throw $this->answeredElsewhere($call);
         }
 
+        if ($call->e2ee && ! $e2eeCapable) {
+            throw $this->updateRequired($call);
+        }
+
         return $call;
     }
 
@@ -269,9 +296,9 @@ class CallService
      * Repeating it from the same device is harmless; a second device of the
      * same user is refused with CALL_ANSWERED_ELSEWHERE.
      */
-    public function accept(Call $call, User $user, string $device): Call
+    public function accept(Call $call, User $user, string $device, bool $e2eeCapable = false): Call
     {
-        return $this->transaction(function () use ($call, $user, $device) {
+        return $this->transaction(function () use ($call, $user, $device, $e2eeCapable) {
             $call = $this->lock($call);
             $userId = (int) $user->id;
             $conversation = $call->conversation()->first();
@@ -293,6 +320,12 @@ class CallService
                 && UserBlock::existsBetween($userId, (int) $call->initiator_user_id)
                 && $userId !== (int) $call->initiator_user_id) {
                 throw $this->blocked();
+            }
+
+            // Before any change: a build that cannot encrypt neither answers nor stops the ring
+            // on the user's other devices.
+            if ($call->e2ee && ! $e2eeCapable) {
+                throw $this->updateRequired($call);
             }
 
             if ($row !== null && $row->state === CallParticipantState::ACCEPTED) {
@@ -822,12 +855,25 @@ class CallService
             throw new CallException('CALL_NOT_JOINED', 'You are not in this call.', 409, $this->ids($call));
         }
 
-        return $this->media->mintJoinToken(
+        // Fail closed: an encrypted call without its key gets no token at all.
+        try {
+            $key = $call->e2ee ? $call->e2ee_key : null;
+        } catch (DecryptException) {
+            // The app key changed under a live call: the stored key cannot be read any more.
+            $key = null;
+        }
+        if ($call->e2ee && (! is_string($key) || $key === '')) {
+            throw new CallException('CALL_ENCRYPTION_UNAVAILABLE', 'This call can\'t be joined right now.', 409, $this->ids($call));
+        }
+
+        $join = $this->media->mintJoinToken(
             (string) $call->room_name,
             (string) $user->id,
             $user->chatDisplayName(),
             max(30, (int) config('gocha.calls.join_token_ttl_seconds', 60)),
         );
+
+        return $key !== null ? $join->withE2eeKey($key) : $join;
     }
 
     private function leaveLocked(Call $call, CallParticipant $row, string $reason): Call
@@ -910,6 +956,8 @@ class CallService
                 'end_reason' => $reason,
                 'ended_at' => $now,
                 'active_conversation_id' => null,
+                // The media key lives only as long as the call.
+                'e2ee_key' => null,
             ]);
 
         if ($changed !== 1) {
@@ -1019,6 +1067,12 @@ class CallService
         return 'gc_'.Str::lower(Str::random(32));
     }
 
+    /** 32 random bytes, base64. The apps use this text as the shared key as it is. */
+    private static function newE2eeKey(): string
+    {
+        return base64_encode(random_bytes(32));
+    }
+
     /** @return array<string, mixed> */
     private function ids(Call $call): array
     {
@@ -1059,6 +1113,17 @@ class CallService
             $current !== null
                 ? ['callId' => (int) $current->id, 'conversationId' => (int) $current->conversation_id, 'state' => $current->state]
                 : [],
+        );
+    }
+
+    /** The app did not say it can encrypt call media (no X-Gocha-Call-E2EE header): an old build. */
+    private function updateRequired(?Call $call = null): CallException
+    {
+        return new CallException(
+            'CALL_UPDATE_REQUIRED',
+            'Update Gocha to use calls.',
+            426,
+            $call !== null ? $this->ids($call) : [],
         );
     }
 

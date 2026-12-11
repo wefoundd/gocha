@@ -51,6 +51,8 @@ export type CallOutcome =
   | 'unavailable'
   | 'failed'
   | 'updateRequired'
+  /** The call is end-to-end encrypted and encryption did not work on this device. */
+  | 'encryptionFailed'
   /** This user left a group call that goes on. */
   | 'left'
   /** `CALL_GROUP_TOO_LARGE`: the group or the call is over the server's cap. */

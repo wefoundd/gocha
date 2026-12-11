@@ -19,7 +19,23 @@ final class CallJoinToken
         public readonly ?string $token,
         public readonly Carbon $expiresAt,
         public readonly bool $canPublish = true,
+        public readonly ?string $e2eeKey = null,
     ) {}
+
+    /** The same join with the call's media key (1B-07). Only CallService::joinToken adds it. */
+    public function withE2eeKey(string $key): self
+    {
+        return new self(
+            $this->provider,
+            $this->url,
+            $this->room,
+            $this->identity,
+            $this->token,
+            $this->expiresAt,
+            $this->canPublish,
+            $key,
+        );
+    }
 
     /** @return array<string, mixed> */
     public function toPayload(): array
@@ -32,8 +48,8 @@ final class CallJoinToken
             'token' => $this->token,
             'canPublish' => $this->canPublish,
             'expiresAt' => $this->expiresAt->toIso8601String(),
-            // End-to-end media keys come with 1B-07.
-            'e2ee' => null,
+            // Null: the call is not end-to-end encrypted. Otherwise the shared media key.
+            'e2ee' => $this->e2eeKey !== null ? ['key' => $this->e2eeKey, 'keyIndex' => 0] : null,
         ];
     }
 }

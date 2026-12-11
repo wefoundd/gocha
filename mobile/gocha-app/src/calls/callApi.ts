@@ -1,6 +1,13 @@
 import { ApiError, apiRequest } from '../api/client';
 import { deviceIdHeaders } from '../push/deviceId';
-import { parseCallJoin, parseCallRecord, type CallJoin, type CallKind, type CallRecord } from './types';
+import {
+  CALL_E2EE_HEADER,
+  parseCallJoin,
+  parseCallRecord,
+  type CallJoin,
+  type CallKind,
+  type CallRecord,
+} from './types';
 
 /**
  * Call signalling over the REST API (docs/design/calls-backend.md, section 5).
@@ -9,6 +16,11 @@ import { parseCallJoin, parseCallRecord, type CallJoin, type CallKind, type Call
  * device from the user's others ("answered elsewhere"). Without it a web
  * cookie session counts as one device and a native token id changes on
  * rotation, so it is always sent (and simply left out if storage failed).
+ *
+ * Every request also carries `X-Gocha-Call-E2EE: 1`: this build can join an
+ * end-to-end encrypted call. While the server has encryption on, a build that
+ * does not send it is refused (`426 CALL_UPDATE_REQUIRED`) instead of getting a
+ * join token (calls-backend.md, section 12).
  *
  * None of these can sign anyone out: errors are thrown to the call engine,
  * which turns them into call outcomes (session rule).
@@ -86,14 +98,19 @@ function asCall(payload: unknown): CallRecord | null {
   return parseCallRecord(((payload ?? {}) as Record<string, unknown>).call);
 }
 
+/** The headers of every call request. */
+export function callHeaders(): Record<string, string> {
+  return { ...deviceIdHeaders(), [CALL_E2EE_HEADER]: '1' };
+}
+
 export function createCallApi(request: RequestFn = apiRequest): CallApi {
   const post = <T>(path: string, body?: Record<string, unknown>) =>
     request<T>(path, {
       method: 'POST',
-      headers: deviceIdHeaders(),
+      headers: callHeaders(),
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
-  const get = <T>(path: string) => request<T>(path, { headers: deviceIdHeaders() });
+  const get = <T>(path: string) => request<T>(path, { headers: callHeaders() });
 
   return {
     start: async (conversationId, kind) => asResult(await post(CALL_PATHS.start(conversationId), { kind })),

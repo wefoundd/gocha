@@ -45,6 +45,7 @@ class CallController extends Controller
             $user,
             $validated['kind'] ?? CallKind::AUDIO,
             $this->device($request),
+            $this->e2eeCapable($request),
         );
 
         return response()->json([
@@ -58,7 +59,7 @@ class CallController extends Controller
     public function accept(Request $request, Call $call): JsonResponse
     {
         $user = $request->user();
-        $call = $this->calls->accept($call, $user, $this->device($request));
+        $call = $this->calls->accept($call, $user, $this->device($request), $this->e2eeCapable($request));
 
         return response()->json([
             'call' => $this->payloads->make($call, $user),
@@ -100,7 +101,7 @@ class CallController extends Controller
     public function token(Request $request, Call $call): JsonResponse
     {
         $user = $request->user();
-        $call = $this->calls->rejoin($call, $user, $this->device($request));
+        $call = $this->calls->rejoin($call, $user, $this->device($request), $this->e2eeCapable($request));
 
         return response()->json([
             'call' => $this->payloads->make($call, $user),
@@ -195,6 +196,12 @@ class CallController extends Controller
             $this->devices->deviceIdFrom($request),
             $this->devices->accessTokenIdFrom($request),
         );
+    }
+
+    /** New app builds send `X-Gocha-Call-E2EE: 1`: they can join an encrypted call. */
+    private function e2eeCapable(Request $request): bool
+    {
+        return $request->header('X-Gocha-Call-E2EE') === '1';
     }
 
     private function encodeCursor(int $id): string

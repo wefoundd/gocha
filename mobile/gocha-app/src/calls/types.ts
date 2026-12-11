@@ -40,8 +40,25 @@ export type CallRecord = {
   participants: CallParticipant[];
 };
 
-/** End-to-end media key (1B-07). Always null until the server sends one. */
+/**
+ * End-to-end media key of one call (1B-07, calls-backend.md section 12): 32 random
+ * bytes as base64 text, the same for everyone in the call. Null: the call is not
+ * end-to-end encrypted. It lives in memory for the length of the call only: never
+ * stored, logged or shown.
+ */
 export type CallE2ee = { key: string; keyIndex: number };
+
+/** Sent on every call request: this build can join an encrypted call. */
+export const CALL_E2EE_HEADER = 'X-Gocha-Call-E2EE';
+
+/**
+ * Whether this build can use the key as sent. The server sends base64 of 32 bytes
+ * (44 characters) at index 0; anything else is a format this build does not know,
+ * and the call is refused rather than joined in the clear.
+ */
+export function isUsableCallE2ee(e2ee: CallE2ee): boolean {
+  return /^[A-Za-z0-9+/]{43}=$/.test(e2ee.key) && e2ee.keyIndex === 0;
+}
 
 /** What the media layer needs to enter the room. */
 export type CallJoin = {
@@ -175,7 +192,8 @@ export function parseCallJoin(raw: unknown): CallJoin | null {
     const raw2 = typeof value.e2ee === 'object' ? (value.e2ee as Record<string, unknown>) : {};
     e2ee = {
       key: asString(raw2.key) ?? '',
-      keyIndex: typeof raw2.keyIndex === 'number' ? raw2.keyIndex : 0,
+      // Not a number: -1, which `isUsableCallE2ee` refuses.
+      keyIndex: typeof raw2.keyIndex === 'number' ? raw2.keyIndex : -1,
     };
   }
   return { url, token, room, e2ee };

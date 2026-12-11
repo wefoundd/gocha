@@ -20,7 +20,7 @@ Status: spike done 2026-12-11. All web facts were checked on that date. **Ran** 
 - Neither RN package is a TurboModule (no `codegenConfig`): they run through the New Architecture interop layer. That worked here. The SDK's own repo develops against RN 0.83, so 0.87 is our test, not theirs.
 - iOS built for the simulator with the documented setup (below). This machine has Xcode 26.5 with simulators at `/Applications/Xcode-26-beta.app`, used through `DEVELOPER_DIR`.
 - iOS needs two `source` lines at the top of the `Podfile` (`livekit/podspecs`, then `cdn.cocoapods.org`): CocoaPods trunk stopped taking new pods on 2026-12-02 and `LiveKitWebRTC 150.7871.04` is not on it. Ran: `pod install` fails without them and works with them.
-- Web: the client is about 165 KB gzip plus a 103 KB E2EE worker. Load both with a dynamic `import()` when a call starts. The spike used its own Vite 5 project, not the app's `vite.config.ts`; the package needs no aliases.
+- Web: the client is about 165 KB gzip plus a 103 KB E2EE worker. Load both with a dynamic `import()` when a call starts. The spike used its own Vite 5 project, not the app's `vite.config.ts`; the package needs no aliases. Since 1B-07 the app's own build emits the worker as `assets/livekit-client.e2ee.worker-*.js` (import with `?worker`), fetched only when an encrypted call connects.
 - Open upstream issues to watch (read):
   - `livekit/client-sdk-react-native#468`: `new Room()` throws on Hermes/Android with RN 0.81. Not reproduced here.
   - `#436`: iOS link failure under dynamic frameworks with prebuilt React-Core. React Native Firebase 27 (push, 1A-10) needs dynamic frameworks, so 1B-03 must build both together first.
@@ -50,19 +50,25 @@ Not run: real devices, Safari, sending from iOS, TURN, weak networks, group size
 
 ## 4. End-to-end media encryption
 
-| Platform | Status |
-|---|---|
-| Chrome, Firefox | Ran. Upstream `client-sdk-js#2103` (open) reports Firefox-to-Chrome failures; not reproduced here |
-| Safari (macOS, iOS) | Read only. The client needs `RTCRtpScriptTransform`, which MDN lists as available in all current browsers since October 2025. Test on real Safari |
-| Android (RN) | Ran on the emulator against Chromium, VP8 |
-| iOS (RN) | Ran in the simulator for receiving only. Sending is not proven, and that is the direction of the open bug below |
+**Status after 1B-07 (2026-12-11).** Built in the app and the API, off by default (`GOCHA_CALLS_E2EE=false`). "Spike" = the throwaway code in `spikes/calls/`. "App" = the real call code of `mobile/gocha-app` against the real API.
+
+| Platform | Spike (1B-01) | App (1B-07) |
+|---|---|---|
+| Chrome | Ran | **Ran**: 1:1 and 3-person group video calls in headless Chromium, both directions decode; a client with a wrong key decodes 0 frames and hears nothing |
+| Firefox | Ran. Upstream `client-sdk-js#2103` (open) reports Firefox-to-Chrome failures; not reproduced | Not run |
+| Safari (macOS, iOS) | Read only. The client needs `RTCRtpScriptTransform`, which MDN lists as available in all current browsers since October 2025 | Not run. Test on real Safari |
+| Android (RN) | Ran on the emulator against Chromium, VP8 | Built (`assembleDebug`), same SDK calls as the spike. No call run |
+| iOS (RN) | Ran in the simulator for receiving only. Sending is not proven, and that is the direction of the open bug below | Same code as Android. Not built or run in 1B-07 |
+
+How the app run was done and how to repeat it: `spikes/calls/README.md`, "App call proof". What must pass on real devices before the flag is turned on: `calls-backend.md` section 12.
 
 - Risk: `livekit/react-native-webrtc#88` (open since 2026-06, no maintainer reply): with E2EE, iPhone video shows black on one Samsung subscriber, any codec. The RN E2EE classes are marked `@experimental`.
-- So `e2ee` is a per-call server flag. 1B-07 turns it on only after iPhone ↔ Android ↔ web pass on real devices; otherwise we ship transport encryption (DTLS-SRTP, always on) and say so, as the plan allows.
+- So `e2ee` is a per-call server flag (`calls.e2ee`, from `GOCHA_CALLS_E2EE`). It is turned on only after iPhone ↔ Android ↔ web pass on real devices; otherwise we ship transport encryption (DTLS-SRTP, always on) and say so, as the plan allows.
 - AV1 does not work with E2EE (read, client source). Keep the default VP8.
-- **Key exchange for 1B:** the server makes a random 32-byte key per call and returns it only in the join response (HTTPS, Sanctum), with the token. It is never put in a push, a Reverb event or a log, and is deleted when the call ends. Clients use shared-key mode (`ExternalE2EEKeyProvider.setKey` on web, `RNKeyProvider.setSharedKey` on native); the two interoperate (ran).
+- **Key exchange for 1B (built in 1B-07):** the server makes a random 32-byte key per call and returns it only in the join response (HTTPS, Sanctum), with the token. It is never put in a push, a Reverb event or a log, is encrypted in the database, and is deleted when the call ends. Clients use shared-key mode (`ExternalE2EEKeyProvider.setKey` on web, `RNKeyProvider.setSharedKey` on native); the two interoperate (ran in the spike). Both get the key as the same base64 text and pass that text as it is (a string, so both sides derive with PBKDF2, the mode LiveKit recommends across SDKs).
+- **Fail closed (1B-07):** a client that is asked for encryption joins encrypted or leaves. It never falls back to a plain room, and a local track that is not marked encrypted ends the call on that device.
 - **What that protects:** LiveKit and the network cannot read the media. Gocha's server holds the key during the call, so this is not "only the participants can ever read it". Do not word it that way. Closing that gap needs per-device keys, which is the unscheduled E2E chat work (L-01).
-- A member removed mid-call keeps the old key: the server calls `RemoveParticipant`. Rotating the key is left to 1B-07.
+- A member removed mid-call keeps the old key: the server calls `RemoveParticipant` and gives no new token, so they get no media. The key is not rotated (not built in 1B-07).
 
 ## 5. Managed or self-hosted
 

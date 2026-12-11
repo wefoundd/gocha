@@ -57,6 +57,27 @@ export function loadCallMedia(): Promise<CallMedia> {
             Platform.OS === 'ios' ? (on ? 'force_speaker' : 'default') : on ? 'speaker' : 'earpiece',
           );
         },
+        // Shared-key encryption through the native frame cryptor (calls.md section 4).
+        async createE2ee(e2ee) {
+          const keyProvider = new rn.RNKeyProvider({});
+          let disposed = false;
+          return {
+            encryption: { e2eeManager: new rn.RNE2EEManager(keyProvider, false) },
+            // The base64 text itself is the shared key, as on web (PBKDF2 on both sides).
+            setKey: async () => {
+              await keyProvider.setSharedKey(e2ee.key, e2ee.keyIndex);
+            },
+            dispose() {
+              if (disposed) return;
+              disposed = true;
+              try {
+                keyProvider.dispose();
+              } catch {
+                // Already gone with the room.
+              }
+            },
+          };
+        },
         async switchCamera(track) {
           const media = track.mediaStreamTrack as unknown as { _switchCamera?: () => void };
           if (typeof media._switchCamera !== 'function') return false;

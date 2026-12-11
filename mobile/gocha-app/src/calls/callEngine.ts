@@ -10,6 +10,7 @@ import {
   type CallStoreState,
 } from './callState';
 import {
+  E2eeSetupError,
   E2eeUnsupportedError,
   type CallMedia,
   type CallMediaSession,
@@ -61,6 +62,8 @@ export type CallSnapshot = CallStoreState & {
   remotes: RemoteMedia[];
   /** Group call on a weak connection: incoming video is paused. */
   audioOnly: boolean;
+  /** The call is end-to-end encrypted and every track in it is encrypted right now. */
+  encrypted: boolean;
   /** The live call in the open group chat, for its banner. */
   chatCall: ChatCallState | null;
   supportsSpeaker: boolean;
@@ -94,6 +97,7 @@ export class CallEngine {
   private video: CallSnapshot['video'] = { local: null, remote: null };
   private remotes: RemoteMedia[] = [];
   private audioOnly = false;
+  private encrypted = false;
   private chatCall: ChatCallState | null = null;
   private chatTimer: ReturnType<typeof setTimeout> | null = null;
   private chatRequest = 0;
@@ -135,6 +139,7 @@ export class CallEngine {
       video: this.video,
       remotes: this.remotes,
       audioOnly: this.audioOnly,
+      encrypted: this.encrypted,
       chatCall: this.chatCall,
       supportsSpeaker: this.supportsSpeaker,
     };
@@ -492,6 +497,10 @@ export class CallEngine {
       case 'CALLS_DISABLED':
         this.setEnabled(false);
         return 'unavailable';
+      case 'CALL_UPDATE_REQUIRED':
+        return 'updateRequired';
+      case 'CALL_ENCRYPTION_UNAVAILABLE':
+        return 'encryptionFailed';
       default:
         return 'failed';
     }
@@ -596,8 +605,11 @@ export class CallEngine {
         onEvent: (event) => this.onMediaEvent(key, event),
       });
     } catch (error) {
-      if (error instanceof E2eeUnsupportedError) {
-        await this.hangUp('updateRequired');
+      // Never retried and never joined in the clear: leave the call and say why.
+      if (error instanceof E2eeUnsupportedError || error instanceof E2eeSetupError) {
+        if (this.current(key)) {
+          await this.hangUp(error instanceof E2eeSetupError ? 'encryptionFailed' : 'updateRequired');
+        }
         return;
       }
       this.recover(key, attempt);
@@ -649,6 +661,17 @@ export class CallEngine {
           this.notify();
         }
         return;
+      case 'encryption':
+        if (this.current(key) && this.encrypted !== event.active) {
+          this.encrypted = event.active;
+          this.notify();
+        }
+        return;
+      case 'e2eeFailed':
+        // The media layer already left the room. No recover: leave the call.
+        if (this.mediaKey === key) this.dropMedia();
+        void this.hangUp('encryptionFailed');
+        return;
       case 'disconnected':
         if (this.mediaKey !== key) return;
         this.media = null;
@@ -656,6 +679,7 @@ export class CallEngine {
         this.video = { local: null, remote: null };
         this.remotes = [];
         this.audioOnly = false;
+        this.encrypted = false;
         if (!this.current(key)) return;
         if (event.reason === 'duplicate') {
           // The same account joined from another device; that device has the call now.
@@ -727,6 +751,7 @@ export class CallEngine {
     }
     this.remotes = [];
     this.audioOnly = false;
+    this.encrypted = false;
     if (media) void media.disconnect().catch(() => undefined);
   }
 
