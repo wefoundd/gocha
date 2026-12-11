@@ -1,3 +1,4 @@
+import type { PublicBusinessPhoto } from '../business/photoApi';
 import { TOKEN_ROTATION_SUPPORTED } from '../accounts/tokenRotationSupport';
 import { API_BASE_URL, API_PATHS } from '../config/api';
 import { DEVICE_ID_HEADER, deviceIdHeaders } from '../push/deviceId';
@@ -717,6 +718,8 @@ export type PublicBusinessListing = {
   chatEnabled: boolean;
   chatUserId: number;
   ownerUserId: number;
+  /** Gallery (3-07), only from GET /businesses/{slug}; directory rows leave it out. */
+  photos?: PublicBusinessPhoto[];
 };
 
 export type OwnerBusinessListing = PublicBusinessListing & {
