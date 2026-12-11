@@ -57,7 +57,7 @@ export function OrderListRow(props: Props) {
     what = summary.more > 0 ? `${summary.text} ${t('orders.moreItems').replace('{count}', String(summary.more))}` : summary.text;
     amount = orderTotal(order, language);
     when = formatOrderMoment(order.createdAt, language);
-    badge = { label: orderStatusLabel(t, order.status), tone: orderStatusTone(order.status) };
+    badge = { label: orderStatusLabel(t, order.status, props.viewer), tone: orderStatusTone(order.status) };
     number = t('orders.number').replace('{id}', String(order.id));
   } else {
     const { reservation } = props;

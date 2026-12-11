@@ -75,7 +75,7 @@ export function OrderDetailScreen() {
 
   const [subject, setSubject] = useState<Subject | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; tone: 'info' | 'error' } | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<Confirm>(null);
 
@@ -112,7 +112,7 @@ export function OrderDetailScreen() {
       failed: t('orders.actionFailed'),
     });
     if (outcome.row) setSubject(outcome.row);
-    if (!outcome.ok) setNotice(outcome.message);
+    if (!outcome.ok) setNotice({ text: outcome.message, tone: outcome.conflict ? 'info' : 'error' });
     setConfirm(null);
     setBusy(null);
   }
@@ -291,7 +291,10 @@ export function OrderDetailScreen() {
           number: t('orders.number').replace('{id}', String(subject.order.id)),
           when: formatOrderMoment(subject.order.createdAt, language),
           amount: orderTotal(subject.order, language),
-          badge: { label: orderStatusLabel(t, subject.order.status), tone: orderStatusTone(subject.order.status) },
+          badge: {
+            label: orderStatusLabel(t, subject.order.status, business ? 'business' : 'customer'),
+            tone: orderStatusTone(subject.order.status),
+          },
         }
       : {
           who: business
@@ -337,7 +340,12 @@ export function OrderDetailScreen() {
 
       <View style={{ gap: spacing.md, marginBottom: spacing.xl }}>
         {notice ? (
-          <Banner tone="info" message={notice} onDismiss={() => setNotice(null)} dismissLabel={t('common.close')} />
+          <Banner
+            tone={notice.tone}
+            message={notice.text}
+            onDismiss={() => setNotice(null)}
+            dismissLabel={t('common.close')}
+          />
         ) : null}
         {error ? <Banner tone="error" message={error} actionLabel={t('orders.retry')} onAction={() => void load()} /> : null}
         {hints.map((hint) => (

@@ -9,7 +9,12 @@ import type { CommerceHistoryEntry, Order, OrderStatus, Reservation, Reservation
 
 type T = (key: StringKey) => string;
 
-export function orderStatusLabel(t: T, status: OrderStatus): string {
+/**
+ * A paid order is "New" to the business (it has to act) and "Paid" to the
+ * customer and in the history.
+ */
+export function orderStatusLabel(t: T, status: OrderStatus, viewer: 'business' | 'customer' = 'business'): string {
+  if (status === 'paid' && viewer === 'customer') return t('orders.paymentPaid');
   return t(`orders.status.${status}` as StringKey);
 }
 
@@ -28,7 +33,7 @@ export function reservationStepLabel(t: T, to: ReservationStatus): string {
 /** A history row's status word, for either kind. */
 export function historyStatusLabel(t: T, kind: 'order' | 'reservation', to: string): string {
   return kind === 'order'
-    ? orderStatusLabel(t, to as OrderStatus)
+    ? orderStatusLabel(t, to as OrderStatus, 'customer')
     : reservationStatusLabel(t, to as ReservationStatus);
 }
 

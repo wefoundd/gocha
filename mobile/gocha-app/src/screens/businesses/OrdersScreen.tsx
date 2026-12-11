@@ -82,7 +82,7 @@ export function OrdersScreen() {
   const [status, setStatus] = useState<'loading' | 'refreshing' | 'more' | 'idle'>('loading');
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ text: string; tone: 'info' | 'error' } | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const token = useRef(0);
   const shown = useRef(0);
@@ -168,7 +168,7 @@ export function OrdersScreen() {
       const row = outcome.row;
       setOrders((prev) => replaceRow(prev, row, orderInGroup(row.status, group as OrderListGroup | null)));
     }
-    if (!outcome.ok) setNotice(outcome.message);
+    if (!outcome.ok) setNotice({ text: outcome.message, tone: outcome.conflict ? 'info' : 'error' });
     setBusyId(null);
   }
 
@@ -188,7 +188,7 @@ export function OrdersScreen() {
         replaceRow(prev, row, reservationInGroup(row.status, group as ReservationListGroup | null)),
       );
     }
-    if (!outcome.ok) setNotice(outcome.message);
+    if (!outcome.ok) setNotice({ text: outcome.message, tone: outcome.conflict ? 'info' : 'error' });
     setBusyId(null);
   }
 
@@ -226,7 +226,12 @@ export function OrdersScreen() {
         <Banner tone="error" message={error} actionLabel={t('orders.retry')} onAction={() => void load('replace')} />
       ) : null}
       {notice ? (
-        <Banner tone="info" message={notice} onDismiss={() => setNotice(null)} dismissLabel={t('common.close')} />
+        <Banner
+          tone={notice.tone}
+          message={notice.text}
+          onDismiss={() => setNotice(null)}
+          dismissLabel={t('common.close')}
+        />
       ) : null}
     </View>
   );
