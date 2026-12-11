@@ -95,6 +95,44 @@ return [
         'concurrency' => 25,
     ],
 
+    // Voice and video calls (docs/design/calls-backend.md). Off until the call client ships.
+    'calls' => [
+        // Kill switch: false makes every call endpoint answer 404 CALLS_DISABLED, except
+        // leave and the webhook, and the sweep closes every live call (reason `disabled`).
+        'enabled' => env('GOCHA_CALLS_ENABLED', false),
+        // livekit | null. null: signalling works, there is no media and no token.
+        'provider' => env('GOCHA_CALLS_PROVIDER', 'null'),
+        'livekit' => [
+            // wss://<project>.livekit.cloud, handed to the apps with each join token.
+            'url' => env('LIVEKIT_URL'),
+            'api_key' => env('LIVEKIT_API_KEY'),
+            'api_secret' => env('LIVEKIT_API_SECRET'),
+        ],
+        // An unanswered call stops ringing and is recorded as missed.
+        'ring_timeout_seconds' => 45,
+        // How long a join token may be used to enter the room. Not the call length.
+        // Short, so a token handed out just before a call ends is soon useless.
+        // A client that drops asks POST /calls/{id}/token for a new one.
+        'join_token_ttl_seconds' => 60,
+        // A participant whose connection dropped has this long to join again
+        // before they leave the call (a reconnect is a leave and a join).
+        'reconnect_grace_seconds' => 15,
+        // A call still open after this long is closed by gocha:calls-sweep.
+        'max_call_minutes' => 720,
+        // With the null provider there is no media and no webhook, so nobody can
+        // still be in a call this long after it started: the sweep closes it.
+        'max_call_minutes_without_provider' => 240,
+        // The caller plus the members who are rung. Placeholder until the
+        // load test (1B-10) gives the real number.
+        'max_group_participants' => 32,
+        'start_per_minute' => 10,
+        'signal_per_minute' => 120,
+        'read_per_minute' => 120,
+        // Per address. The signature is the real gate; a low limit would drop
+        // events that end calls.
+        'webhook_per_minute' => 6000,
+    ],
+
     'resend' => [
         'api_key' => env('RESEND_API_KEY'),
         'from' => env('RESEND_FROM', 'Gocha <noreply@gocha.ai>'),

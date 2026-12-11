@@ -20,12 +20,15 @@ final class MessageType
 
     public const FILE = 'file';
 
+    /** A call-log entry the server writes when a call is over (1B-02). A client cannot send one. */
+    public const CALL = 'call';
+
     /** @return list<string> */
     public static function all(): array
     {
         return [
             self::TEXT, self::EMOJI, self::IMAGE, self::VOICE, self::FILE,
-            self::OFFER, self::POLL, self::RSVP,
+            self::OFFER, self::POLL, self::RSVP, self::CALL,
         ];
     }
 

@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\Message;
+use App\Services\Calls\CallLog;
 
 /** The one-line text shown for a message in chat lists and summaries. */
 final class MessagePreview
@@ -25,6 +26,7 @@ final class MessagePreview
             MessageType::IMAGE => 'Photo',
             MessageType::VOICE => 'Voice message',
             MessageType::FILE => $fileName !== '' ? $fileName : 'File',
+            MessageType::CALL => CallLog::label($metadata),
             default => 'Message',
         };
     }

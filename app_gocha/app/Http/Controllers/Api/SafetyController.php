@@ -10,11 +10,13 @@ use App\Models\StatusItem;
 use App\Models\User;
 use App\Models\UserBlock;
 use App\Services\Alerts\SuperAdminAlerter;
+use App\Services\Calls\CallService;
 use App\Services\Status\StatusService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Throwable;
 
 /**
  * Block and report (App Store guideline 1.2 for user-generated content).
@@ -24,6 +26,7 @@ class SafetyController extends Controller
     public function __construct(
         private readonly SuperAdminAlerter $alerts,
         private readonly StatusService $statuses,
+        private readonly CallService $calls,
     ) {}
 
     public function blocks(Request $request): JsonResponse
@@ -65,6 +68,13 @@ class SafetyController extends Controller
             'blocker_user_id' => $user->id,
             'blocked_user_id' => $targetId,
         ]);
+
+        // A live 1:1 call between the two ends now. Never fails the block.
+        try {
+            $this->calls->endForBlock((int) $user->id, $targetId);
+        } catch (Throwable $e) {
+            report($e);
+        }
 
         return response()->json(['blocked' => true, 'userId' => $targetId]);
     }
