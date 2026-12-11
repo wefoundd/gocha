@@ -17,7 +17,7 @@ export function StickerPickerPanel({ onPick }: Props) {
       style={[
         styles.panel,
         {
-          backgroundColor: theme.colors.card,
+          backgroundColor: theme.colors.surface,
           borderTopColor: theme.colors.border,
         },
       ]}>
@@ -30,7 +30,7 @@ export function StickerPickerPanel({ onPick }: Props) {
           <View key={pack.id} style={styles.pack}>
             <Text
               style={{
-                color: theme.colors.mutedForeground,
+                color: theme.colors.textSecondary,
                 fontFamily: theme.typography.sans,
                 fontSize: 12,
                 marginBottom: 8,

@@ -1,3 +1,4 @@
+import type React from 'react';
 import { AnimatedHamburgerMenu } from './AnimatedHamburgerMenu';
 import { DropdownMenu, type DropdownMenuItem } from './DropdownMenu';
 
@@ -11,6 +12,8 @@ type Props = {
   accessibilityLabel?: string;
   size?: number;
   strokeColor?: string;
+  /** Closed-state icon of the trigger (see AnimatedHamburgerMenu). */
+  icon?: React.ComponentProps<typeof AnimatedHamburgerMenu>['icon'];
 };
 
 /** Animated header overflow control: hamburger button + themed dropdown panel. */
@@ -24,6 +27,7 @@ export function HeaderOverflowMenu({
   accessibilityLabel = 'Open menu',
   size = 40,
   strokeColor,
+  icon,
 }: Props) {
   return (
     <>
@@ -32,6 +36,7 @@ export function HeaderOverflowMenu({
         onPress={onPress}
         accessibilityLabel={accessibilityLabel}
         strokeColor={strokeColor}
+        icon={icon}
         size={size}
       />
       <DropdownMenu

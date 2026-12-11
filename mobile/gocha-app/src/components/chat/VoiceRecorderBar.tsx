@@ -2,7 +2,12 @@ import { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, View, StyleSheet, Platform } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
 import { createVoiceRecording, type RecordedVoice } from '../../chat/voiceRecording';
+import { formatVoiceDuration } from '../../chat/attachments';
+import { useLanguage } from '../../i18n/LanguageContext';
+import { useIsRtl } from '../ui/internal';
 import { useGochaTheme } from '../../theme';
 
 type Props = {
@@ -61,6 +66,10 @@ type RecordingSession = Awaited<ReturnType<typeof createVoiceRecording>> | Timer
 
 export function VoiceRecorderBar({ onComplete, onCancel }: Props) {
   const { theme } = useGochaTheme();
+  const { colors, spacing, sizes } = theme;
+  const { t } = useLanguage();
+  const rtl = useIsRtl();
+  const insets = useSafeAreaInsets();
   const controlsRef = useRef<RecordingSession | null>(null);
   const [seconds, setSeconds] = useState(0);
   const [paused, setPaused] = useState(false);
@@ -145,63 +154,83 @@ export function VoiceRecorderBar({ onComplete, onCancel }: Props) {
     onCancel();
   }
 
+  const canSend = ready && !sending && seconds >= 1;
+
   return (
     <View
       style={[
         styles.bar,
         {
-          backgroundColor: theme.colors.card,
-          borderTopColor: theme.colors.border,
+          gap: spacing.sm,
+          paddingHorizontal: spacing.sm,
+          paddingTop: spacing.sm,
+          paddingBottom: Math.max(insets.bottom, spacing.sm),
+          minHeight: sizes.touch + spacing.lg,
+          backgroundColor: colors.surface,
+          borderTopColor: colors.border,
         },
       ]}>
-      <Pressable onPress={cancelRecording} hitSlop={8} disabled={sending}>
-        <Ionicons name="close" size={24} color={theme.colors.destructive} />
+      <Pressable
+        onPress={cancelRecording}
+        hitSlop={spacing.xs}
+        disabled={sending}
+        accessibilityRole="button"
+        accessibilityLabel={t('chat.voice.discard')}
+        style={[styles.control, { width: sizes.touch, height: sizes.touch }]}>
+        <Ionicons name="trash-outline" size={sizes.iconLg} color={colors.dangerText} />
       </Pressable>
+
+      <View style={[styles.center, { gap: spacing.sm }]} accessibilityLiveRegion="polite">
+        <View
+          style={[
+            styles.recDot,
+            { backgroundColor: paused ? colors.textSecondary : colors.dangerText },
+          ]}
+        />
+        <Text style={[theme.text.body, { color: colors.text, fontFamily: theme.typography.sans }]}>
+          {formatVoiceDuration(seconds)}
+        </Text>
+        <Text style={[theme.text.caption, { color: colors.textSecondary, fontFamily: theme.typography.sans }]}>
+          {paused ? t('chat.voice.paused') : t('chat.voice.recording')}
+        </Text>
+      </View>
 
       <Pressable
         onPress={togglePause}
-        hitSlop={8}
+        hitSlop={spacing.xs}
         disabled={!ready || sending}
-        style={styles.pauseButton}>
-        <Ionicons
-          name={paused ? 'play' : 'pause'}
-          size={22}
-          color={theme.colors.primary}
-        />
+        accessibilityRole="button"
+        accessibilityLabel={paused ? t('chat.voice.resume') : t('chat.voice.pauseRecording')}
+        style={[styles.control, { width: sizes.touch, height: sizes.touch }]}>
+        <Ionicons name={paused ? 'mic-outline' : 'pause'} size={sizes.iconLg} color={colors.primaryText} />
       </Pressable>
 
-      <View style={styles.center}>
-        <Ionicons
-          name="mic"
-          size={22}
-          color={paused ? theme.colors.mutedForeground : theme.colors.primary}
-        />
-        <Text
-          style={{
-            color: theme.colors.cardForeground,
-            fontFamily: theme.typography.mono,
-            fontSize: 16,
-          }}>
-          {seconds}s
-        </Text>
-        {paused ? (
-          <Text
-            style={{
-              color: theme.colors.mutedForeground,
-              fontFamily: theme.typography.sans,
-              fontSize: 12,
-            }}>
-            Paused
-          </Text>
-        ) : null}
-      </View>
-
-      <Pressable onPress={sendRecording} hitSlop={8} disabled={!ready || sending || seconds < 1}>
-        <Ionicons
-          name="send"
-          size={24}
-          color={seconds >= 1 ? theme.colors.primary : theme.colors.mutedForeground}
-        />
+      <Pressable
+        onPress={sendRecording}
+        hitSlop={spacing.xs}
+        disabled={!canSend}
+        accessibilityRole="button"
+        accessibilityLabel={t('chat.voice.send')}
+        accessibilityState={{ disabled: !canSend }}
+        style={[styles.control, { width: sizes.touch, height: sizes.touch }]}>
+        <View
+          style={[
+            styles.control,
+            {
+              width: sizes.controlSm,
+              height: sizes.controlSm,
+              borderRadius: sizes.controlSm / 2,
+              backgroundColor: colors.primary,
+              opacity: canSend ? 1 : 0.4,
+            },
+          ]}>
+          <Ionicons
+            name="send"
+            size={sizes.icon - 2}
+            color={colors.onPrimary}
+            style={rtl ? { transform: [{ scaleX: -1 }] } : null}
+          />
+        </View>
       </Pressable>
     </View>
   );
@@ -211,23 +240,20 @@ const styles = StyleSheet.create({
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
     borderTopWidth: StyleSheet.hairlineWidth,
-    gap: 8,
   },
-  pauseButton: {
+  control: {
     alignItems: 'center',
     justifyContent: 'center',
-    width: 36,
-    height: 36,
   },
   center: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
+  },
+  recDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
   },
 });

@@ -57,7 +57,7 @@ export function OfferCard({ message, onAct, onMediaError }: CardProps) {
                 {offer.description}
               </Text>
             ) : null}
-            <Text style={{ color: theme.colors.primary, fontSize: 13 }}>{locationLine(offer)}</Text>
+            <Text style={{ color: theme.colors.primaryText, fontSize: 13 }}>{locationLine(offer)}</Text>
           </View>
         </View>
       ) : (
@@ -70,8 +70,8 @@ export function OfferCard({ message, onAct, onMediaError }: CardProps) {
             <Text style={{ color: theme.colors.mutedForeground, fontSize: 14 }}>{offer.description}</Text>
           ) : null}
           <View style={styles.locationRow}>
-            <Ionicons name="location-outline" size={16} color={theme.colors.primary} />
-            <Text style={{ color: theme.colors.primary, fontSize: 13 }}>{locationLine(offer)}</Text>
+            <Ionicons name="location-outline" size={16} color={theme.colors.primaryText} />
+            <Text style={{ color: theme.colors.primaryText, fontSize: 13 }}>{locationLine(offer)}</Text>
           </View>
         </>
       )}
@@ -79,16 +79,16 @@ export function OfferCard({ message, onAct, onMediaError }: CardProps) {
         <Pressable
           accessibilityRole="button"
           onPress={() => onAct?.('claim')}
-          style={[styles.action, { borderColor: theme.colors.primary }]}>
-          <Text style={{ color: theme.colors.primary, fontWeight: '600' }}>Claim</Text>
+          style={[styles.action, { borderColor: theme.colors.primaryText }]}>
+          <Text style={{ color: theme.colors.primaryText, fontWeight: '600' }}>Claim</Text>
         </Pressable>
       ) : null}
       {offer.canMarkTaken ? (
         <Pressable
           accessibilityRole="button"
           onPress={() => onAct?.('taken')}
-          style={[styles.action, { borderColor: theme.colors.primary }]}>
-          <Text style={{ color: theme.colors.primary, fontWeight: '600' }}>Mark as taken</Text>
+          style={[styles.action, { borderColor: theme.colors.primaryText }]}>
+          <Text style={{ color: theme.colors.primaryText, fontWeight: '600' }}>Mark as taken</Text>
         </Pressable>
       ) : null}
       {offer.canRelease ? (
@@ -171,8 +171,8 @@ export function RsvpCard({ message, onAct }: CardProps) {
       {rsvp.when ? <Text style={{ color: theme.colors.mutedForeground }}>{rsvp.when}</Text> : null}
       {rsvp.where ? (
         <View style={styles.locationRow}>
-          <Ionicons name="location-outline" size={16} color={theme.colors.primary} />
-          <Text style={{ color: theme.colors.primary }}>{rsvp.where}</Text>
+          <Ionicons name="location-outline" size={16} color={theme.colors.primaryText} />
+          <Text style={{ color: theme.colors.primaryText }}>{rsvp.where}</Text>
         </View>
       ) : null}
       {choices.map((choice) => (

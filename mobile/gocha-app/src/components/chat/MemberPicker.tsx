@@ -120,7 +120,7 @@ export function MemberPicker({
       </Text>
       {memberSearchLoading && memberResults.length === 0 ? (
         <View style={styles.searching}>
-          <ActivityIndicator color={theme.colors.primary} />
+          <ActivityIndicator color={theme.colors.primaryText} />
           <Text style={{ color: theme.colors.mutedForeground }}>Searching…</Text>
         </View>
       ) : null}

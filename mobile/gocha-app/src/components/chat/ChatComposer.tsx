@@ -7,6 +7,7 @@ import {
   Pressable,
   StyleSheet,
   Platform,
+  type TextStyle,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -20,6 +21,7 @@ import { EmojiStickerPickerPanel } from './EmojiStickerPickerPanel';
 import { VoiceRecorderBar } from './VoiceRecorderBar';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
+import { useIsRtl } from '../ui/internal';
 
 type Panel = 'none' | 'sticker' | 'voice';
 
@@ -44,6 +46,8 @@ type Props = {
   onSendVoice?: (voice: RecordedVoice) => void;
   onOpenGroupPosts?: () => void;
   replyLabel?: string;
+  /** Who wrote the message being answered ("You" or a name). */
+  replySender?: string;
   onCancelReply?: () => void;
   onDraftBlur?: () => void;
   onTypingActivity?: (active: boolean) => void;
@@ -58,13 +62,18 @@ export function ChatComposer({
   onSendVoice,
   onOpenGroupPosts,
   replyLabel,
+  replySender,
   onCancelReply,
   onDraftBlur,
   onTypingActivity,
 }: Props) {
   const { theme } = useGochaTheme();
   const { t } = useLanguage();
+  const rtl = useIsRtl();
   const insets = useSafeAreaInsets();
+  const { colors, spacing, sizes, radii } = theme;
+  const font = { fontFamily: theme.typography.sans };
+  const inlineIcon = sizes.iconLg - 2;
   const [focused, setFocused] = useState(false);
   const [panel, setPanel] = useState<Panel>('none');
   const [pendingAttachment, setPendingAttachment] = useState<ComposerAttachment | null>(null);
@@ -113,8 +122,8 @@ export function ChatComposer({
           boxSizing: 'border-box',
           width: '100%',
           maxWidth: '100%',
-        } as const)
-      : {};
+        } as unknown as TextStyle)
+      : null;
 
   const webActionStyle =
     Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : null;
@@ -145,8 +154,8 @@ export function ChatComposer({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          width: 40,
-          height: 40,
+          width: sizes.touch,
+          height: sizes.touch,
           flexShrink: 0,
           cursor: 'pointer',
         } as const)
@@ -192,6 +201,27 @@ export function ChatComposer({
     );
   }
 
+  const sendIcon = (
+    <View
+      style={[
+        styles.sendCircle,
+        {
+          width: sizes.controlSm,
+          height: sizes.controlSm,
+          borderRadius: sizes.controlSm / 2,
+          backgroundColor: colors.primary,
+        },
+      ]}>
+      <Ionicons
+        name="send"
+        size={sizes.icon - 2}
+        color={colors.onPrimary}
+        // The paper plane points forward: mirror it in right-to-left layouts.
+        style={rtl ? styles.mirrored : null}
+      />
+    </View>
+  );
+
   return (
     <View style={styles.root}>
       {replyLabel ? (
@@ -199,24 +229,37 @@ export function ChatComposer({
           style={[
             styles.replyBar,
             {
-              backgroundColor: theme.colors.muted,
-              borderTopColor: theme.colors.border,
+              gap: spacing.sm,
+              paddingStart: spacing.md,
+              paddingEnd: spacing.xs,
+              paddingVertical: spacing.xs,
+              backgroundColor: colors.surface,
+              borderTopColor: colors.border,
             },
           ]}>
-          <Ionicons name="return-down-forward" size={16} color={theme.colors.primary} />
-          <View style={styles.replyTextWrap}>
-            <TextInput
-              editable={false}
-              value={replyLabel}
-              style={{
-                color: theme.colors.mutedForeground,
-                fontFamily: theme.typography.sans,
-                fontSize: 13,
-              }}
-            />
+          <View
+            style={[
+              styles.replyTextWrap,
+              {
+                paddingStart: spacing.sm,
+                paddingVertical: spacing.xs / 2,
+                borderStartColor: colors.primaryText,
+              },
+            ]}>
+            <Text numberOfLines={1} style={[theme.text.small, font, { color: colors.primaryText }]}>
+              {replySender ? t('chat.replyingTo').replace('{name}', replySender) : t('chat.msg.reply')}
+            </Text>
+            <Text numberOfLines={1} style={[theme.text.caption, font, { color: colors.textSecondary }]}>
+              {replyLabel}
+            </Text>
           </View>
-          <Pressable onPress={onCancelReply} hitSlop={8} style={[styles.outsideAction, webActionStyle]}>
-            <Ionicons name="close" size={20} color={theme.colors.mutedForeground} />
+          <Pressable
+            onPress={onCancelReply}
+            hitSlop={spacing.xs}
+            accessibilityRole="button"
+            accessibilityLabel={t('chat.cancelReply')}
+            style={[styles.outsideAction, { width: sizes.touch, height: sizes.touch }, webActionStyle]}>
+            <Ionicons name="close" size={sizes.icon} color={colors.textSecondary} />
           </Pressable>
         </View>
       ) : null}
@@ -239,14 +282,18 @@ export function ChatComposer({
           style={[
             styles.attachmentBar,
             {
-              backgroundColor: theme.colors.muted,
-              borderTopColor: theme.colors.border,
+              gap: spacing.md,
+              paddingStart: spacing.md,
+              paddingEnd: spacing.xs,
+              paddingVertical: spacing.sm,
+              backgroundColor: colors.surface,
+              borderTopColor: colors.border,
             },
           ]}>
           {pendingAttachment.kind === 'image' ? (
             <Image
               source={{ uri: pendingAttachment.media.uri }}
-              style={styles.attachmentThumb}
+              style={[styles.attachmentThumb, { borderRadius: radii.control, backgroundColor: colors.surfaceAlt }]}
               resizeMode="cover"
             />
           ) : (
@@ -254,47 +301,34 @@ export function ChatComposer({
               style={[
                 styles.attachmentThumb,
                 styles.attachmentIconWrap,
-                { backgroundColor: theme.colors.card },
+                { borderRadius: radii.control, backgroundColor: colors.primarySoft },
               ]}>
               <Ionicons
                 name={pendingAttachment.kind === 'video' ? 'videocam-outline' : 'document-outline'}
-                size={22}
-                color={theme.colors.primary}
+                size={sizes.iconLg}
+                color={colors.primaryText}
               />
             </View>
           )}
           <View style={styles.attachmentMeta}>
-            <Text
-              numberOfLines={1}
-              style={{
-                color: theme.colors.cardForeground,
-                fontFamily: theme.typography.sans,
-                fontSize: 14,
-                fontWeight: '600',
-              }}>
+            <Text numberOfLines={1} style={[theme.text.label, font, { color: colors.text }]}>
               {pendingAttachment.kind === 'image'
-                ? 'Photo'
+                ? t('chat.photo')
                 : pendingAttachment.kind === 'video'
-                  ? 'Video'
-                  : 'File'}
+                  ? t('chat.video')
+                  : t('chat.file')}
             </Text>
-            <Text
-              numberOfLines={1}
-              style={{
-                color: theme.colors.mutedForeground,
-                fontFamily: theme.typography.sans,
-                fontSize: 12,
-                marginTop: 2,
-              }}>
+            <Text numberOfLines={1} style={[theme.text.caption, font, { color: colors.textSecondary }]}>
               {pendingAttachment.media.fileName}
             </Text>
           </View>
           <Pressable
-            hitSlop={8}
-            accessibilityLabel="Remove attachment"
+            hitSlop={spacing.xs}
+            accessibilityRole="button"
+            accessibilityLabel={t('chat.removeAttachment')}
             onPress={() => setPendingAttachment(null)}
-            style={[styles.outsideAction, webActionStyle]}>
-            <Ionicons name="close-circle" size={22} color={theme.colors.mutedForeground} />
+            style={[styles.outsideAction, { width: sizes.touch, height: sizes.touch }, webActionStyle]}>
+            <Ionicons name="close-circle" size={sizes.iconLg} color={colors.textSecondary} />
           </Pressable>
         </View>
       ) : null}
@@ -303,46 +337,39 @@ export function ChatComposer({
         style={[
           styles.bar,
           {
-            borderTopColor: theme.colors.border,
-            backgroundColor: theme.colors.card,
-            paddingBottom: Math.max(insets.bottom, 10),
+            gap: spacing.xs,
+            paddingHorizontal: spacing.sm,
+            paddingTop: spacing.sm,
+            borderTopColor: colors.border,
+            backgroundColor: colors.surface,
+            paddingBottom: Math.max(insets.bottom, spacing.sm),
           },
         ]}>
         <View
           style={[
             styles.fieldShell,
             {
-              backgroundColor: theme.colors.muted,
-              borderRadius: theme.radii.pill,
-              borderColor: focused ? theme.colors.primary : 'transparent',
-              borderWidth: focused ? 1 : 0,
+              minHeight: sizes.touch,
+              paddingHorizontal: spacing.xs,
+              backgroundColor: colors.surfaceAlt,
+              borderRadius: radii.pill,
+              borderColor: focused ? colors.primaryText : 'transparent',
+              borderWidth: 1,
             },
           ]}>
           <Pressable
-            hitSlop={6}
-            style={[styles.inlineAction, webActionStyle]}
-            accessibilityLabel="Emoji and stickers"
+            hitSlop={spacing.xs}
+            style={[styles.inlineAction, { width: sizes.controlSm, height: sizes.controlSm }, webActionStyle]}
+            accessibilityRole="button"
+            accessibilityLabel={t('chat.emojiStickers')}
+            accessibilityState={{ expanded: panel === 'sticker' }}
             onPress={() => setPanel(panel === 'sticker' ? 'none' : 'sticker')}>
-            <Ionicons name="happy-outline" size={22} color={theme.colors.primary} />
+            <Ionicons
+              name={panel === 'sticker' ? 'happy' : 'happy-outline'}
+              size={inlineIcon}
+              color={panel === 'sticker' ? colors.primaryText : colors.textSecondary}
+            />
           </Pressable>
-          {onOpenGroupPosts ? (
-            <Pressable
-              hitSlop={6}
-              style={[styles.inlineAction, webActionStyle]}
-              accessibilityLabel="Offer, poll, RSVP"
-              onPress={onOpenGroupPosts}>
-              <Ionicons name="add-circle-outline" size={22} color={theme.colors.primary} />
-            </Pressable>
-          ) : null}
-          {MEDIA_PICKING_SUPPORTED ? (
-            <Pressable
-              hitSlop={6}
-              style={[styles.inlineAction, webActionStyle]}
-              accessibilityLabel="Attach file"
-              onPress={handleFilePress}>
-              <Ionicons name="attach" size={22} color={theme.colors.primary} />
-            </Pressable>
-          ) : null}
           <View style={styles.inputWrap}>
             <TextInput
               value={value}
@@ -357,8 +384,9 @@ export function ChatComposer({
                 onDraftBlur?.();
               }}
               placeholder={t('chat.placeholder')}
-              placeholderTextColor={theme.colors.mutedForeground}
-              selectionColor={theme.colors.primary}
+              placeholderTextColor={colors.textSecondary}
+              selectionColor={colors.primaryText}
+              accessibilityLabel={t('chat.placeholder')}
               returnKeyType="send"
               blurOnSubmit={false}
               onSubmitEditing={submitMessage}
@@ -388,22 +416,46 @@ export function ChatComposer({
                   }
                 : {})}
               style={[
+                theme.text.body,
                 styles.input,
                 webInputReset,
                 {
-                  color: theme.colors.cardForeground,
+                  minHeight: sizes.controlSm,
+                  paddingVertical: spacing.sm,
+                  color: colors.text,
                   fontFamily: theme.typography.sans,
                 },
               ]}
             />
           </View>
+          {onOpenGroupPosts ? (
+            <Pressable
+              hitSlop={spacing.xs}
+              style={[styles.inlineAction, { width: sizes.controlSm, height: sizes.controlSm }, webActionStyle]}
+              accessibilityRole="button"
+              accessibilityLabel={t('chat.groupPosts')}
+              onPress={onOpenGroupPosts}>
+              <Ionicons name="add-circle-outline" size={inlineIcon} color={colors.textSecondary} />
+            </Pressable>
+          ) : null}
           {MEDIA_PICKING_SUPPORTED ? (
             <Pressable
-              hitSlop={6}
-              style={[styles.inlineAction, webActionStyle]}
-              accessibilityLabel="Camera"
+              hitSlop={spacing.xs}
+              style={[styles.inlineAction, { width: sizes.controlSm, height: sizes.controlSm }, webActionStyle]}
+              accessibilityRole="button"
+              accessibilityLabel={t('chat.attachFile')}
+              onPress={handleFilePress}>
+              <Ionicons name="attach" size={inlineIcon} color={colors.textSecondary} />
+            </Pressable>
+          ) : null}
+          {MEDIA_PICKING_SUPPORTED ? (
+            <Pressable
+              hitSlop={spacing.xs}
+              style={[styles.inlineAction, { width: sizes.controlSm, height: sizes.controlSm }, webActionStyle]}
+              accessibilityRole="button"
+              accessibilityLabel={t('chat.camera')}
               onPress={handleCameraPress}>
-              <Ionicons name="camera-outline" size={22} color={theme.colors.primary} />
+              <Ionicons name="camera-outline" size={inlineIcon} color={colors.textSecondary} />
             </Pressable>
           ) : null}
         </View>
@@ -412,27 +464,35 @@ export function ChatComposer({
           Platform.OS === 'web' ? (
             <button
               type="button"
-              aria-label="Send message"
+              aria-label={t('chat.send')}
               style={webSendButtonStyle ?? undefined}
               onClick={submitMessage}>
-              <Ionicons name="send" size={22} color={theme.colors.primary} />
+              {sendIcon}
             </button>
           ) : (
-            <Pressable hitSlop={8} style={[styles.outsideAction, webActionStyle]} onPress={submitMessage}>
-              <Ionicons name="send" size={22} color={theme.colors.primary} />
+            <Pressable
+              hitSlop={spacing.xs}
+              accessibilityRole="button"
+              accessibilityLabel={t('chat.send')}
+              style={[styles.outsideAction, { width: sizes.touch, height: sizes.touch }]}
+              onPress={submitMessage}>
+              {sendIcon}
             </Pressable>
           )
         ) : VOICE_RECORDING_SUPPORTED ? (
           <Pressable
-            hitSlop={8}
-            style={[styles.outsideAction, webActionStyle]}
-            accessibilityLabel="Record voice message"
+            hitSlop={spacing.xs}
+            style={[styles.outsideAction, { width: sizes.touch, height: sizes.touch }, webActionStyle]}
+            accessibilityRole="button"
+            accessibilityLabel={t('chat.recordVoice')}
             onPress={() => setPanel('voice')}>
-            <Ionicons name="mic-outline" size={24} color={theme.colors.primary} />
+            <Ionicons name="mic-outline" size={sizes.iconLg} color={colors.primaryText} />
           </Pressable>
         ) : (
-          <View style={[styles.outsideAction, { opacity: 0.4 }]} accessibilityLabel="Send message">
-            <Ionicons name="send" size={22} color={theme.colors.primary} />
+          <View
+            style={[styles.outsideAction, { width: sizes.touch, height: sizes.touch, opacity: 0.4 }]}
+            accessibilityLabel={t('chat.send')}>
+            {sendIcon}
           </View>
         )}
       </View>
@@ -450,10 +510,7 @@ const styles = StyleSheet.create({
   },
   bar: {
     flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 10,
-    paddingTop: 10,
+    alignItems: 'flex-end',
     borderTopWidth: StyleSheet.hairlineWidth,
     width: '100%',
     maxWidth: '100%',
@@ -461,62 +518,55 @@ const styles = StyleSheet.create({
   fieldShell: {
     flex: 1,
     flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 44,
+    alignItems: 'flex-end',
     minWidth: 0,
-    paddingLeft: 4,
-    paddingRight: 4,
   },
   inlineAction: {
     alignItems: 'center',
     justifyContent: 'center',
-    width: 34,
-    height: 34,
     flexShrink: 0,
+    alignSelf: 'center',
   },
   inputWrap: {
     flex: 1,
     minWidth: 0,
+    alignSelf: 'center',
   },
   input: {
-    minHeight: 40,
-    paddingVertical: 8,
     paddingHorizontal: 0,
-    fontSize: 16,
   },
   outsideAction: {
     alignItems: 'center',
     justifyContent: 'center',
-    width: 40,
-    height: 40,
     flexShrink: 0,
+  },
+  sendCircle: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  mirrored: {
+    transform: [{ scaleX: -1 }],
   },
   replyBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
     borderTopWidth: StyleSheet.hairlineWidth,
     width: '100%',
   },
   replyTextWrap: {
     flex: 1,
     minWidth: 0,
+    borderStartWidth: 3,
   },
   attachmentBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
     borderTopWidth: StyleSheet.hairlineWidth,
     width: '100%',
   },
   attachmentThumb: {
-    width: 52,
-    height: 52,
-    borderRadius: 10,
+    width: 48,
+    height: 48,
   },
   attachmentIconWrap: {
     alignItems: 'center',

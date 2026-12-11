@@ -136,8 +136,8 @@ export function GroupSettingsScreen() {
       style={{ flex: 1, backgroundColor: theme.colors.background }}
       contentContainerStyle={styles.content}>
       <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>Back</Text>
+        <Ionicons name="chevron-back" size={22} color={theme.colors.primaryText} />
+        <Text style={{ color: theme.colors.primaryText, fontFamily: theme.typography.sans }}>Back</Text>
       </Pressable>
 
       <Text style={[styles.title, { color: theme.colors.cardForeground, fontFamily: theme.typography.serif }]}>
@@ -220,7 +220,7 @@ export function GroupSettingsScreen() {
       ) : null}
 
       {error ? <Text style={{ color: theme.colors.destructive }}>{error}</Text> : null}
-      {message ? <Text style={{ color: theme.colors.primary, marginBottom: 8 }}>{message}</Text> : null}
+      {message ? <Text style={{ color: theme.colors.primaryText, marginBottom: 8 }}>{message}</Text> : null}
       <CtaButton label="Save settings" loading={loading} onPress={save} />
     </ScrollView>
   );

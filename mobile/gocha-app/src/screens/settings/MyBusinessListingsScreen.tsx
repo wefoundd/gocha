@@ -85,7 +85,7 @@ export function MyBusinessListingsScreen() {
   const activeTab = tab ?? 'drafts';
   const visible = useMemo(() => listingsForTab(listings, activeTab), [listings, activeTab]);
 
-  async function runAction(id: number, action: () => Promise<void>) {
+  async function runAction(id: number, action: () => Promise<unknown>) {
     setActionId(id);
     setError(null);
     try {
@@ -114,8 +114,8 @@ export function MyBusinessListingsScreen() {
       style={{ flex: 1, backgroundColor: theme.colors.background }}
       contentContainerStyle={styles.content}>
       <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>Settings</Text>
+        <Ionicons name="chevron-back" size={22} color={theme.colors.primaryText} />
+        <Text style={{ color: theme.colors.primaryText, fontFamily: theme.typography.sans }}>Settings</Text>
       </Pressable>
 
       <Text style={[styles.title, { color: theme.colors.cardForeground, fontFamily: theme.typography.serif }]}>
@@ -151,15 +151,15 @@ export function MyBusinessListingsScreen() {
 
       <Pressable
         onPress={() => navigation.navigate('BusinessListingForm')}
-        style={[styles.addRow, { borderColor: theme.colors.primary }]}>
-        <Ionicons name="add" size={20} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>Add listing</Text>
+        style={[styles.addRow, { borderColor: theme.colors.primaryText }]}>
+        <Ionicons name="add" size={20} color={theme.colors.primaryText} />
+        <Text style={{ color: theme.colors.primaryText, fontFamily: theme.typography.sans }}>Add listing</Text>
       </Pressable>
 
       {error ? <Text style={{ color: theme.colors.destructive, marginBottom: 8 }}>{error}</Text> : null}
 
       {loading ? (
-        <ActivityIndicator color={theme.colors.primary} />
+        <ActivityIndicator color={theme.colors.primaryText} />
       ) : visible.length === 0 ? (
         <Text style={{ color: theme.colors.mutedForeground, fontFamily: theme.typography.sans }}>
           No listings in this tab yet.
@@ -203,7 +203,7 @@ export function MyBusinessListingsScreen() {
                     }}>
                     {listing.name}
                   </Text>
-                  <Text style={{ color: theme.colors.primary, fontSize: 12 }}>{statusLabel(listing.status)}</Text>
+                  <Text style={{ color: theme.colors.primaryText, fontSize: 12 }}>{statusLabel(listing.status)}</Text>
                 </View>
                 <Text style={{ color: theme.colors.mutedForeground, fontSize: 13 }}>
                   {industryLabel(listing.category)}
@@ -220,7 +220,7 @@ export function MyBusinessListingsScreen() {
                       onPress={() =>
                         navigation.navigate('BusinessListingForm', { listingId: listing.id })
                       }>
-                      <Text style={{ color: theme.colors.primary }}>Edit</Text>
+                      <Text style={{ color: theme.colors.primaryText }}>Edit</Text>
                     </Pressable>
                   ) : null}
                   {canRepublish ? (
@@ -229,7 +229,7 @@ export function MyBusinessListingsScreen() {
                       onPress={() =>
                         runAction(listing.id, () => submitBusinessListingForReview(listing.id))
                       }>
-                      <Text style={{ color: theme.colors.primary }}>
+                      <Text style={{ color: theme.colors.primaryText }}>
                         {listing.status === 'rejected' ? 'Republish' : 'Submit for review'}
                       </Text>
                     </Pressable>
@@ -238,12 +238,12 @@ export function MyBusinessListingsScreen() {
                     <Pressable
                       disabled={busy}
                       onPress={() => runAction(listing.id, () => unpublishBusinessListing(listing.id))}>
-                      <Text style={{ color: theme.colors.primary }}>Unpublish</Text>
+                      <Text style={{ color: theme.colors.primaryText }}>Unpublish</Text>
                     </Pressable>
                   ) : null}
                   {canNavigate ? (
                     <Pressable onPress={() => openMaps(listing.address!)}>
-                      <Text style={{ color: theme.colors.primary }}>Navigate</Text>
+                      <Text style={{ color: theme.colors.primaryText }}>Navigate</Text>
                     </Pressable>
                   ) : null}
                   <Pressable

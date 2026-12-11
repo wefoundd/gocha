@@ -1,18 +1,23 @@
 import { useState } from 'react';
-import { Pressable, Text, TextInput, View, StyleSheet } from 'react-native';
+import { Text, View } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
-import { CtaButton } from '../../components/brand';
+import { SettingsPage } from '../../components/app/SettingsGroup';
+import { Button, TextField } from '../../components/ui';
 import { useChat } from '../../chat/ChatContext';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
 import type { ChatsStackParamList } from '../../navigation/types';
 
 export function ChatLockScreen() {
-  const navigation = useNavigation();
+  const navigation = useNavigation<NativeStackNavigationProp<ChatsStackParamList>>();
   const route = useRoute<RouteProp<ChatsStackParamList, 'ChatLock'>>();
   const { theme } = useGochaTheme();
+  const { colors, spacing, sizes } = theme;
+  const { t } = useLanguage();
   const { verifyLockPin, getChat, preferences, setChatLockPin } = useChat();
   const [pin, setPin] = useState('');
   const [confirmPin, setConfirmPin] = useState('');
@@ -20,22 +25,23 @@ export function ChatLockScreen() {
   const [error, setError] = useState<string | null>(null);
   const chat = getChat(route.params.chatId);
   const needsSetup = !preferences.chatLockPin;
+  const creating = needsSetup || setupMode;
 
   function unlock() {
     if (verifyLockPin(pin)) {
       navigation.replace('ChatDetail', { chatId: route.params.chatId });
       return;
     }
-    setError('Incorrect PIN.');
+    setError(t('chatLock.incorrect'));
   }
 
   function savePin() {
     if (pin.length < 4) {
-      setError('PIN must be at least 4 digits.');
+      setError(t('chatLock.tooShort'));
       return;
     }
     if (pin !== confirmPin) {
-      setError('PINs do not match.');
+      setError(t('chatLock.mismatch'));
       return;
     }
     setChatLockPin(pin);
@@ -43,99 +49,64 @@ export function ChatLockScreen() {
     navigation.replace('ChatDetail', { chatId: route.params.chatId });
   }
 
-  return (
-    <View style={[styles.root, { backgroundColor: theme.colors.background }]}>
-      <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={26} color={theme.colors.primary} />
-      </Pressable>
-      <Text
-        style={{
-          color: theme.colors.cardForeground,
-          fontFamily: theme.typography.serif,
-          fontSize: 24,
-          marginBottom: 8,
-        }}>
-        Locked chat
-      </Text>
-      <Text style={{ color: theme.colors.mutedForeground, marginBottom: 24 }}>
-        {needsSetup || setupMode
-          ? 'Create a chat lock PIN to open protected conversations.'
-          : `Enter your chat lock PIN to open ${chat?.name ?? 'this chat'}.`}
-      </Text>
+  const pinProps = {
+    keyboardType: 'number-pad' as const,
+    secureTextEntry: true,
+    maxLength: 6,
+    style: { marginBottom: spacing.md },
+  };
 
-      {needsSetup || setupMode ? (
+  return (
+    <SettingsPage title={t('chatLock.title')} onBack={() => navigation.goBack()} keyboard>
+      <View style={{ alignItems: 'center', marginBottom: spacing.xl, gap: spacing.md }}>
+        <Ionicons name="lock-closed-outline" size={sizes.avatarMd} color={colors.textSecondary} />
+        <Text
+          style={[
+            theme.text.body,
+            { color: colors.textSecondary, fontFamily: theme.typography.sans, textAlign: 'center' },
+          ]}>
+          {creating
+            ? t('chatLock.createBody')
+            : t('chatLock.enterBody').replace('{name}', chat?.name ?? t('chatLock.thisChat'))}
+        </Text>
+      </View>
+
+      {creating ? (
         <>
-          <TextInputField
+          <TextField
+            {...pinProps}
+            label={t('chatLock.newPin')}
             value={pin}
             onChangeText={setPin}
-            placeholder="New PIN"
-            theme={theme}
           />
-          <TextInputField
+          <TextField
+            {...pinProps}
+            label={t('chatLock.confirmPin')}
             value={confirmPin}
             onChangeText={setConfirmPin}
-            placeholder="Confirm PIN"
-            theme={theme}
+            error={error ?? undefined}
           />
-          <CtaButton label="Save PIN and open" onPress={savePin} />
+          <Button label={t('chatLock.saveOpen')} fullWidth onPress={savePin} />
         </>
       ) : (
         <>
-          <TextInputField value={pin} onChangeText={setPin} placeholder="PIN" theme={theme} />
-          <CtaButton label="Unlock" onPress={unlock} />
-          <Pressable onPress={() => setSetupMode(true)} style={{ marginTop: 16 }}>
-            <Text style={{ color: theme.colors.primary, textAlign: 'center' }}>Reset PIN</Text>
-          </Pressable>
+          <TextField
+            {...pinProps}
+            label={t('chatLock.pin')}
+            value={pin}
+            onChangeText={setPin}
+            error={error ?? undefined}
+          />
+          <Button label={t('chatLock.unlock')} fullWidth onPress={unlock} />
+          <Button
+            label={t('chatLock.reset')}
+            variant="ghost"
+            fullWidth
+            style={{ marginTop: spacing.sm }}
+            onPress={() => setSetupMode(true)}
+          />
         </>
       )}
-
-      {error ? (
-        <Text style={{ color: theme.colors.destructive, marginTop: 12 }}>{error}</Text>
-      ) : null}
-    </View>
+    </SettingsPage>
   );
 }
-
-function TextInputField({
-  value,
-  onChangeText,
-  placeholder,
-  theme,
-}: {
-  value: string;
-  onChangeText: (text: string) => void;
-  placeholder: string;
-  theme: ReturnType<typeof useGochaTheme>['theme'];
-}) {
-  return (
-    <TextInput
-      value={value}
-      onChangeText={onChangeText}
-      keyboardType="number-pad"
-      secureTextEntry
-      maxLength={6}
-      placeholder={placeholder}
-      placeholderTextColor={theme.colors.mutedForeground}
-      style={[
-        styles.input,
-        {
-          backgroundColor: theme.colors.card,
-          borderColor: theme.colors.border,
-          color: theme.colors.cardForeground,
-          borderRadius: theme.radii.card,
-        },
-      ]}
-    />
-  );
-}
-
-const styles = StyleSheet.create({
-  root: { flex: 1, padding: 24 },
-  back: { marginBottom: 24 },
-  input: {
-    borderWidth: 1,
-    padding: 14,
-    marginBottom: 16,
-    fontSize: 18,
-  },
-});

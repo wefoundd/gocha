@@ -7,7 +7,7 @@ type Props = {
   label?: string;
 };
 
-function TypingDot({ delay }: { delay: number }) {
+function TypingDot({ delay, color }: { delay: number; color: string }) {
   const opacity = useRef(new Animated.Value(0.35)).current;
 
   useEffect(() => {
@@ -34,7 +34,7 @@ function TypingDot({ delay }: { delay: number }) {
     };
   }, [delay, opacity]);
 
-  return <Animated.View style={[styles.dot, { opacity }]} />;
+  return <Animated.View style={[styles.dot, { opacity, backgroundColor: color }]} />;
 }
 
 export function TypingIndicator({ label }: Props) {
@@ -45,13 +45,17 @@ export function TypingIndicator({ label }: Props) {
       <View style={styles.wrap}>
         {label ? (
           <Text
-            style={{
-              color: theme.colors.mutedForeground,
-              fontFamily: theme.typography.sans,
-              fontSize: 12,
-              marginBottom: 4,
-              paddingHorizontal: 4,
-            }}>
+            accessibilityLiveRegion="polite"
+            style={[
+              theme.text.small,
+              {
+                color: theme.colors.textSecondary,
+                fontFamily: theme.typography.sans,
+                fontWeight: '400',
+                marginBottom: theme.spacing.xs / 2,
+                paddingHorizontal: theme.spacing.xs,
+              },
+            ]}>
             {label}
           </Text>
         ) : null}
@@ -59,14 +63,15 @@ export function TypingIndicator({ label }: Props) {
           style={[
             styles.bubble,
             {
-              backgroundColor: theme.colors.muted,
+              backgroundColor: theme.colors.surface,
               borderRadius: theme.radii.card,
+              borderBottomLeftRadius: theme.spacing.xs,
             },
           ]}>
           <View style={styles.dots}>
-            <TypingDot delay={0} />
-            <TypingDot delay={150} />
-            <TypingDot delay={300} />
+            <TypingDot delay={0} color={theme.colors.textSecondary} />
+            <TypingDot delay={150} color={theme.colors.textSecondary} />
+            <TypingDot delay={300} color={theme.colors.textSecondary} />
           </View>
         </View>
       </View>
@@ -79,7 +84,7 @@ const styles = StyleSheet.create({
     width: '100%',
     flexDirection: 'row',
     justifyContent: 'flex-start',
-    marginBottom: 12,
+    marginTop: 8,
   },
   wrap: {
     maxWidth: '82%',
@@ -99,6 +104,5 @@ const styles = StyleSheet.create({
     width: 7,
     height: 7,
     borderRadius: 4,
-    backgroundColor: '#8b86a8',
   },
 });

@@ -30,17 +30,9 @@ jest.mock('../src/components/status/StatusRing', () => ({ StatusRing: () => null
 jest.mock('../src/navigation/rootNavigation', () => ({ openStatusViewer: jest.fn() }));
 jest.mock('../src/i18n/LanguageContext', () => ({ useLanguage: () => ({ t: (k: string) => k }) }));
 jest.mock('../src/theme', () => {
-  const colors = new Proxy({}, { get: () => '#000' });
-  return {
-    useGochaTheme: () => ({
-      theme: {
-        colors,
-        typography: { sans: 'System' },
-        radii: { pill: 99, card: 8 },
-        overlayMenu: { headerZIndex: 1 },
-      },
-    }),
-  };
+  // The real light theme: the screen reads spacing, sizes and type tokens.
+  const { lightTheme } = jest.requireActual('../src/theme/tokens');
+  return { useGochaTheme: () => ({ theme: lightTheme }) };
 });
 jest.mock('../src/chat/ChatContext', () => ({
   useChatMessages: () => [],

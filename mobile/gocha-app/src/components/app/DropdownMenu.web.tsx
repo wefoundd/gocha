@@ -3,6 +3,7 @@ import styled from 'styled-components';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { useGochaTheme } from '../../theme';
+import { useIsRtl } from '../ui/internal';
 import type { DropdownMenuItem } from './DropdownMenu';
 
 type Props = {
@@ -21,6 +22,9 @@ export function DropdownMenu({
   onClose,
 }: Props) {
   const { theme } = useGochaTheme();
+  // Raw CSS does not mirror like React Native's left/right, so flip the side in RTL.
+  const isRtl = useIsRtl();
+  const side: 'left' | 'right' = isRtl ? (anchor === 'right' ? 'left' : 'right') : anchor;
 
   if (!visible || typeof document === 'undefined') {
     return null;
@@ -34,16 +38,17 @@ export function DropdownMenu({
         style={{ backgroundColor: theme.overlayMenu.backdropColor }}
       />
       <MenuPanel
-        $anchor={anchor}
+        $anchor={side}
         $menuTop={menuTop}
         $maxHeight={theme.overlayMenu.panelMaxHeight}
         $minWidth={theme.overlayMenu.panelMinWidth}
         $zIndex={theme.overlayMenu.zIndex}
         role="menu"
         style={{
-          backgroundColor: theme.colors.card,
+          ['--gocha-menu-hover' as string]: theme.colors.surfaceAlt,
+          backgroundColor: theme.colors.surface,
           borderColor: theme.colors.border,
-          boxShadow: `0 8px 16px ${theme.colors.primary}2e`,
+          boxShadow: theme.elevation.high.boxShadow,
         }}>
         {items.map((item) => (
           <MenuButton
@@ -58,14 +63,14 @@ export function DropdownMenu({
               <Ionicons
                 name={item.icon as keyof typeof Ionicons.glyphMap}
                 size={18}
-                color={item.destructive ? theme.colors.destructive : theme.colors.primary}
+                color={item.destructive ? theme.colors.dangerText : theme.colors.textSecondary}
               />
             ) : null}
             <span
               style={{
-                color: item.destructive ? theme.colors.destructive : theme.colors.cardForeground,
+                color: item.destructive ? theme.colors.dangerText : theme.colors.text,
                 fontFamily: theme.typography.sans,
-                fontSize: 15,
+                fontSize: theme.text.body.fontSize,
               }}>
               {item.label}
             </span>
@@ -91,6 +96,7 @@ const MenuPanel = styled.div<{
   $zIndex: number;
 }>`
   border: 1px solid;
+  padding: 4px 0;
   border-radius: 14px;
   max-height: ${(p) => p.$maxHeight}px;
   min-width: ${(p) => p.$minWidth}px;
@@ -107,13 +113,17 @@ const MenuButton = styled.button`
   border: none;
   cursor: pointer;
   display: flex;
-  gap: 10px;
-  padding: 14px 16px;
-  text-align: left;
+  gap: 12px;
+  padding: 10px 16px;
   width: 100%;
 
-  &:not(:last-child) {
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  min-height: 44px;
+  text-align: start;
+
+  &:hover,
+  &:focus-visible {
+    background: var(--gocha-menu-hover);
+    outline: none;
   }
 `;
 

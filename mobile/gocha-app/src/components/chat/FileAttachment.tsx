@@ -2,6 +2,7 @@ import { Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { formatFileSize } from '../../chat/attachments';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
 import type { IconName } from '../ui';
 
@@ -34,12 +35,13 @@ function iconFor(mimeType: string | undefined, extension: string): IconName {
 /** A document in a chat bubble: icon, name, kind and size. Tapping it opens or downloads the file. */
 export function FileAttachment({ fileName, mimeType, fileSize, mediaUrl, caption, outgoing }: Props) {
   const { theme } = useGochaTheme();
-  const { colors, spacing, radii } = theme;
+  const { colors, spacing, radii, sizes } = theme;
+  const { t } = useLanguage();
   const font = { fontFamily: theme.typography.sans };
-  const foreground = outgoing ? colors.primaryForeground : colors.cardForeground;
-  const subdued = outgoing ? colors.primaryForeground : colors.mutedForeground;
+  const foreground = outgoing ? colors.onPrimary : colors.text;
+  const subdued = outgoing ? colors.onPrimary : colors.textSecondary;
 
-  const name = fileName?.trim() || 'File';
+  const name = fileName?.trim() || t('chat.file');
   const extension = extensionOf(fileName);
   const details = [extension, formatFileSize(fileSize)].filter(Boolean).join(' · ');
   // Only a file the server already holds can be opened; a pending upload is still local.
@@ -58,7 +60,7 @@ export function FileAttachment({ fileName, mimeType, fileSize, mediaUrl, caption
         onPress={open}
         disabled={!openable}
         accessibilityRole="button"
-        accessibilityLabel={`Open file ${name}`}
+        accessibilityLabel={t('chat.openFile').replace('{name}', name)}
         accessibilityState={{ disabled: !openable }}
         style={[styles.row, { gap: spacing.md }]}>
         <View
@@ -66,14 +68,12 @@ export function FileAttachment({ fileName, mimeType, fileSize, mediaUrl, caption
             styles.iconBox,
             {
               borderRadius: radii.control,
-              backgroundColor: outgoing ? 'rgba(255,255,255,0.18)' : colors.background,
+              width: sizes.touch - spacing.xs,
+              height: sizes.touch - spacing.xs,
+              backgroundColor: colors.primarySoft,
             },
           ]}>
-          <Ionicons
-            name={iconFor(mimeType, extension)}
-            size={22}
-            color={outgoing ? colors.primaryForeground : colors.primary}
-          />
+          <Ionicons name={iconFor(mimeType, extension)} size={sizes.iconLg - 2} color={colors.primaryText} />
         </View>
         <View style={styles.text}>
           <Text
@@ -83,12 +83,12 @@ export function FileAttachment({ fileName, mimeType, fileSize, mediaUrl, caption
             {name}
           </Text>
           {details ? (
-            <Text numberOfLines={1} style={[theme.text.caption, font, { color: subdued, opacity: outgoing ? 0.8 : 1 }]}>
+            <Text numberOfLines={1} style={[theme.text.caption, font, { color: subdued }]}>
               {details}
             </Text>
           ) : null}
         </View>
-        {openable ? <Ionicons name="download-outline" size={20} color={foreground} /> : null}
+        {openable ? <Ionicons name="download-outline" size={sizes.icon} color={foreground} /> : null}
       </Pressable>
       {caption ? (
         <Text style={[theme.text.body, font, { color: foreground }]}>{caption}</Text>
@@ -105,8 +105,6 @@ const styles = StyleSheet.create({
     maxWidth: 280,
   },
   iconBox: {
-    width: 40,
-    height: 40,
     alignItems: 'center',
     justifyContent: 'center',
   },

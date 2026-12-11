@@ -1,17 +1,8 @@
 import { useState } from 'react';
-import {
-  Image,
-  Modal,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import { Image, StyleSheet, Text, View } from 'react-native';
 
-import { CtaButton } from '../brand';
+import { Button, Sheet, TextField } from '../ui';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { AddressAutocompleteField } from '../places/AddressAutocompleteField';
 import { isSelectedPlace } from '../../places/addressPlaces';
 import { MEDIA_PICKING_SUPPORTED, pickImage, type PickedMedia } from '../../chat/pickMedia';
@@ -41,6 +32,8 @@ type Props = {
 
 export function GroupPostComposer({ kind, onClose, onSubmit }: Props) {
   const { theme } = useGochaTheme();
+  const { colors, spacing, radii } = theme;
+  const { t } = useLanguage();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [location, setLocation] = useState('');
@@ -57,7 +50,14 @@ export function GroupPostComposer({ kind, onClose, onSubmit }: Props) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const heading = kind === 'offer' ? 'Offer item' : kind === 'poll' ? 'Poll' : kind === 'rsvp' ? 'RSVP' : '';
+  const heading =
+    kind === 'offer'
+      ? t('chat.post.offer')
+      : kind === 'poll'
+        ? t('chat.post.poll')
+        : kind === 'rsvp'
+          ? t('chat.post.rsvp')
+          : '';
 
   async function choosePhoto() {
     const picked = await pickImage();
@@ -70,27 +70,27 @@ export function GroupPostComposer({ kind, onClose, onSubmit }: Props) {
     if (!kind) return;
     setError(null);
     if (kind === 'offer' && !title.trim()) {
-      setError('Title is required.');
+      setError(t('chat.post.titleRequired'));
       return;
     }
     if (kind === 'poll' && !question.trim()) {
-      setError('Question is required.');
+      setError(t('chat.post.questionRequired'));
       return;
     }
     if (kind === 'poll' && (!optionA.trim() || !optionB.trim())) {
-      setError('Add at least two options.');
+      setError(t('chat.post.twoOptions'));
       return;
     }
     if (kind === 'rsvp' && !title.trim()) {
-      setError('Title is required.');
+      setError(t('chat.post.titleRequired'));
       return;
     }
     if (kind === 'offer' && location.trim() && !isSelectedPlace(location, locationPlaceId)) {
-      setError('Select a suggested Google address for location.');
+      setError(t('chat.post.pickLocation'));
       return;
     }
     if (kind === 'rsvp' && where.trim() && !isSelectedPlace(where, wherePlaceId)) {
-      setError('Select a suggested Google address for where.');
+      setError(t('chat.post.pickWhere'));
       return;
     }
     setLoading(true);
@@ -109,178 +109,163 @@ export function GroupPostComposer({ kind, onClose, onSubmit }: Props) {
       });
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not post.');
+      setError(err instanceof Error ? err.message : t('chat.post.failed'));
     } finally {
       setLoading(false);
     }
   }
 
-  return (
-    <Modal visible={kind !== null} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable
-          style={[styles.sheet, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}
-          onPress={(event) => event.stopPropagation()}>
-          <ScrollView keyboardShouldPersistTaps="handled">
-            <View style={styles.head}>
-              <Text style={{ color: theme.colors.cardForeground, fontSize: 18, fontWeight: '600' }}>{heading}</Text>
-              <Pressable onPress={onClose} hitSlop={8}>
-                <Ionicons name="close" size={22} color={theme.colors.mutedForeground} />
-              </Pressable>
-            </View>
+  const gap = { marginBottom: spacing.md };
 
-            {kind === 'offer' ? (
-              <>
-                <TextInput
+  return (
+    <Sheet
+      visible={kind !== null}
+      onClose={onClose}
+      closeLabel={t('common.close')}
+      title={heading}
+      footer={
+        <Button label={t('chat.post.submit')} loading={loading} fullWidth onPress={() => void submit()} />
+      }>
+      {kind === 'offer' ? (
+        <>
+          <TextField
                   value={title}
                   onChangeText={setTitle}
-                  placeholder="Title"
-                  placeholderTextColor={theme.colors.mutedForeground}
-                  style={[styles.input, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
+                  placeholder={t('chat.post.fieldTitle')}
+                  accessibilityLabel={t('chat.post.fieldTitle')}
+                  style={gap}
                 />
-                <TextInput
+          <TextField
                   value={description}
                   onChangeText={setDescription}
-                  placeholder="Description"
-                  placeholderTextColor={theme.colors.mutedForeground}
-                  style={[styles.input, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
+                  placeholder={t('chat.post.fieldDescription')}
+                  accessibilityLabel={t('chat.post.fieldDescription')}
+                  style={gap}
                 />
-                <AddressAutocompleteField
-                  value={location}
-                  placeId={locationPlaceId}
-                  types="geocode"
-                  placeholder="Location"
-                  onChangeText={(next) => {
-                    setLocation(next);
-                    setLocationPlaceId(null);
-                  }}
-                  onSelect={(place) => {
-                    setLocation(place.formattedAddress);
-                    setLocationPlaceId(place.placeId);
-                  }}
-                />
-                {MEDIA_PICKING_SUPPORTED ? (
-                  <Pressable onPress={choosePhoto} style={[styles.input, { borderColor: theme.colors.border }]}>
-                    <Text style={{ color: theme.colors.primary }}>{image ? image.fileName : 'Photo'}</Text>
-                  </Pressable>
-                ) : null}
-                {image ? (
-                  <Image source={{ uri: image.uri }} style={styles.preview} resizeMode="cover" />
-                ) : null}
-              </>
-            ) : null}
+          <View style={gap}>
+            <AddressAutocompleteField
+              value={location}
+              placeId={locationPlaceId}
+              types="geocode"
+              placeholder={t('chat.post.fieldLocation')}
+              onChangeText={(next) => {
+                setLocation(next);
+                setLocationPlaceId(null);
+              }}
+              onSelect={(place) => {
+                setLocation(place.formattedAddress);
+                setLocationPlaceId(place.placeId);
+              }}
+            />
+          </View>
+          {MEDIA_PICKING_SUPPORTED ? (
+            <View style={gap}>
+              <Button
+                variant="secondary"
+                icon="image-outline"
+                label={image ? image.fileName : t('chat.post.addPhoto')}
+                onPress={() => void choosePhoto()}
+              />
+            </View>
+          ) : null}
+          {image ? (
+            <Image
+              source={{ uri: image.uri }}
+              style={[styles.preview, gap, { borderRadius: radii.card, backgroundColor: colors.surfaceAlt }]}
+              resizeMode="cover"
+            />
+          ) : null}
+        </>
+      ) : null}
 
-            {kind === 'poll' ? (
-              <>
-                <TextInput
+      {kind === 'poll' ? (
+        <>
+          <TextField
                   value={question}
                   onChangeText={setQuestion}
-                  placeholder="Question"
-                  placeholderTextColor={theme.colors.mutedForeground}
-                  style={[styles.input, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
+                  placeholder={t('chat.post.fieldQuestion')}
+                  accessibilityLabel={t('chat.post.fieldQuestion')}
+                  style={gap}
                 />
-                <TextInput
+          <TextField
                   value={optionA}
                   onChangeText={setOptionA}
-                  placeholder="Option 1"
-                  placeholderTextColor={theme.colors.mutedForeground}
-                  style={[styles.input, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
+                  placeholder={t('chat.post.option1')}
+                  accessibilityLabel={t('chat.post.option1')}
+                  style={gap}
                 />
-                <TextInput
+          <TextField
                   value={optionB}
                   onChangeText={setOptionB}
-                  placeholder="Option 2"
-                  placeholderTextColor={theme.colors.mutedForeground}
-                  style={[styles.input, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
+                  placeholder={t('chat.post.option2')}
+                  accessibilityLabel={t('chat.post.option2')}
+                  style={gap}
                 />
-                <TextInput
+          <TextField
                   value={optionC}
                   onChangeText={setOptionC}
-                  placeholder="Option 3"
-                  placeholderTextColor={theme.colors.mutedForeground}
-                  style={[styles.input, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
+                  placeholder={t('chat.post.option3')}
+                  accessibilityLabel={t('chat.post.option3')}
+                  style={gap}
                 />
-                <SettingsToggleRow
-                  icon="checkbox-outline"
-                  label="Allow multiple answers"
-                  value={multi}
-                  onValueChange={setMulti}
-                />
-              </>
-            ) : null}
+          <SettingsToggleRow
+            icon="checkbox-outline"
+            label={t('chat.post.multiple')}
+            value={multi}
+            onValueChange={setMulti}
+          />
+        </>
+      ) : null}
 
-            {kind === 'rsvp' ? (
-              <>
-                <TextInput
+      {kind === 'rsvp' ? (
+        <>
+          <TextField
                   value={title}
                   onChangeText={setTitle}
-                  placeholder="Title"
-                  placeholderTextColor={theme.colors.mutedForeground}
-                  style={[styles.input, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
+                  placeholder={t('chat.post.fieldTitle')}
+                  accessibilityLabel={t('chat.post.fieldTitle')}
+                  style={gap}
                 />
-                <TextInput
+          <TextField
                   value={when}
                   onChangeText={setWhen}
-                  placeholder="When"
-                  placeholderTextColor={theme.colors.mutedForeground}
-                  style={[styles.input, { color: theme.colors.cardForeground, borderColor: theme.colors.border }]}
+                  placeholder={t('chat.post.fieldWhen')}
+                  accessibilityLabel={t('chat.post.fieldWhen')}
+                  style={gap}
                 />
-                <AddressAutocompleteField
-                  value={where}
-                  placeId={wherePlaceId}
-                  types="geocode"
-                  placeholder="Where"
-                  onChangeText={(next) => {
-                    setWhere(next);
-                    setWherePlaceId(null);
-                  }}
-                  onSelect={(place) => {
-                    setWhere(place.formattedAddress);
-                    setWherePlaceId(place.placeId);
-                  }}
-                />
-              </>
-            ) : null}
+          <View style={gap}>
+            <AddressAutocompleteField
+              value={where}
+              placeId={wherePlaceId}
+              types="geocode"
+              placeholder={t('chat.post.fieldWhere')}
+              onChangeText={(next) => {
+                setWhere(next);
+                setWherePlaceId(null);
+              }}
+              onSelect={(place) => {
+                setWhere(place.formattedAddress);
+                setWherePlaceId(place.placeId);
+              }}
+            />
+          </View>
+        </>
+      ) : null}
 
-            {error ? <Text style={{ color: theme.colors.destructive, marginBottom: 8 }}>{error}</Text> : null}
-            <CtaButton label="Post" loading={loading} onPress={() => void submit()} />
-          </ScrollView>
-        </Pressable>
-      </Pressable>
-    </Modal>
+      {error ? (
+        <Text
+          accessibilityRole="alert"
+          style={[theme.text.caption, { color: colors.dangerText, fontFamily: theme.typography.sans, marginBottom: spacing.sm }]}>
+          {error}
+        </Text>
+      ) : null}
+    </Sheet>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
-    justifyContent: 'flex-end',
-    padding: 16,
-  },
-  sheet: {
-    borderWidth: 1,
-    borderRadius: 16,
-    padding: 16,
-    maxHeight: '88%',
-  },
-  head: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  input: {
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    marginBottom: 10,
-  },
   preview: {
     width: '100%',
     height: 140,
-    borderRadius: 12,
-    marginBottom: 10,
   },
 });

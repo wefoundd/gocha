@@ -60,8 +60,8 @@ export function NewBroadcastScreen() {
       style={{ flex: 1, backgroundColor: theme.colors.background }}
       contentContainerStyle={styles.content}>
       <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>Chats</Text>
+        <Ionicons name="chevron-back" size={22} color={theme.colors.primaryText} />
+        <Text style={{ color: theme.colors.primaryText, fontFamily: theme.typography.sans }}>Chats</Text>
       </Pressable>
 
       <Text style={[styles.title, { color: theme.colors.cardForeground, fontFamily: theme.typography.serif }]}>

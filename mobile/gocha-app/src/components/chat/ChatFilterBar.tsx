@@ -1,8 +1,10 @@
-import { ScrollView, Pressable, Text, View, StyleSheet } from 'react-native';
+import { ScrollView, View } from 'react-native';
 
 import { useChat } from '../../chat/ChatContext';
 import type { ChatFilterId } from '../../chat/types';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
+import { Chip } from '../ui/Chip';
 
 type Props = {
   onManageLists?: () => void;
@@ -11,6 +13,8 @@ type Props = {
 
 export function ChatFilterBar({ onManageLists, onOpenHidden }: Props) {
   const { theme } = useGochaTheme();
+  const { spacing } = theme;
+  const { t } = useLanguage();
   const {
     activeFilter,
     setActiveFilter,
@@ -22,92 +26,50 @@ export function ChatFilterBar({ onManageLists, onOpenHidden }: Props) {
   } = useChat();
 
   const filters: { id: ChatFilterId | string; label: string }[] = [
-    { id: 'all', label: 'All' },
-    { id: 'unread', label: 'Unread' },
-    { id: 'groups', label: 'Groups' },
-    { id: 'favorites', label: 'Favorites' },
+    { id: 'all', label: t('chats.filter.all') },
+    { id: 'unread', label: t('chats.filter.unread') },
+    { id: 'groups', label: t('chats.filter.groups') },
+    { id: 'favorites', label: t('chats.filter.favorites') },
     ...lists.map((list) => ({ id: `list:${list.id}`, label: list.name })),
     ...(preferences.labelsEnabled
       ? labels.map((label) => ({ id: `label:${label.id}`, label: label.name }))
       : []),
-    ...(archivedChats.length > 0 ? [{ id: 'archived', label: 'Archived' }] : []),
-    ...(hiddenChats.length > 0 ? [{ id: 'hidden', label: 'Hidden' }] : []),
+    ...(archivedChats.length > 0 ? [{ id: 'archived', label: t('chats.filter.archived') }] : []),
+    ...(hiddenChats.length > 0 ? [{ id: 'hidden', label: t('chats.filter.hidden') }] : []),
   ];
 
   return (
-    <View style={styles.wrap}>
+    <View style={{ paddingBottom: spacing.sm }}>
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.row}>
-        {filters.map((filter) => {
-          const active = activeFilter === filter.id;
-          return (
-            <Pressable
-              key={filter.id}
-              onPress={() => {
-                if (filter.id === 'hidden') {
-                  onOpenHidden?.();
-                  return;
-                }
-                setActiveFilter(filter.id);
-              }}
-              onLongPress={() => {
-                if (filter.id.startsWith('list:')) onManageLists?.();
-              }}
-              style={[
-                styles.chip,
-                {
-                  backgroundColor: active ? theme.colors.primary : theme.colors.muted,
-                  borderColor: theme.colors.border,
-                  borderRadius: theme.radii.pill,
-                },
-              ]}>
-              <Text
-                style={{
-                  color: active
-                    ? theme.colors.primaryForeground
-                    : theme.colors.mutedForeground,
-                  fontFamily: theme.typography.sans,
-                  fontSize: 11,
-                }}>
-                {filter.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-        <Pressable
-          onPress={onManageLists}
-          style={[
-            styles.chip,
-            styles.addChip,
-            {
-              borderColor: theme.colors.border,
-              borderRadius: theme.radii.pill,
-            },
-          ]}>
-          <Text style={{ color: theme.colors.primary, fontSize: 11 }}>+ List</Text>
-        </Pressable>
+        contentContainerStyle={{
+          gap: spacing.sm,
+          alignItems: 'center',
+          paddingHorizontal: spacing.lg,
+          paddingVertical: spacing.xs,
+        }}>
+        {filters.map((filter) => (
+          <Chip
+            key={filter.id}
+            label={filter.label}
+            selected={activeFilter === filter.id}
+            onPress={() => {
+              if (filter.id === 'hidden') {
+                onOpenHidden?.();
+                return;
+              }
+              setActiveFilter(filter.id);
+            }}
+            onLongPress={
+              filter.id.startsWith('list:') ? () => onManageLists?.() : undefined
+            }
+          />
+        ))}
+        {onManageLists ? (
+          <Chip icon="add" label={t('chats.filter.addList')} onPress={onManageLists} />
+        ) : null}
       </ScrollView>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  wrap: {
-    paddingHorizontal: 16,
-    paddingBottom: 6,
-  },
-  row: {
-    gap: 6,
-    alignItems: 'center',
-  },
-  chip: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  addChip: {
-    backgroundColor: 'transparent',
-  },
-});

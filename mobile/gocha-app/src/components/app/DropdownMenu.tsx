@@ -52,40 +52,46 @@ export function DropdownMenu({
               top: menuTop,
               minWidth: theme.overlayMenu.panelMinWidth,
               maxHeight: theme.overlayMenu.panelMaxHeight,
-              backgroundColor: theme.colors.card,
+              backgroundColor: theme.colors.surface,
               borderColor: theme.colors.border,
-              shadowColor: theme.colors.primary,
+              borderRadius: theme.radii.card,
+              ...theme.elevation.high,
               zIndex: theme.overlayMenu.zIndex,
             },
           ]}>
           <ScrollView bounces={false} keyboardShouldPersistTaps="handled">
-            {items.map((item, index) => (
+            {items.map((item) => (
               <Pressable
                 key={item.id}
                 onPress={() => {
                   onClose();
                   runAfterDismiss(item.onPress);
                 }}
-                style={[
+                accessibilityRole="menuitem"
+                style={({ pressed }) => [
                   styles.row,
-                  index < items.length - 1 && {
-                    borderBottomWidth: StyleSheet.hairlineWidth,
-                    borderBottomColor: theme.colors.border,
+                  {
+                    minHeight: theme.sizes.touch,
+                    gap: theme.spacing.md,
+                    paddingHorizontal: theme.spacing.lg,
+                    backgroundColor: pressed ? theme.colors.surfaceAlt : 'transparent',
                   },
                 ]}>
                 {item.icon ? (
                   <Ionicons
                     name={item.icon as keyof typeof Ionicons.glyphMap}
-                    size={18}
-                    color={item.destructive ? theme.colors.destructive : theme.colors.primary}
+                    size={theme.sizes.icon}
+                    color={item.destructive ? theme.colors.dangerText : theme.colors.textSecondary}
                   />
                 ) : null}
                 <Text
-                  style={{
-                    color: item.destructive ? theme.colors.destructive : theme.colors.cardForeground,
-                    fontFamily: theme.typography.sans,
-                    fontSize: 15,
-                  }}>
+                  style={[
+                    theme.text.body,
+                    {
+                      color: item.destructive ? theme.colors.dangerText : theme.colors.text,
+                      fontFamily: theme.typography.sans,
+                    },
+                  ]}>
                   {item.label}
                 </Text>
               </Pressable>
@@ -106,21 +112,14 @@ const styles = StyleSheet.create({
   },
   menu: {
     position: 'absolute',
-    borderWidth: 1,
-    borderRadius: 14,
+    borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.18,
-    shadowRadius: 16,
-    elevation: 8,
+    paddingVertical: 4,
   },
   menuRight: { right: 16 },
   menuLeft: { left: 16 },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
   },
 });

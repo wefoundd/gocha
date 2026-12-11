@@ -4,6 +4,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import type * as NitroSoundModule from 'react-native-nitro-sound';
 
 import { formatVoiceDuration } from '../../chat/attachments';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
 
 /** One recorder/player instance from react-native-nitro-sound. */
@@ -65,8 +66,20 @@ export function VoiceMessagePlayer({ mediaUrl, durationSec = 0, outgoing, onLoad
   const playbackRate = PLAYBACK_SPEEDS[speedIndex];
   const pausedRef = useRef(false);
   const ownerRef = useRef<PlayerOwner | null>(null);
-  const iconColor = outgoing ? theme.colors.primaryForeground : theme.colors.primary;
-  const labelColor = outgoing ? theme.colors.primaryForeground : theme.colors.cardForeground;
+  const { t } = useLanguage();
+  const { colors, spacing, sizes } = theme;
+  // Outgoing bubbles are the brand fill: a white button with a brand icon.
+  // Incoming bubbles are the surface: a brand button with a white icon.
+  const buttonFill = outgoing ? colors.onPrimary : colors.primary;
+  const buttonIcon = outgoing ? colors.primary : colors.onPrimary;
+  const barColor = outgoing ? colors.onPrimary : colors.primaryText;
+  const labelColor = outgoing ? colors.onPrimary : colors.textSecondary;
+  const buttonSize = sizes.controlSm;
+  const playButtonStyle = [
+    styles.playButton,
+    { width: buttonSize, height: buttonSize, borderRadius: buttonSize / 2, backgroundColor: buttonFill },
+  ];
+  const timeStyle = [theme.text.small, { color: labelColor, fontFamily: theme.typography.sans, fontWeight: '400' as const, minWidth: 32 }];
 
   if (!ownerRef.current) {
     ownerRef.current = {
@@ -161,25 +174,25 @@ export function VoiceMessagePlayer({ mediaUrl, durationSec = 0, outgoing, onLoad
 
   if (!mediaUrl) {
     return (
-      <View style={styles.row}>
-        <Ionicons name="play" size={18} color={iconColor} />
-        <Text style={{ color: labelColor, fontFamily: theme.typography.mono, fontSize: 13 }}>
-          {formatVoiceDuration(durationSec)}
-        </Text>
+      <View style={[styles.row, { gap: spacing.sm }]}>
+        <View style={[playButtonStyle, { opacity: 0.6 }]}>
+          <Ionicons name="play" size={sizes.icon - 2} color={buttonIcon} />
+        </View>
+        <Text style={timeStyle}>{formatVoiceDuration(durationSec)}</Text>
       </View>
     );
   }
 
   return (
     <View style={styles.wrap}>
-      <View style={styles.row}>
+      <View style={[styles.row, { gap: spacing.sm }]}>
         <Pressable
           onPress={togglePlay}
-          hitSlop={8}
-          style={styles.playButton}
+          hitSlop={spacing.xs}
+          style={playButtonStyle}
           accessibilityRole="button"
-          accessibilityLabel={playing ? 'Pause voice message' : 'Play voice message'}>
-          <Ionicons name={playing ? 'pause' : 'play'} size={18} color={iconColor} />
+          accessibilityLabel={playing ? t('chat.voice.pause') : t('chat.voice.play')}>
+          <Ionicons name={playing ? 'pause' : 'play'} size={sizes.icon - 2} color={buttonIcon} />
         </Pressable>
 
         <View style={styles.waveform}>
@@ -189,37 +202,30 @@ export function VoiceMessagePlayer({ mediaUrl, durationSec = 0, outgoing, onLoad
               style={{
                 width: 3,
                 height: 6 + (index % 4) * 4,
-                backgroundColor: playing ? iconColor : `${iconColor}88`,
+                backgroundColor: barColor,
+                opacity: playing ? 1 : 0.55,
                 borderRadius: 2,
               }}
             />
           ))}
         </View>
 
-        <Text style={{ color: labelColor, fontFamily: theme.typography.mono, fontSize: 13, minWidth: 28 }}>
-          {formatVoiceDuration(durationSec)}
-        </Text>
+        <Text style={timeStyle}>{formatVoiceDuration(durationSec)}</Text>
 
         <Pressable
           onPress={cycleSpeed}
-          hitSlop={6}
-          style={styles.speedButton}
+          hitSlop={spacing.sm}
+          style={[styles.speedButton, { paddingHorizontal: spacing.sm, paddingVertical: spacing.xs / 2, borderRadius: theme.radii.pill, borderColor: labelColor }]}
           accessibilityRole="button"
-          accessibilityLabel={`Playback speed ${playbackRate}x`}>
-          <Text
-            style={{
-              color: labelColor,
-              fontFamily: theme.typography.mono,
-              fontSize: 12,
-              fontWeight: '600',
-            }}>
-            {playbackRate}x
+          accessibilityLabel={t('chat.voice.speed').replace('{speed}', String(playbackRate))}>
+          <Text style={[theme.text.small, { color: labelColor, fontFamily: theme.typography.sans }]}>
+            {playbackRate}×
           </Text>
         </Pressable>
       </View>
       {unplayable ? (
-        <Text style={{ color: labelColor, fontFamily: theme.typography.sans, fontSize: 12, opacity: 0.85 }}>
-          This recording can't be played on this device.
+        <Text style={[theme.text.caption, { color: labelColor, fontFamily: theme.typography.sans }]}>
+          {t('chat.voice.unplayable')}
         </Text>
       ) : null}
     </View>
@@ -233,14 +239,11 @@ const styles = StyleSheet.create({
   row: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    minWidth: 200,
+    minWidth: 220,
   },
   playButton: {
     alignItems: 'center',
     justifyContent: 'center',
-    width: 28,
-    height: 28,
   },
   waveform: {
     flexDirection: 'row',
@@ -249,8 +252,6 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   speedButton: {
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    borderRadius: 8,
+    borderWidth: StyleSheet.hairlineWidth,
   },
 });
