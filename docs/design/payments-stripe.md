@@ -372,7 +372,7 @@ The PLAN's acceptance test stands: after the test-mode run the ledger equals Str
 9. **Refunds**: automatic refund when `needsRefund()`, the owner refund endpoint, Q9 setting, fee true-up.
 10. **Payouts and disputes**: records, owner payload, `GET /businesses/mine/{id}/payments/payouts`.
 11. **Ledger and daily reconciliation** command, scheduled.
-12. **Loose ends from 3-10**: deleting a business or an account with open paid orders is refused until they are settled; Stripe records are kept on account deletion, as the law requires; `gocha:orders-dev-pay` stays local-only.
+12. **Loose ends from 3-10**: deleting a business or an account is never refused (store rules); 3-10 already cancels its open orders as the system and requests refunds (orders.md section 9), so 3-14 only refunds what `needsRefund()` shows; Stripe records are kept on account deletion, as the law requires; `gocha:orders-dev-pay` stays local-only.
 13. **Docs**: update `PROJECT_KNOWLEDGE.md`, a go-live checklist in `docs/ops/`.
 
 **Tests that matter** (server rules only, no UI tests):

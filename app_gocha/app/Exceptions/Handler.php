@@ -30,6 +30,7 @@ class Handler extends ExceptionHandler
         OtpVerificationException::class,
         // A refused call action (lost race, call over) is an answer, not a fault.
         CallException::class,
+        OrderException::class,
         BusinessChatException::class,
         BusinessPhotoException::class,
     ];
@@ -83,7 +84,7 @@ class Handler extends ExceptionHandler
             ], $e->status);
         }
 
-        if ($e instanceof CallException) {
+        if ($e instanceof CallException || $e instanceof OrderException) {
             return response()->json([
                 'code' => $e->errorCode,
                 'message' => $e->getMessage(),
