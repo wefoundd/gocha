@@ -9,6 +9,8 @@ use App\Models\BusinessListing;
 use App\Models\BusinessWebsiteRead;
 use App\Models\CatalogItem;
 use App\Models\User;
+use App\Services\Business\Extraction\BusinessDraftApplier;
+use App\Services\Business\Extraction\BusinessDraftService;
 use App\Support\BusinessDraftStatus;
 use App\Support\BusinessListingStatus;
 use App\Support\WebsiteReadStatus;
@@ -21,6 +23,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
 use Tests\Unit\BusinessDraftValidatorTest;
 
@@ -257,7 +260,7 @@ class BusinessDraftTest extends TestCase
         $this->actingAs($owner)->postJson($this->path($listing))->assertStatus(202);
         Queue::assertPushedOn(ExtractBusinessDraft::QUEUE, ExtractBusinessDraft::class);
         config(['gocha.business_extraction.enabled' => false]);
-        (new ExtractBusinessDraft((int) BusinessDraft::query()->value('id'), 'website'))->handle(app(\App\Services\Business\Extraction\BusinessDraftService::class));
+        (new ExtractBusinessDraft((int) BusinessDraft::query()->value('id'), 'website'))->handle(app(BusinessDraftService::class));
 
         $this->assertSame('disabled', BusinessDraft::query()->firstOrFail()->reason);
         Http::assertNothingSent();
@@ -280,7 +283,7 @@ class BusinessDraftTest extends TestCase
         Queue::fake();
         $this->actingAs($owner)->postJson($this->path($listing))->assertStatus(202);
         $owner->forceFill(['ai_features_enabled' => false])->save();
-        app(\App\Services\Business\Extraction\BusinessDraftService::class)->runStage((int) BusinessDraft::query()->value('id'), 'website');
+        app(BusinessDraftService::class)->runStage((int) BusinessDraft::query()->value('id'), 'website');
 
         $this->assertSame('consent', BusinessDraft::query()->firstOrFail()->reason);
         Http::assertNothingSent();
@@ -385,7 +388,8 @@ class BusinessDraftTest extends TestCase
             $this->assertStringStartsWith('business-drafts/'.$listing->id.'/', $upload->path);
             Storage::disk('private')->assertExists($upload->path);
         }
-        $this->assertStringEndsWith('.png', BusinessDraftUpload::query()->findOrFail($image->json('upload.id'))->path);
+        // Photos are stored re-encoded as JPEG (no metadata).
+        $this->assertStringEndsWith('.jpg', BusinessDraftUpload::query()->findOrFail($image->json('upload.id'))->path);
 
         // Cap on kept files.
         $post($this->png())->assertStatus(201);
@@ -435,7 +439,7 @@ class BusinessDraftTest extends TestCase
         $this->assertSame('gpt-6.1-terra', $vision['model']);
         $types = array_column($vision['messages'][1]['content'], 'type');
         $this->assertSame(['text', 'image_url', 'file'], $types);
-        $this->assertStringStartsWith('data:image/png;base64,', $vision['messages'][1]['content'][1]['image_url']['url']);
+        $this->assertStringStartsWith('data:image/jpeg;base64,', $vision['messages'][1]['content'][1]['image_url']['url']);
         $this->assertMatchesRegularExpression('/^upload-\d+\.pdf$/', $vision['messages'][1]['content'][2]['file']['filename']);
     }
 
@@ -497,6 +501,180 @@ class BusinessDraftTest extends TestCase
 
         Storage::disk('private')->assertMissing($path);
         $this->assertSame(0, BusinessDraftUpload::query()->count());
+    }
+
+    public function test_a_yen_website_and_a_dollar_menu_never_turn_yen_surcharges_into_dollars(): void
+    {
+        $owner = User::factory()->aiEnabled()->create();
+        $listing = $this->listing($owner);
+        $this->read($listing);
+        $this->actingAs($owner)->post($this->path($listing, '/uploads'), ['file' => $this->png()], ['Accept' => 'application/json'])->assertStatus(201);
+
+        $website = BusinessDraftValidatorTest::answer(['currency' => 'JPY', 'items' => [
+            BusinessDraftValidatorTest::item(['name' => 'Ramen', 'price' => null, 'currency' => null, 'options' => [
+                ['name' => 'Size', 'selection' => 'single', 'required' => true, 'values' => [['name' => 'Regular', 'priceDelta' => null], ['name' => 'Large', 'priceDelta' => '200']]],
+            ]]),
+        ]]);
+        $menu = BusinessDraftValidatorTest::answer(['currency' => 'USD', 'items' => [
+            BusinessDraftValidatorTest::item(['name' => 'Burger', 'price' => '12.50', 'currency' => 'USD']),
+        ]]);
+        Http::fakeSequence('api.openai.com/*')
+            ->push(['choices' => [['message' => ['content' => json_encode($website)], 'finish_reason' => 'stop']]])
+            ->push(['choices' => [['message' => ['content' => json_encode($menu)], 'finish_reason' => 'stop']]]);
+
+        $this->actingAs($owner)->postJson($this->path($listing))->assertStatus(202);
+
+        $draft = BusinessDraft::query()->firstOrFail();
+        $this->assertSame(BusinessDraftStatus::DONE, $draft->status, (string) $draft->reason);
+        $this->assertSame('USD', $draft->result['currency']['value']);
+        $ramen = collect($draft->result['items'])->firstWhere('name', 'Ramen');
+        $this->assertNull($ramen['currency']);
+        $this->assertSame([0, null], array_column($ramen['options'][0]['values'], 'priceDeltaMinor'));
+
+        // Approving it as it is refused; nothing reaches the catalog in the wrong currency.
+        try {
+            app(BusinessDraftApplier::class)->apply($owner, $draft, ['items' => [$ramen['key']], 'edits' => ['items' => [$ramen['key'] => ['priceMinor' => 900]]]]);
+            $this->fail('A yen surcharge was approved as dollars.');
+        } catch (ValidationException $e) {
+            // The dropped surcharge has to be typed again before the item can be added.
+            $this->assertArrayHasKey('items.'.$ramen['key'].'.options.0.values.1.priceDeltaMinor', $e->errors(), json_encode($e->errors()));
+        }
+        $this->assertSame(0, CatalogItem::query()->count());
+    }
+
+    public function test_pdfs_over_5_mb_are_refused(): void
+    {
+        $owner = User::factory()->aiEnabled()->create();
+        $listing = $this->listing($owner);
+        $big = BusinessDraftValidatorTest::pdf(1).str_repeat('%', 5 * 1024 * 1024);
+
+        $this->actingAs($owner)->post($this->path($listing, '/uploads'), ['file' => UploadedFile::fake()->createWithContent('menu.pdf', $big)], ['Accept' => 'application/json'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('file');
+        $this->assertSame(0, BusinessDraftUpload::query()->count());
+        $this->assertSame([], Storage::disk('private')->allFiles());
+    }
+
+    public function test_an_upload_takes_the_business_lock_for_count_store_and_insert(): void
+    {
+        config(['gocha.business_extraction.upload_lock_wait' => 0]);
+        $owner = User::factory()->aiEnabled()->create();
+        $listing = $this->listing($owner);
+
+        // Another upload (or a start) holds the business's lock: nothing is stored.
+        $held = Cache::lock(BusinessDraftService::LOCK_PREFIX.$listing->id, 10);
+        $this->assertTrue($held->get());
+        $this->actingAs($owner)->post($this->path($listing, '/uploads'), ['file' => $this->png()], ['Accept' => 'application/json'])
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'BUSY');
+        $this->assertSame(0, BusinessDraftUpload::query()->count());
+        $this->assertSame([], Storage::disk('private')->allFiles());
+
+        $held->release();
+        $this->actingAs($owner)->post($this->path($listing, '/uploads'), ['file' => $this->png()], ['Accept' => 'application/json'])->assertStatus(201);
+        // Released afterwards: the lock is free again.
+        $this->assertTrue(Cache::lock(BusinessDraftService::LOCK_PREFIX.$listing->id, 10)->get());
+    }
+
+    public function test_consent_withdrawn_during_an_upload_leaves_no_file_or_row(): void
+    {
+        $owner = User::factory()->aiEnabled()->create();
+        $listing = $this->listing($owner);
+        // The owner turns AI off (which purges uploads) right as this upload's row is inserted.
+        BusinessDraftUpload::created(function () use ($owner) {
+            $owner->forceFill(['ai_features_enabled' => false])->save();
+        });
+
+        try {
+            $this->actingAs($owner)->post($this->path($listing, '/uploads'), ['file' => $this->png()], ['Accept' => 'application/json'])
+                ->assertStatus(403)
+                ->assertJsonPath('code', 'AI_CONSENT_REQUIRED');
+        } finally {
+            BusinessDraftUpload::flushEventListeners();
+        }
+
+        $this->assertSame(0, BusinessDraftUpload::query()->count());
+        $this->assertSame([], Storage::disk('private')->allFiles());
+    }
+
+    public function test_exif_and_gps_are_stripped_before_storing_and_sending(): void
+    {
+        $owner = User::factory()->aiEnabled()->create();
+        $listing = $this->listing($owner);
+        $jpeg = self::jpegWithExif(64, 40, 6, 'GPS_SECRET_MARKER');
+        $this->assertStringContainsString('GPS_SECRET_MARKER', $jpeg);
+
+        $this->actingAs($owner)->post($this->path($listing, '/uploads'), ['file' => UploadedFile::fake()->createWithContent('menu.jpg', $jpeg)], ['Accept' => 'application/json'])
+            ->assertStatus(201)
+            ->assertJsonPath('upload.mime', 'image/jpeg');
+
+        $stored = Storage::disk('private')->get(BusinessDraftUpload::query()->value('path'));
+        $this->assertStringNotContainsString('GPS_SECRET_MARKER', $stored);
+        $this->assertStringNotContainsString('Exif', $stored);
+        // The orientation was applied before the metadata went: 64 x 40 turned upright is 40 x 64.
+        $this->assertSame([40, 64], array_slice(getimagesizefromstring($stored), 0, 2));
+
+        $this->fakeOpenAi(BusinessDraftValidatorTest::answer());
+        $this->actingAs($owner)->postJson($this->path($listing), ['website' => false])->assertStatus(202);
+        $sent = Http::recorded()[0][0]->data()['messages'][1]['content'][1]['image_url']['url'];
+        $sentBytes = base64_decode(substr($sent, strlen('data:image/jpeg;base64,')));
+        $this->assertStringNotContainsString('GPS_SECRET_MARKER', $sentBytes);
+        $this->assertStringNotContainsString('Exif', $sentBytes);
+    }
+
+    public function test_drafts_and_uploads_past_retention_are_pruned_idempotently(): void
+    {
+        config(['gocha.business_extraction.retention_days' => 30]);
+        $owner = User::factory()->aiEnabled()->create();
+        $listing = $this->listing($owner);
+        $disk = Storage::disk('private');
+        $upload = fn (string $name) => BusinessDraftUpload::query()->create(['business_listing_id' => $listing->id, 'uploaded_by_user_id' => $owner->id, 'path' => 'business-drafts/'.$listing->id.'/'.$name, 'mime' => 'image/jpeg', 'bytes' => 3, 'pages' => 1]);
+
+        $old = $upload('old.jpg');
+        $recent = $upload('recent.jpg');
+        $disk->put($old->path, 'abc');
+        $disk->put($recent->path, 'abc');
+        BusinessDraftUpload::query()->whereKey($old->id)->update(['created_at' => now()->subDays(31)]);
+        $oldDraft = BusinessDraft::query()->create(['business_listing_id' => $listing->id, 'status' => BusinessDraftStatus::DONE, 'result' => ['items' => []]]);
+        $newDraft = BusinessDraft::query()->create(['business_listing_id' => $listing->id, 'status' => BusinessDraftStatus::DONE, 'result' => ['items' => []]]);
+        BusinessDraft::query()->whereKey($oldDraft->id)->update(['created_at' => now()->subDays(31)]);
+        // Files no row points to: one left by a crash two days ago, one being uploaded right now.
+        $disk->put('business-drafts/'.$listing->id.'/orphan.jpg', 'abc');
+        touch($disk->path('business-drafts/'.$listing->id.'/orphan.jpg'), now()->subDays(2)->getTimestamp());
+        $disk->put('business-drafts/'.$listing->id.'/in-flight.jpg', 'abc');
+
+        $this->artisan('gocha:business-drafts-prune')->assertSuccessful();
+        $this->artisan('gocha:business-drafts-prune')->assertSuccessful();
+
+        $this->assertNull($old->fresh());
+        $disk->assertMissing($old->path);
+        $this->assertNull($oldDraft->fresh());
+        $disk->assertMissing('business-drafts/'.$listing->id.'/orphan.jpg');
+        $this->assertNotNull($recent->fresh());
+        $disk->assertExists($recent->path);
+        $this->assertNotNull($newDraft->fresh());
+        $disk->assertExists('business-drafts/'.$listing->id.'/in-flight.jpg');
+    }
+
+    /**
+     * A GD JPEG with an EXIF segment (Orientation, then $marker standing in
+     * for GPS data) and an XMP segment carrying $marker.
+     */
+    private static function jpegWithExif(int $width, int $height, int $orientation, string $marker): string
+    {
+        $image = imagecreatetruecolor($width, $height);
+        ob_start();
+        imagejpeg($image);
+        $plain = (string) ob_get_clean();
+
+        $tiff = 'II'.pack('v', 42).pack('V', 8)
+            .pack('v', 1).pack('v', 0x0112).pack('v', 3).pack('V', 1).pack('v', $orientation).pack('v', 0)
+            .pack('V', 0).'GPSLatitude '.$marker;
+        $exif = "Exif\0\0".$tiff;
+        $xmp = 'http://ns.adobe.com/xap/1.0/'."\0".'<x:xmpmeta><exif:GPSLatitude>'.$marker.'</exif:GPSLatitude></x:xmpmeta>';
+        $segment = fn (string $data) => "\xFF\xE1".pack('n', strlen($data) + 2).$data;
+
+        return substr($plain, 0, 2).$segment($exif).$segment($xmp).substr($plain, 2);
     }
 
     private function png(): UploadedFile

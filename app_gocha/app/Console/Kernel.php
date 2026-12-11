@@ -28,6 +28,11 @@ class Kernel extends ConsoleKernel
         $schedule->command('sanctum:prune-expired --hours=24')
             ->daily();
 
+        // AI business drafts and menu uploads past their retention (3-05).
+        $schedule->command('gocha:business-drafts-prune')
+            ->daily()
+            ->withoutOverlapping(30);
+
         // Successors from an account switch that the client never stored.
         $schedule->command('gocha:device-tokens-prune')
             ->daily();

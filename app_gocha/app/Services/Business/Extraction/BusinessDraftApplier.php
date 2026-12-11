@@ -3,10 +3,12 @@
 namespace App\Services\Business\Extraction;
 
 use App\Models\BusinessDraft;
+use App\Models\BusinessDraftUpload;
 use App\Models\BusinessListing;
 use App\Models\CatalogItem;
 use App\Models\User;
 use App\Services\Business\CatalogService;
+use App\Services\Media\PrivateMedia;
 use App\Support\BusinessContact;
 use App\Support\BusinessDraftStatus;
 use App\Support\BusinessListingStatus;
@@ -37,7 +39,10 @@ class BusinessDraftApplier
     /** Item fields an owner may change while approving (the catalog API's fields). */
     private const ITEM_EDIT_FIELDS = ['type', 'name', 'description', 'priceMinor', 'currency', 'available', 'stock', 'durationMinutes', 'options'];
 
-    public function __construct(private readonly CatalogService $catalog) {}
+    public function __construct(
+        private readonly CatalogService $catalog,
+        private readonly PrivateMedia $media,
+    ) {}
 
     /**
      * @param  array{
@@ -77,7 +82,7 @@ class BusinessDraftApplier
             throw ValidationException::withMessages(['approval' => ['Choose at least one detail or item to add.']]);
         }
 
-        return DB::transaction(function () use ($draft, $listing, $approval, $fields, $itemKeys) {
+        $outcome = DB::transaction(function () use ($draft, $listing, $approval, $fields, $itemKeys) {
             $locked = BusinessDraft::query()->whereKey($draft->id)->lockForUpdate()->first();
             if ($locked === null || $locked->status !== BusinessDraftStatus::DONE || ! is_array($locked->result)) {
                 throw ValidationException::withMessages(['draft' => ['This draft is not ready.']]);
@@ -93,10 +98,31 @@ class BusinessDraftApplier
                 $created = $this->applyItems($listing, $result, $itemKeys, (array) ($approval['edits']['items'] ?? []));
             }
 
-            $locked->forceFill(['result' => $result, 'applied_at' => now()])->save();
+            // Retention: once applied, the draft and the files it was made
+            // from are deleted. The returned draft carries the final state.
+            $uploads = BusinessDraftUpload::query()
+                ->where('business_listing_id', $locked->business_listing_id)
+                ->whereIn('id', array_map('intval', (array) ($locked->upload_ids ?? [])) ?: [0])
+                ->get(['id', 'path']);
+            BusinessDraftUpload::query()->whereIn('id', $uploads->pluck('id'))->delete();
+            $locked->forceFill(['result' => $result, 'applied_at' => now()]);
+            $locked->delete();
 
-            return ['listing' => $listing->fresh(), 'items' => $created, 'draft' => $locked->fresh()];
+            return [
+                'listing' => $listing->fresh(),
+                'items' => $created,
+                'draft' => $locked,
+                'paths' => $uploads->pluck('path')->filter(fn ($path) => is_string($path) && BusinessDraftUpload::isUploadPath($path))->values()->all(),
+            ];
         });
+
+        // Files only after the commit: a rollback keeps them with their rows.
+        if ($outcome['paths'] !== []) {
+            $this->media->disk()->delete($outcome['paths']);
+        }
+        unset($outcome['paths']);
+
+        return $outcome;
     }
 
     /**
@@ -198,6 +224,31 @@ class BusinessDraftApplier
     }
 
     /**
+     * Whether every amount the item takes from the draft (a price not
+     * replaced by the owner, a non-zero surcharge in options not replaced by
+     * the owner) was converted in $currency, the currency the item will be
+     * created in.
+     *
+     * @param  array<string, mixed>  $item  the draft item
+     * @param  array<string, mixed>  $edits  the owner's values for it
+     */
+    private function amountsMatchCurrency(array $item, array $edits, mixed $currency): bool
+    {
+        $usesDraftAmounts = (! array_key_exists('priceMinor', $edits) && ($item['priceMinor'] ?? null) !== null);
+        if (! array_key_exists('options', $edits)) {
+            foreach ((array) ($item['options'] ?? []) as $group) {
+                foreach ((array) ($group['values'] ?? []) as $value) {
+                    if (($value['priceDeltaMinor'] ?? 0) !== 0) {
+                        $usesDraftAmounts = true;
+                    }
+                }
+            }
+        }
+
+        return ! $usesDraftAmounts || (($item['currency'] ?? null) !== null && ($item['currency'] ?? null) === $currency);
+    }
+
+    /**
      * @param  array<string, mixed>  $result  updated in place (status `applied`, catalogItemId)
      * @param  list<string>  $keys
      * @param  array<string, array<string, mixed>>  $edits
@@ -232,14 +283,24 @@ class BusinessDraftApplier
                 'name' => $item['name'] ?? null,
                 'description' => $item['description'] ?? null,
                 'priceMinor' => $item['priceMinor'] ?? null,
-                'currency' => $item['currency'] ?? $draftCurrency,
+                'currency' => $draftCurrency,
                 'durationMinutes' => $item['durationMinutes'] ?? null,
                 'options' => $item['options'] ?? [],
             ];
-            foreach ((array) ($edits[$key] ?? []) as $field => $value) {
+            $itemEdits = (array) ($edits[$key] ?? []);
+            foreach ($itemEdits as $field => $value) {
                 if (in_array($field, self::ITEM_EDIT_FIELDS, true)) {
                     $data[$field] = $value;
                 }
+            }
+
+            // Amounts taken from the draft must have been converted in the
+            // currency the item is created in. Never fall back: an amount read
+            // as yen is not a dollar amount.
+            if (! $this->amountsMatchCurrency($item, $itemEdits, $data['currency'])) {
+                $errors["items.{$key}.currency"] = ['The prices of this item were read in another currency. Type the price and surcharges again.'];
+
+                continue;
             }
 
             $validator = Validator::make($data, CatalogItemRules::rules(false));

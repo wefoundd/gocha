@@ -256,7 +256,9 @@ final class DraftValidator
             'name' => $name,
             'description' => $this->text($raw['description'] ?? null, (int) $catalog['description_max'], true, true),
             'priceMinor' => $priceMinor,
-            'currency' => $priceMinor !== null ? $currency : null,
+            // The currency the price and every surcharge were converted in
+            // (null when none was: no price and only zero surcharges).
+            'currency' => $priced ? $currency : null,
             'durationMinutes' => $duration,
             'options' => $this->options((array) ($raw['options'] ?? []), $priced, $decimals, $catalog),
         ];

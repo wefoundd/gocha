@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\BusinessDraft;
+use App\Models\BusinessDraftUpload;
 use App\Models\BusinessListing;
 use App\Models\CatalogItem;
 use App\Models\User;
@@ -14,6 +15,7 @@ use App\Support\BusinessDraftStatus;
 use App\Support\BusinessListingStatus;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Tests\TestCase;
@@ -97,12 +99,14 @@ class BusinessDraftApplyTest extends TestCase
         $this->assertSame('EUR', $item->currency);
         $this->assertSame([0, 250], $item->optionGroups->first()->values->pluck('price_delta_minor')->map(fn ($v) => (int) $v)->all());
 
-        $result = $draft->fresh()->result;
+        // The returned draft carries the final state; the stored one is deleted (retention).
+        $result = $out['draft']->result;
         $this->assertSame('applied', $result['profile']['category']['status']);
         $this->assertSame('ai_draft', $result['profile']['description']['status']);
         $this->assertSame($item->id, $result['items'][1]['catalogItemId']);
         $this->assertSame('ai_draft', $result['items'][0]['status']);
-        $this->assertNotNull($draft->fresh()->applied_at);
+        $this->assertNotNull($out['draft']->applied_at);
+        $this->assertNull($draft->fresh());
     }
 
     public function test_only_the_owner_can_apply(): void
@@ -128,25 +132,28 @@ class BusinessDraftApplyTest extends TestCase
         $listing = $this->listing($owner);
         $draft = $this->draft($listing);
 
-        $this->applier()->apply($owner, $draft, ['items' => ['i1']]);
-        $this->assertValidationFails(fn () => $this->applier()->apply($owner, $draft, ['items' => ['i1']]), 'items.i1');
-
         // i3 has no price: refused, and the approved category with it is not written.
         $this->assertValidationFails(fn () => $this->applier()->apply($owner, $draft, ['fields' => ['category'], 'items' => ['i2', 'i3']]), 'items.i3.priceMinor');
         $this->assertNull($listing->fresh()->category);
-        $this->assertSame(1, CatalogItem::query()->count());
+        $this->assertSame(0, CatalogItem::query()->count());
 
-        // A service without a duration is refused by the catalog rules; the owner's edit fixes it.
+        // A service without a duration is refused by the catalog rules; a refusal keeps the draft.
         $this->assertValidationFails(fn () => $this->applier()->apply($owner, $draft, ['items' => ['i4']]), 'items.i4.durationMinutes');
-        $this->applier()->apply($owner, $draft, ['items' => ['i3', 'i4'], 'edits' => ['items' => [
+        $this->assertValidationFails(fn () => $this->applier()->apply($owner, $draft, ['items' => ['i99']]), 'items.i99');
+        $this->assertValidationFails(fn () => $this->applier()->apply($owner, $draft, []), 'approval');
+        $this->assertNotNull($draft->fresh());
+
+        // The owner's edits fix both.
+        $this->applier()->apply($owner, $draft, ['items' => ['i1', 'i3', 'i4'], 'edits' => ['items' => [
             'i3' => ['priceMinor' => 1800],
             'i4' => ['durationMinutes' => 90],
         ]]]);
         $this->assertSame(3, CatalogItem::query()->count());
         $this->assertSame(90, CatalogItem::query()->where('name', 'Cooking class')->value('duration_minutes'));
 
-        $this->assertValidationFails(fn () => $this->applier()->apply($owner, $draft, ['items' => ['i99']]), 'items.i99');
-        $this->assertValidationFails(fn () => $this->applier()->apply($owner, $draft, []), 'approval');
+        // Applied once: the draft is gone, so a second tap adds nothing.
+        $this->assertValidationFails(fn () => $this->applier()->apply($owner, $draft, ['items' => ['i1']]), 'draft');
+        $this->assertSame(3, CatalogItem::query()->count());
     }
 
     public function test_owner_edits_are_checked_like_typed_input(): void
@@ -193,6 +200,71 @@ class BusinessDraftApplyTest extends TestCase
 
         $this->assertValidationFails(fn () => $this->applier()->apply($owner, $draft, ['items' => ['i1', 'i2']]), 'items.i1.currency');
         $this->assertSame(1, CatalogItem::query()->count());
+    }
+
+    public function test_an_item_read_in_another_currency_is_refused_not_converted(): void
+    {
+        $owner = User::factory()->aiEnabled()->create();
+        $listing = $this->listing($owner);
+        $sizes = [['name' => 'Size', 'selection' => 'single', 'required' => true, 'values' => [['name' => 'Regular', 'priceDeltaMinor' => 0], ['name' => 'Large', 'priceDeltaMinor' => 200]]]];
+        $draft = BusinessDraft::query()->create([
+            'business_listing_id' => $listing->id,
+            'status' => BusinessDraftStatus::DONE,
+            'result' => [
+                'version' => 1,
+                'profile' => [],
+                'currency' => ['value' => 'USD', 'status' => 'ai_draft', 'source' => 'upload'],
+                'items' => [
+                    ['key' => 'i1', 'type' => 'product', 'name' => 'Gyoza', 'priceMinor' => 600, 'currency' => 'JPY', 'options' => [], 'catalogItemId' => null],
+                    ['key' => 'i2', 'type' => 'product', 'name' => 'Ramen', 'priceMinor' => null, 'currency' => null, 'options' => $sizes, 'catalogItemId' => null],
+                    ['key' => 'i3', 'type' => 'product', 'name' => 'Udon', 'priceMinor' => null, 'currency' => 'JPY', 'options' => $sizes, 'catalogItemId' => null],
+                ],
+                'dropped' => 0,
+            ],
+        ]);
+
+        // Never read as dollars: 600 yen is not $6.00, a 200 yen surcharge is not $2.00.
+        $this->assertValidationFails(fn () => $this->applier()->apply($owner, $draft, ['items' => ['i1']]), 'items.i1.currency');
+        $this->assertValidationFails(fn () => $this->applier()->apply($owner, $draft, ['items' => ['i2'], 'edits' => ['items' => ['i2' => ['priceMinor' => 900]]]]), 'items.i2.currency');
+        $this->assertValidationFails(fn () => $this->applier()->apply($owner, $draft, ['items' => ['i3'], 'edits' => ['items' => ['i3' => ['priceMinor' => 900]]]]), 'items.i3.currency');
+        // Switching the item to another currency does not help while it keeps the draft's surcharges.
+        $this->assertValidationFails(fn () => $this->applier()->apply($owner, $draft, ['items' => ['i3'], 'edits' => ['items' => ['i3' => ['priceMinor' => 900, 'currency' => 'EUR']]]]), 'items.i3.currency');
+        $this->assertSame(0, CatalogItem::query()->count());
+
+        // The owner typing every amount again is fine.
+        $this->applier()->apply($owner, $draft, ['items' => ['i1', 'i3'], 'edits' => ['items' => [
+            'i1' => ['priceMinor' => 450],
+            'i3' => ['priceMinor' => 900, 'options' => [['name' => 'Size', 'selection' => 'single', 'values' => [['name' => 'Regular', 'priceDeltaMinor' => 0], ['name' => 'Large', 'priceDeltaMinor' => 150]]]]],
+        ]]]);
+        $this->assertSame(['USD', 'USD'], CatalogItem::query()->orderBy('id')->pluck('currency')->all());
+        $this->assertSame([450, 900], CatalogItem::query()->orderBy('id')->pluck('price_minor')->map(fn ($v) => (int) $v)->all());
+    }
+
+    public function test_applying_deletes_the_draft_and_its_uploads(): void
+    {
+        Storage::fake('private');
+        $owner = User::factory()->aiEnabled()->create();
+        $listing = $this->listing($owner);
+        $used = BusinessDraftUpload::query()->create(['business_listing_id' => $listing->id, 'uploaded_by_user_id' => $owner->id, 'path' => 'business-drafts/'.$listing->id.'/used.jpg', 'mime' => 'image/jpeg', 'bytes' => 3, 'pages' => 1]);
+        $other = BusinessDraftUpload::query()->create(['business_listing_id' => $listing->id, 'uploaded_by_user_id' => $owner->id, 'path' => 'business-drafts/'.$listing->id.'/other.jpg', 'mime' => 'image/jpeg', 'bytes' => 3, 'pages' => 1]);
+        Storage::disk('private')->put($used->path, 'abc');
+        Storage::disk('private')->put($other->path, 'abc');
+        $draft = $this->draft($listing);
+        $draft->forceFill(['upload_ids' => [$used->id]])->save();
+
+        // A refused apply keeps everything.
+        $this->assertValidationFails(fn () => $this->applier()->apply($owner, $draft, ['items' => ['i3']]), 'items.i3.priceMinor');
+        $this->assertNotNull($draft->fresh());
+        Storage::disk('private')->assertExists($used->path);
+
+        $this->applier()->apply($owner, $draft, ['items' => ['i1']]);
+
+        $this->assertNull($draft->fresh());
+        $this->assertNull($used->fresh());
+        Storage::disk('private')->assertMissing($used->path);
+        // Files the draft was not made from stay.
+        $this->assertNotNull($other->fresh());
+        Storage::disk('private')->assertExists($other->path);
     }
 
     public function test_the_item_cap_of_the_catalog_holds(): void

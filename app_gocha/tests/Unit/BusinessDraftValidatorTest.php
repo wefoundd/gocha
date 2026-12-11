@@ -2,6 +2,7 @@
 
 namespace Tests\Unit;
 
+use App\Services\Business\Extraction\BusinessDraftService;
 use App\Services\Business\Extraction\DraftSchema;
 use App\Services\Business\Extraction\DraftValidator;
 use App\Services\Business\Extraction\MinorUnits;
@@ -189,6 +190,61 @@ class BusinessDraftValidatorTest extends TestCase
         $this->assertNull($draft['items'][1]['priceMinor']);
     }
 
+    public function test_every_item_records_the_currency_its_amounts_were_read_in(): void
+    {
+        $sizes = [['name' => 'Size', 'selection' => 'single', 'required' => true, 'values' => [
+            ['name' => 'Regular', 'priceDelta' => null], ['name' => 'Large', 'priceDelta' => '200'],
+        ]]];
+        // No price, surcharges only: still converted in yen, and recorded as such.
+        $draft = $this->validate(self::answer(['currency' => 'JPY', 'items' => [self::item(['name' => 'Ramen', 'price' => null, 'currency' => null, 'options' => $sizes])]]));
+        $this->assertSame('JPY', $draft['items'][0]['currency']);
+        $this->assertSame([0, 200], array_column($draft['items'][0]['options'][0]['values'], 'priceDeltaMinor'));
+
+        // Not priced (no draft currency): nothing converted, nothing recorded.
+        $draft = $this->validate(self::answer(['currency' => null, 'items' => [self::item(['currency' => null, 'options' => $sizes])]]));
+        $this->assertNull($draft['items'][0]['currency']);
+    }
+
+    public function test_merge_drops_amounts_read_in_another_currency(): void
+    {
+        $sizes = [['name' => 'Size', 'selection' => 'single', 'required' => true, 'values' => [
+            ['name' => 'Regular', 'priceDelta' => null], ['name' => 'Large', 'priceDelta' => '200'],
+        ]]];
+        // Website in yen, with an item that has surcharges but no price; the owner's menu in dollars.
+        $website = $this->validate(self::answer(['currency' => 'JPY', 'items' => [
+            self::item(['name' => 'Ramen', 'price' => null, 'currency' => null, 'options' => $sizes]),
+            self::item(['name' => 'Gyoza', 'price' => '600', 'currency' => 'JPY']),
+        ]]));
+        $upload = $this->validate(self::answer(['currency' => 'USD', 'items' => [
+            self::item(['name' => 'Burger', 'price' => '12.50', 'currency' => 'USD', 'options' => [
+                ['name' => 'Extra', 'selection' => 'multi', 'required' => false, 'values' => [['name' => 'Cheese', 'priceDelta' => '1.25']]],
+            ]]),
+        ]]), DraftValidator::SOURCE_UPLOAD);
+
+        $merged = app(BusinessDraftService::class)->merge($website, $upload);
+        $this->assertSame('USD', $merged['currency']['value']);
+        $byName = array_column($merged['items'], null, 'name');
+
+        // 200 yen must not become $2.00: the surcharge is dropped (null), zero stays zero.
+        $this->assertNull($byName['Ramen']['currency']);
+        $this->assertNull($byName['Ramen']['priceMinor']);
+        $this->assertSame([0, null], array_column($byName['Ramen']['options'][0]['values'], 'priceDeltaMinor'));
+        $this->assertSame(['Regular', 'Large'], array_column($byName['Ramen']['options'][0]['values'], 'name'));
+        $this->assertNull($byName['Gyoza']['priceMinor']);
+        $this->assertNull($byName['Gyoza']['currency']);
+        // Items in the draft's currency keep everything.
+        $this->assertSame(1250, $byName['Burger']['priceMinor']);
+        $this->assertSame('USD', $byName['Burger']['currency']);
+        $this->assertSame(125, $byName['Burger']['options'][0]['values'][0]['priceDeltaMinor']);
+
+        // No currency recorded but surcharges present (an older or odd draft): dropped too.
+        $odd = ['name' => 'X', 'type' => 'product', 'priceMinor' => null, 'currency' => null, 'options' => [['name' => 'S', 'values' => [['name' => 'L', 'priceDeltaMinor' => 300]]]]];
+        $this->assertNull(BusinessDraftService::inDraftCurrency($odd, null)['options'][0]['values'][0]['priceDeltaMinor']);
+        $this->assertNull(BusinessDraftService::inDraftCurrency($odd, 'USD')['options'][0]['values'][0]['priceDeltaMinor']);
+        $same = ['currency' => 'USD', 'priceMinor' => 100, 'options' => [['values' => [['priceDeltaMinor' => 300]]]]];
+        $this->assertSame($same, BusinessDraftService::inDraftCurrency($same, 'USD'));
+    }
+
     public function test_lengths_and_counts_are_capped(): void
     {
         config(['gocha.business_extraction.max_items' => 3]);
@@ -334,8 +390,8 @@ class BusinessDraftValidatorTest extends TestCase
         $this->assertSame(3, $inspector->countPdfPages(self::pdf(3)));
 
         // PDF 1.5 object stream: the page objects are compressed.
-        $objects = '<< /Type /Page /Parent 2 0 R >> << /Type /Page /Parent 2 0 R >>';
-        $compressed = "%PDF-1.5\n5 0 obj\n<< /Type /ObjStm /N 2 /First 10 /Filter /FlateDecode >>\nstream\n"
+        $objects = '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >> << /Type /Page /Parent 2 0 R >> << /Type /Page /Parent 2 0 R >>';
+        $compressed = "%PDF-1.5\n5 0 obj\n<< /Type /ObjStm /N 3 /First 10 /Filter /FlateDecode >>\nstream\n"
             .gzcompress($objects)."\nendstream\nendobj\n%%EOF";
         $this->assertSame(2, $inspector->countPdfPages($compressed));
         $this->assertSame(0, $inspector->countPdfPages("%PDF-1.4\nnothing here\n%%EOF"));

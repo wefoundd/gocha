@@ -2,6 +2,7 @@
 
 namespace App\Services\Business\Extraction;
 
+use App\Exceptions\BusinessPhotoException;
 use App\Jobs\Business\ExtractBusinessDraft;
 use App\Models\BusinessDraft;
 use App\Models\BusinessDraftUpload;
@@ -12,11 +13,14 @@ use App\Services\Ai\MeteredOpenAiClient;
 use App\Services\Ai\OpenAiBudgetExceededException;
 use App\Services\Ai\OpenAiCircuitOpenException;
 use App\Services\Ai\OpenAiInvalidOutputException;
+use App\Services\Business\BusinessPhotoProcessor;
 use App\Services\Media\PrivateMedia;
 use App\Support\BusinessDraftStatus;
 use App\Support\WebsiteReadStatus;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
@@ -41,11 +45,15 @@ class BusinessDraftService
 
     public const STAGE_UPLOADS = 'uploads';
 
+    /** One lock per business for starting a run and for storing an upload. */
+    public const LOCK_PREFIX = 'ai-draft:business:';
+
     public function __construct(
         private readonly MeteredOpenAiClient $openAi,
         private readonly DraftValidator $validator,
         private readonly UploadInspector $inspector,
         private readonly PrivateMedia $media,
+        private readonly BusinessPhotoProcessor $images,
     ) {}
 
     public function enabled(): bool
@@ -83,34 +91,92 @@ class BusinessDraftService
     }
 
     /**
+     * Checks the file by its bytes, re-encodes a photo (no metadata), then
+     * counts, stores and inserts under the business's lock, so two uploads
+     * at once cannot pass the cap together. Consent is checked again after
+     * the insert: when the owner turned AI off meanwhile (which purges
+     * uploads), the new file and row are removed too.
+     *
      * @throws InvalidUploadException
      * @throws UploadLimitException
+     * @throws ExtractionException consent withdrawn during the upload
+     * @throws LockTimeoutException another upload or start holds the lock
      */
     public function storeUpload(BusinessListing $listing, User $user, UploadedFile $file): BusinessDraftUpload
     {
         $config = (array) config('gocha.business_extraction');
+        // Cheap early refusal; the authoritative count is taken under the lock below.
         if (BusinessDraftUpload::query()->where('business_listing_id', $listing->id)->count() >= (int) $config['max_uploads_per_business']) {
             throw new UploadLimitException((int) $config['max_uploads_per_business']);
         }
 
         $bytes = (string) $file->get();
-        $info = $this->inspector->inspect($bytes, (int) $config['max_pdf_pages'], (int) $config['max_image_pixels']);
+        $info = $this->inspector->inspect(
+            $bytes,
+            (int) $config['max_pdf_pages'],
+            (int) $config['max_image_pixels'],
+            (int) $config['pdf_max_kb'] * 1024,
+        );
+        if ($info['mime'] !== 'application/pdf') {
+            $bytes = $this->stripImage($bytes);
+            $info = ['mime' => 'image/jpeg', 'extension' => 'jpg', 'pages' => 1];
+        }
 
-        $path = BusinessDraftUpload::FOLDER.'/'.$listing->id.'/'.Str::random(40).'.'.$info['extension'];
-        $this->media->disk()->put($path, $bytes);
+        $upload = Cache::lock(self::LOCK_PREFIX.$listing->id, 10)->block(
+            max(0, (int) ($config['upload_lock_wait'] ?? 5)),
+            function () use ($listing, $user, $bytes, $info, $config) {
+                if (BusinessDraftUpload::query()->where('business_listing_id', $listing->id)->count() >= (int) $config['max_uploads_per_business']) {
+                    throw new UploadLimitException((int) $config['max_uploads_per_business']);
+                }
 
+                $path = BusinessDraftUpload::FOLDER.'/'.$listing->id.'/'.Str::random(40).'.'.$info['extension'];
+                $this->media->disk()->put($path, $bytes);
+
+                try {
+                    return BusinessDraftUpload::query()->create([
+                        'business_listing_id' => $listing->id,
+                        'uploaded_by_user_id' => $user->id,
+                        'path' => $path,
+                        'mime' => $info['mime'],
+                        'bytes' => strlen($bytes),
+                        'pages' => $info['pages'],
+                    ]);
+                } catch (Throwable $e) {
+                    $this->media->disk()->delete($path);
+                    throw $e;
+                }
+            },
+        );
+
+        if (! $this->ownerConsents($listing)) {
+            $this->deleteUpload($upload);
+            throw new ExtractionException(ExtractionException::CONSENT);
+        }
+
+        return $upload;
+    }
+
+    /**
+     * A menu photo re-encoded by GD (BusinessPhotoProcessor, as for 3-07
+     * business photos): EXIF orientation applied, then a fresh JPEG with no
+     * EXIF, GPS, XMP or comments, longest side capped.
+     *
+     * @throws InvalidUploadException
+     */
+    private function stripImage(string $bytes): string
+    {
+        $config = (array) config('gocha.business_extraction');
         try {
-            return BusinessDraftUpload::query()->create([
-                'business_listing_id' => $listing->id,
-                'uploaded_by_user_id' => $user->id,
-                'path' => $path,
-                'mime' => $info['mime'],
-                'bytes' => strlen($bytes),
-                'pages' => $info['pages'],
-            ]);
-        } catch (Throwable $e) {
-            $this->media->disk()->delete($path);
-            throw $e;
+            return $this->images->process($bytes, [
+                'max_pixels' => (int) $config['max_image_pixels'],
+                'max_edge' => (int) ($config['image_max_edge'] ?? 2048),
+                'min_edge' => 32,
+                'jpeg_quality' => (int) ($config['image_jpeg_quality'] ?? 90),
+            ])['contents'];
+        } catch (BusinessPhotoException $e) {
+            throw new InvalidUploadException(($e->extra['reason'] ?? null) === BusinessPhotoProcessor::TOO_LARGE
+                ? InvalidUploadException::IMAGE_TOO_LARGE
+                : InvalidUploadException::UNREADABLE);
         }
     }
 
@@ -154,6 +220,43 @@ class BusinessDraftService
         $this->deleteUploadFilesFor($listingIds);
         BusinessDraftUpload::query()->whereIn('business_listing_id', $listingIds)->delete();
         BusinessDraft::query()->whereIn('business_listing_id', $listingIds)->delete();
+    }
+
+    /**
+     * Retention: drafts and uploads older than `retention_days`, and files
+     * under the upload folder that no row points to (left by a crash) once
+     * they are a day old. Files go before rows. Safe to run again.
+     *
+     * @return array{drafts: int, uploads: int, orphans: int}
+     */
+    public function prune(): array
+    {
+        $cutoff = now()->subDays(max(1, (int) config('gocha.business_extraction.retention_days', 30)));
+        $disk = $this->media->disk();
+
+        $uploads = 0;
+        BusinessDraftUpload::query()->where('created_at', '<', $cutoff)->orderBy('id')
+            ->chunkById(200, function ($chunk) use ($disk, &$uploads) {
+                $paths = $chunk->pluck('path')->filter(fn ($path) => is_string($path) && BusinessDraftUpload::isUploadPath($path))->values()->all();
+                if ($paths !== []) {
+                    $disk->delete($paths);
+                }
+                $uploads += BusinessDraftUpload::query()->whereIn('id', $chunk->pluck('id'))->delete();
+            });
+
+        $drafts = BusinessDraft::query()->where('created_at', '<', $cutoff)->delete();
+
+        $orphans = 0;
+        $known = BusinessDraftUpload::query()->pluck('path')->flip();
+        $settled = now()->subDay()->getTimestamp();
+        foreach ($disk->allFiles(BusinessDraftUpload::FOLDER) as $path) {
+            if (! isset($known[$path]) && BusinessDraftUpload::isUploadPath($path) && $disk->lastModified($path) < $settled) {
+                $disk->delete($path);
+                $orphans++;
+            }
+        }
+
+        return ['drafts' => $drafts, 'uploads' => $uploads, 'orphans' => $orphans];
     }
 
     // ---------------------------------------------------------------- starting
@@ -431,9 +534,10 @@ class BusinessDraftService
     /**
      * The two halves as one draft. Profile fields: the website's value, else
      * the upload's. Currency: the upload's (the owner chose those files),
-     * else the website's; an item priced in the other currency loses its
-     * price and options. Items: upload items first, then website items with
-     * a new name, up to the cap. Every field keeps its source.
+     * else the website's; an item whose amounts were converted in another
+     * currency loses its price and surcharges (inDraftCurrency). Items:
+     * upload items first, then website items with a new name, up to the
+     * cap. Every field keeps its source.
      *
      * @param  array<string, mixed>|null  $website
      * @param  array<string, mixed>|null  $upload
@@ -464,11 +568,7 @@ class BusinessDraftService
                     continue;
                 }
                 $seen[$key] = true;
-                if ($item['currency'] !== null && $item['currency'] !== $currency) {
-                    $item['priceMinor'] = null;
-                    $item['currency'] = null;
-                    $item['options'] = [];
-                }
+                $item = self::inDraftCurrency($item, $currency);
                 $item = ['key' => 'i'.(count($items) + 1)] + $item + ['catalogItemId' => null];
                 $items[] = $item;
             }
@@ -481,6 +581,43 @@ class BusinessDraftService
             'items' => $items,
             'dropped' => (int) ($website['dropped'] ?? 0) + (int) ($upload['dropped'] ?? 0),
         ];
+    }
+
+    /**
+     * An item whose amounts were converted in another currency than the
+     * draft's (the other half's, or none while it has surcharges) loses its
+     * price and every non-zero surcharge (set to null, so the owner has to
+     * type them before approving). A zero surcharge is zero in any currency.
+     *
+     * @param  array<string, mixed>  $item
+     * @return array<string, mixed>
+     */
+    public static function inDraftCurrency(array $item, ?string $currency): array
+    {
+        $itemCurrency = $item['currency'] ?? null;
+        $hasDeltas = false;
+        foreach ((array) ($item['options'] ?? []) as $group) {
+            foreach ((array) ($group['values'] ?? []) as $value) {
+                if (($value['priceDeltaMinor'] ?? 0) !== 0) {
+                    $hasDeltas = true;
+                }
+            }
+        }
+        if ($itemCurrency === $currency && ! ($itemCurrency === null && $hasDeltas)) {
+            return $item;
+        }
+
+        $item['priceMinor'] = null;
+        $item['currency'] = null;
+        foreach ((array) ($item['options'] ?? []) as $g => $group) {
+            foreach ((array) ($group['values'] ?? []) as $v => $value) {
+                if (($value['priceDeltaMinor'] ?? 0) !== 0) {
+                    $item['options'][$g]['values'][$v]['priceDeltaMinor'] = null;
+                }
+            }
+        }
+
+        return $item;
     }
 
     /**

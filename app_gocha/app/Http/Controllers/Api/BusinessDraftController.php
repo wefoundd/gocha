@@ -7,9 +7,11 @@ use App\Models\BusinessDraft;
 use App\Models\BusinessDraftUpload;
 use App\Models\BusinessListing;
 use App\Services\Business\Extraction\BusinessDraftService;
+use App\Services\Business\Extraction\ExtractionException;
 use App\Services\Business\Extraction\InvalidUploadException;
 use App\Services\Business\Extraction\UploadLimitException;
 use App\Support\CorrelationId;
+use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -23,7 +25,7 @@ use Illuminate\Validation\ValidationException;
  */
 class BusinessDraftController extends Controller
 {
-    public const LOCK_PREFIX = 'ai-draft:business:';
+    public const LOCK_PREFIX = BusinessDraftService::LOCK_PREFIX;
 
     private const LOCK_SECONDS = 10;
 
@@ -146,6 +148,11 @@ class BusinessDraftController extends Controller
             throw ValidationException::withMessages(['file' => [$e->userMessage()]]);
         } catch (UploadLimitException $e) {
             throw ValidationException::withMessages(['file' => ['You can keep up to '.$e->max.' files. Remove one first.']]);
+        } catch (ExtractionException) {
+            // Consent was withdrawn while the file was being stored; it is gone again.
+            return $this->error(403, 'AI_CONSENT_REQUIRED', 'Turn on AI features in Settings to get an AI draft.', false);
+        } catch (LockTimeoutException) {
+            return $this->error(409, 'BUSY', 'Another change to these files is in progress. Try again.', true);
         }
 
         return response()->json(['upload' => $upload->toOwnerPayload()], 201);

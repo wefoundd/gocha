@@ -310,9 +310,26 @@ return [
         'max_input_chars' => 60000,
         // Owner uploads (menu or price-list photos and PDFs), on the private disk.
         'upload_max_kb' => 10240,
+        // PDFs are smaller: their pages are counted by a byte scan during the request.
+        'pdf_max_kb' => 5120,
         'max_uploads_per_business' => 10,
         'max_pdf_pages' => 10,
         'max_image_pixels' => 40_000_000,
+        // Optional server tool for the PDF page count: the path of poppler's
+        // `pdfinfo` (apt: poppler-utils) or of `qpdf`. When set and executable,
+        // its count is used (5 s timeout) instead of the byte scan, which refuses
+        // any PDF it cannot count with certainty. Not required.
+        'pdfinfo_path' => env('GOCHA_PDFINFO_PATH') ?: null,
+        // Photos are re-encoded with GD before they are stored (no EXIF, GPS or
+        // other metadata reaches OpenAI). Longest side: OpenAI's `high` detail
+        // fits an image into 2048 x 2048 anyway.
+        'image_max_edge' => 2048,
+        'image_jpeg_quality' => 90,
+        // Seconds an upload waits for the business's lock (count, store, insert).
+        'upload_lock_wait' => 5,
+        // Uploads and drafts are deleted after a successful apply, or after this
+        // many days by `gocha:business-drafts-prune` (daily).
+        'retention_days' => (int) env('GOCHA_BUSINESS_EXTRACTION_RETENTION_DAYS', 30),
         // One extraction: files and pages (an image is one page) and bytes sent.
         'max_files_per_run' => 8,
         'max_pages_per_run' => 20,
