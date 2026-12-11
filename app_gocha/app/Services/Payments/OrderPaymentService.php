@@ -25,6 +25,7 @@ class OrderPaymentService
         private readonly StripeGateway $stripe,
         private readonly CommerceService $commerce,
         private readonly PaymentAccountService $accounts,
+        private readonly PaidStep $paid,
     ) {}
 
     /**
@@ -174,6 +175,12 @@ class OrderPaymentService
      * False = do not expire now: a payment is in progress (3-D Secure,
      * `processing`) or has just succeeded and its webhook is on the way; the
      * order's window is pushed forward instead of racing the payment.
+     *
+     * Every extension is capped (`payments.max_extension_minutes` past the
+     * payment window, counted from the intent's creation), the succeeded case
+     * too. A succeeded intent still unpaid at the cap means its webhook was
+     * lost or keeps failing: the paid step runs here, from the intent just
+     * read from Stripe, exactly as the webhook replay would.
      */
     public function mayExpire(int $orderId): bool
     {
@@ -197,13 +204,26 @@ class OrderPaymentService
             if ($intent['status'] === 'canceled') {
                 return true;
             }
+
+            $cap = (int) config('orders.payment_window_minutes') + (int) config('payments.max_extension_minutes');
+            $withinCap = now()->getTimestamp() < (int) $intent['created'] + $cap * 60;
+
             if ($intent['status'] === 'succeeded') {
-                return $extend();
+                if ($withinCap) {
+                    return $extend();
+                }
+
+                // The webhook never landed: record the payment now.
+                $outcome = $this->paid->apply($order, $intent);
+                Log::warning('gocha.payments.paid_by_expiry_check', ['order_id' => $order->id, 'outcome' => $outcome]);
+
+                // Paid: nothing to expire. Refused (amount or currency is not
+                // the order's, recorded for a person): it cannot become paid.
+                return $order->fresh()->status === OrderStatus::AWAITING_PAYMENT;
             }
 
             $busy = in_array($intent['status'], ['processing', 'requires_action', 'requires_capture'], true);
-            $cap = (int) config('orders.payment_window_minutes') + (int) config('payments.max_extension_minutes');
-            if ($busy && now()->getTimestamp() < (int) $intent['created'] + $cap * 60) {
+            if ($busy && $withinCap) {
                 return $extend();
             }
 

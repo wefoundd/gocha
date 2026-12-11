@@ -52,6 +52,9 @@ class FakeStripeGateway implements StripeGateway
     /** @var array<string, list<StripeGatewayException>> */
     private array $failures = [];
 
+    /** @var array<string, list<\Closure>> */
+    private array $hooks = [];
+
     /** @var array<string, mixed> */
     private array $idempotent = [];
 
@@ -71,6 +74,12 @@ class FakeStripeGateway implements StripeGateway
     public function failNext(string $method, StripeGatewayException $e): void
     {
         $this->failures[$method][] = $e;
+    }
+
+    /** Run `$hook` when `$method` is next called, before it answers (something else happens meanwhile). */
+    public function beforeNext(string $method, \Closure $hook): void
+    {
+        $this->hooks[$method][] = $hook;
     }
 
     /**
@@ -481,6 +490,10 @@ class FakeStripeGateway implements StripeGateway
     private function record(string $method, ?string $account, array $params, ?string $key): void
     {
         $this->calls[] = ['method' => $method, 'account' => $account, 'params' => $params, 'key' => $key];
+
+        if (! empty($this->hooks[$method]) && ($hook = array_shift($this->hooks[$method]))) {
+            $hook();
+        }
 
         if (! empty($this->failures[$method]) && ($e = array_shift($this->failures[$method]))) {
             throw $e;

@@ -16,6 +16,8 @@ class BusinessStripeAccount extends Model
 {
     protected $guarded = ['id'];
 
+    protected $hidden = ['onboarding_refresh_hash'];
+
     protected $casts = [
         'generation' => 'integer',
         'charges_enabled' => 'boolean',
@@ -27,6 +29,7 @@ class BusinessStripeAccount extends Model
         'payment_domain_registered_at' => 'datetime',
         'disconnected_at' => 'datetime',
         'synced_at' => 'datetime',
+        'onboarding_refresh_expires_at' => 'datetime',
     ];
 
     public function business(): BelongsTo

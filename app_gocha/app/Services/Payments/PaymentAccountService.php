@@ -12,6 +12,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Str;
 use Throwable;
 
 /**
@@ -102,23 +103,58 @@ class PaymentAccountService
      * A single-use Stripe-hosted onboarding link for the system browser. One
      * per tap; never stored, logged or sent in a message.
      *
+     * The refresh URL handed to Stripe makes a new onboarding link without a
+     * session, so it is a bearer credential: it carries a nonce that works
+     * once, for `refresh_valid_minutes` (15), and only for the newest link
+     * (only its hash is stored; a new link replaces it). After that it
+     * answers 410 and the owner starts again from the app.
+     *
      * @return array{url: string, expiresAt: ?string}
      */
     public function onboardingLink(BusinessListing $business): array
     {
         $account = $this->ensureAccount($business);
-        $until = now()->addHours((int) config('payments.onboarding.link_valid_hours', 24));
+        $returnUntil = now()->addHours((int) config('payments.onboarding.link_valid_hours', 24));
+        $refreshUntil = now()->addMinutes((int) config('payments.onboarding.refresh_valid_minutes', 15));
+
+        $nonce = Str::random(48);
+        $account->forceFill([
+            'onboarding_refresh_hash' => hash('sha256', $nonce),
+            'onboarding_refresh_expires_at' => $refreshUntil,
+        ])->save();
 
         $link = $this->guard(fn () => $this->stripe->createAccountLink(
             (string) $account->stripe_account_id,
-            URL::temporarySignedRoute('payments.onboarding.refresh', $until, ['businessListing' => $business->id]),
-            URL::temporarySignedRoute('payments.onboarding.return', $until, ['businessListing' => $business->id]),
+            URL::temporarySignedRoute('payments.onboarding.refresh', $refreshUntil, ['businessListing' => $business->id, 'nonce' => $nonce]),
+            URL::temporarySignedRoute('payments.onboarding.return', $returnUntil, ['businessListing' => $business->id]),
         ));
 
         return [
             'url' => $link['url'],
             'expiresAt' => $link['expires_at'] ? CarbonImmutable::createFromTimestampUTC($link['expires_at'])->toIso8601String() : null,
         ];
+    }
+
+    /**
+     * Use up a refresh URL's nonce. True once, for the newest link and before
+     * it expires; one atomic update, so two loads of the same URL cannot both
+     * pass.
+     */
+    public function consumeRefreshNonce(BusinessListing $business, string $nonce): bool
+    {
+        if ($nonce === '') {
+            return false;
+        }
+
+        return BusinessStripeAccount::query()
+            ->where('business_listing_id', $business->id)
+            ->where('onboarding_refresh_hash', hash('sha256', $nonce))
+            ->where('onboarding_refresh_expires_at', '>', now())
+            ->update([
+                'onboarding_refresh_hash' => null,
+                'onboarding_refresh_expires_at' => null,
+                'updated_at' => now(),
+            ]) === 1;
     }
 
     /** Re-read one account from Stripe and store what it says now. */
@@ -131,6 +167,9 @@ class PaymentAccountService
             if ($e->accessRevoked()) {
                 return $this->markDisconnected($account);
             }
+            // Our own key or permissions (401, an expired key, another 403):
+            // the account is fine and stays as it is. Ops must fix the key.
+            $e->alertIfPlatformAuth('account_sync', ['stripe_account_id' => $account->stripe_account_id]);
             throw $e;
         }
 

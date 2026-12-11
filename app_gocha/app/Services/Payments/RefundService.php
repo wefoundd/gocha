@@ -84,7 +84,7 @@ class RefundService
         });
 
         if ($row) {
-            $this->send($row);
+            $this->resend($row);
         }
     }
 
@@ -92,7 +92,14 @@ class RefundService
      * The owner refunds part or all of a paid order. NULL amount: everything
      * not refunded yet.
      *
-     * @throws OrderException NOT_REFUNDABLE (409), REFUND_EXCEEDS_PAYMENT (422), REFUND_REFUSED (409)
+     * A refund Stripe did not answer (network, rate limit, 5xx) stays
+     * `created`, still holding its amount, and is returned as pending: the
+     * sweep sends it again with the same idempotency key. An owner tapping
+     * again meanwhile re-sends that same row (same key), so a retap can never
+     * make a second refund. Only a definitive refusal from Stripe frees the
+     * amount (REFUND_REFUSED).
+     *
+     * @throws OrderException NOT_REFUNDABLE (409), REFUND_EXCEEDS_PAYMENT (422), REFUND_PENDING (409), REFUND_REFUSED (409)
      */
     public function refundByBusiness(Order $order, User $owner, ?int $amountMinor, ?string $note): OrderRefund
     {
@@ -106,6 +113,25 @@ class RefundService
             }
 
             $rows = $this->lockedRows($locked);
+
+            // An earlier tap Stripe has not answered yet: that refund, again.
+            $unsent = $rows->where('source', RefundStatus::SOURCE_BUSINESS)
+                ->where('status', RefundStatus::CREATED)
+                ->whereNull('stripe_refund_id')
+                ->first();
+            if ($unsent) {
+                if ($amountMinor !== null && $amountMinor !== (int) $unsent->amount_minor) {
+                    throw new PaymentException(
+                        'REFUND_PENDING',
+                        'A refund is still on its way to Stripe. Try again in a moment.',
+                        409,
+                        ['pendingMinor' => (int) $unsent->amount_minor],
+                    );
+                }
+
+                return $unsent;
+            }
+
             $remaining = (int) $locked->total_minor - $this->held($rows);
             $amount = $amountMinor ?? $remaining;
             if ($remaining <= 0 || $amount < 1 || $amount > $remaining) {
@@ -121,13 +147,12 @@ class RefundService
         }, $owner);
 
         try {
-            $row = $this->send($row);
+            $row = $this->resend($row);
         } catch (StripeGatewayException) {
-            // Nobody retries an owner's tap for them: free the amount. If
-            // Stripe did make the refund, its webhook finds this row again.
-            $this->fail($row, 'provider_unavailable');
-
-            throw PaymentException::provider();
+            // Stripe may or may not have made it. The row keeps its amount and
+            // its key; the sweep (or the owner's next tap) sends it again, and
+            // a webhook for a refund Stripe did make finds this row by seq.
+            return $row->refresh();
         }
 
         if ($row->status === RefundStatus::FAILED) {
@@ -227,7 +252,7 @@ class RefundService
             Log::info('gocha.payments.order_refunded', ['order_id' => $order->id]);
         }
 
-        $this->trueUpFee($order, $succeeded);
+        $this->trueUpFee((int) $order->id);
 
         return $order;
     }
@@ -245,6 +270,8 @@ class RefundService
             return 0;
         }
 
+        $resent = $this->resendUnsent($limit);
+
         $ids = Order::query()
             ->whereNotNull('paid_at')
             ->whereNotNull('refund_requested_at')
@@ -261,6 +288,7 @@ class RefundService
                 '(select count(*) from order_refunds r where r.order_id = orders.id and r.source = ? and r.status = ?) < ?',
                 [RefundStatus::SOURCE_SYSTEM, RefundStatus::FAILED, (int) config('payments.refunds.max_failed_attempts')],
             )
+            ->whereNotIn('id', $resent ?: [0])
             ->orderBy('id')
             ->limit($limit)
             ->pluck('id');
@@ -276,10 +304,64 @@ class RefundService
             }
         }
 
-        return $ids->count();
+        return count(array_unique([...$resent, ...$ids->all()]));
     }
 
     // ---- Inside ----------------------------------------------------------
+
+    /**
+     * Refund rows Stripe never answered (a retryable error, or the process
+     * died between the insert and the call), owner's and automatic alike:
+     * sent again with their own idempotency key. A row is left a minute so
+     * the request that made it can finish first.
+     *
+     * @return list<int> order ids looked at
+     */
+    private function resendUnsent(int $limit): array
+    {
+        $rows = OrderRefund::query()
+            ->where('status', RefundStatus::CREATED)
+            ->whereNull('stripe_refund_id')
+            ->whereIn('source', [RefundStatus::SOURCE_SYSTEM, RefundStatus::SOURCE_BUSINESS])
+            ->where('created_at', '<', now()->subMinute())
+            ->orderBy('id')
+            ->limit($limit)
+            ->get();
+
+        foreach ($rows as $row) {
+            try {
+                $this->resend($row);
+            } catch (\Throwable $e) {
+                Log::warning('gocha.payments.refund_retry_later', [
+                    'order_id' => (int) $row->order_id,
+                    'refund_seq' => (int) $row->seq,
+                    'error' => $e instanceof StripeGatewayException ? $e->getMessage() : $e::class,
+                ]);
+            }
+        }
+
+        return array_values(array_unique($rows->pluck('order_id')->map(fn ($id) => (int) $id)->all()));
+    }
+
+    /**
+     * Send (or send again) a row that has no Stripe refund yet. Stripe keeps
+     * an idempotency key for 24 hours only, so a row older than an hour is
+     * first looked for among the payment's refunds at Stripe (by its
+     * `gocha_refund_seq` metadata): one Stripe already made is linked, not
+     * made again.
+     */
+    private function resend(OrderRefund $row): OrderRefund
+    {
+        if ($row->created_at !== null && $row->created_at->lt(now()->subHour())) {
+            $this->syncAll(Order::query()->findOrFail($row->order_id));
+            $row->refresh();
+        }
+        if ($row->status !== RefundStatus::CREATED || $row->stripe_refund_id !== null) {
+            return $row;
+        }
+
+        return $this->send($row);
+    }
 
     /**
      * Ask Stripe for the refund of one row. A failure that may pass (network,
@@ -351,66 +433,73 @@ class RefundService
      * order's Q9 copy says the fee goes back, return what is missing: the
      * whole fee after a full refund, the proportional part (rounded down)
      * after a partial one. Never more than the fee Stripe still holds.
+     *
+     * Under the order lock (orders.md section 5, step 4), from reading the
+     * succeeded refunds and the fee's `amount_refunded` to creating the fee
+     * refund: two refund events settling at once would otherwise both read
+     * the same `amount_refunded` and both send their difference. The second
+     * now reads what the first returned. The key stays the cumulative target.
      */
-    private function trueUpFee(Order $order, int $succeededMinor): void
+    private function trueUpFee(int $orderId): void
     {
-        if (
-            ! $order->fee_refundable
-            || (int) $order->fee_minor <= 0
-            || $succeededMinor <= 0
-            || $order->stripe_account_id === null
-            || ! OrderRefund::query()
-                ->where('order_id', $order->id)
-                ->where('status', RefundStatus::SUCCEEDED)
-                ->where('refund_application_fee', false)
-                ->exists()
-        ) {
-            return;
-        }
+        $this->commerce->withLockedOrder($orderId, function (Order $order) {
+            $rows = $this->lockedRows($order)->where('status', RefundStatus::SUCCEEDED);
+            $succeededMinor = (int) $rows->sum('amount_minor');
 
-        $feeId = $order->application_fee_id;
-        if ($feeId === null && $order->charge_id !== null) {
-            $feeId = $this->stripe->retrieveCharge((string) $order->stripe_account_id, (string) $order->charge_id)['application_fee'] ?? null;
-            if ($feeId !== null) {
-                Order::query()->whereKey($order->id)->update(['application_fee_id' => $feeId]);
+            if (
+                ! $order->fee_refundable
+                || (int) $order->fee_minor <= 0
+                || $succeededMinor <= 0
+                || $order->stripe_account_id === null
+                || ! $rows->contains(fn (OrderRefund $row) => ! $row->refund_application_fee)
+            ) {
+                return;
             }
-        }
-        if ($feeId === null) {
-            return;
-        }
 
-        $fee = $this->stripe->retrieveApplicationFee((string) $feeId);
-        $total = (int) $order->total_minor;
-        $target = $succeededMinor >= $total
-            ? (int) $fee['amount']
-            : intdiv((int) $fee['amount'] * $succeededMinor, $total);
-        $missing = min($target, (int) $fee['amount']) - (int) $fee['amount_refunded'];
-        if ($missing <= 0) {
-            return;
-        }
-
-        try {
-            // Keyed by the cumulative target: two handlers reaching the same
-            // state send the same request, and Stripe answers it once.
-            $this->stripe->refundApplicationFee((string) $feeId, $missing, 'gocha:order:'.$order->id.':feerefund:'.$target);
-        } catch (StripeGatewayException $e) {
-            if ($e->retryable) {
-                throw $e;
+            $feeId = $order->application_fee_id;
+            if ($feeId === null && $order->charge_id !== null) {
+                $feeId = $this->stripe->retrieveCharge((string) $order->stripe_account_id, (string) $order->charge_id)['application_fee'] ?? null;
+                if ($feeId !== null) {
+                    Order::query()->whereKey($order->id)->update(['application_fee_id' => $feeId]);
+                }
             }
-            $this->issues->record('fee_true_up_refused', 'order:'.$order->id.':target:'.$target, [
-                'order_id' => (int) $order->id,
-                'stripe_account_id' => $order->stripe_account_id,
-                'stripe_object_id' => (string) $feeId,
-            ], ['code' => $e->stripeCode, 'missingMinor' => $missing]);
+            if ($feeId === null) {
+                return;
+            }
 
-            return;
-        }
+            $fee = $this->stripe->retrieveApplicationFee((string) $feeId);
+            $total = (int) $order->total_minor;
+            $target = $succeededMinor >= $total
+                ? (int) $fee['amount']
+                : intdiv((int) $fee['amount'] * $succeededMinor, $total);
+            $missing = min($target, (int) $fee['amount']) - (int) $fee['amount_refunded'];
+            if ($missing <= 0) {
+                return;
+            }
 
-        Log::info('gocha.payments.fee_trued_up', [
-            'order_id' => $order->id,
-            'application_fee_id' => $feeId,
-            'amount_minor' => $missing,
-        ]);
+            try {
+                // Keyed by the cumulative target: a retry of the same state
+                // sends the same request, and Stripe answers it once.
+                $this->stripe->refundApplicationFee((string) $feeId, $missing, 'gocha:order:'.$order->id.':feerefund:'.$target);
+            } catch (StripeGatewayException $e) {
+                if ($e->retryable) {
+                    throw $e;
+                }
+                $this->issues->record('fee_true_up_refused', 'order:'.$order->id.':target:'.$target, [
+                    'order_id' => (int) $order->id,
+                    'stripe_account_id' => $order->stripe_account_id,
+                    'stripe_object_id' => (string) $feeId,
+                ], ['code' => $e->stripeCode, 'missingMinor' => $missing]);
+
+                return;
+            }
+
+            Log::info('gocha.payments.fee_trued_up', [
+                'order_id' => $order->id,
+                'application_fee_id' => $feeId,
+                'amount_minor' => $missing,
+            ]);
+        });
     }
 
     /**

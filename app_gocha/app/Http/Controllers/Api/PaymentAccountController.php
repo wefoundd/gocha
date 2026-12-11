@@ -9,6 +9,7 @@ use App\Services\Payments\Payments;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -57,13 +58,21 @@ class PaymentAccountController extends Controller
     }
 
     /**
-     * GET /payments/onboarding/{businessListing}/refresh (signed). Stripe sends the owner's
-     * browser here when an onboarding link expired or was already used: make
-     * a new one and go there. No session; the signature is the credential.
+     * GET /payments/onboarding/{businessListing}/refresh?nonce= (signed). Stripe sends the
+     * owner's browser here when an onboarding link expired or was already
+     * used: make a new one and go there. No session, so the URL is single
+     * use and lives 15 minutes (signature plus a nonce consumed here); used
+     * or expired it answers 410 and the owner starts again from the app.
      */
-    public function onboardingRefresh(BusinessListing $businessListing): RedirectResponse
+    public function onboardingRefresh(Request $request, BusinessListing $businessListing): Response|RedirectResponse
     {
         abort_unless(Payments::enabled(), 404);
+
+        if (! $this->accounts->consumeRefreshNonce($businessListing, (string) $request->query('nonce', ''))) {
+            return response('This link has expired or was already used. Open Gocha and continue setting up payments from there.', 410)
+                ->header('Content-Type', 'text/plain; charset=utf-8')
+                ->header('Cache-Control', 'no-store');
+        }
 
         try {
             return redirect()->away($this->accounts->onboardingLink($businessListing)['url']);

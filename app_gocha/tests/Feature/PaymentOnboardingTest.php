@@ -240,6 +240,59 @@ class PaymentOnboardingTest extends TestCase
         $this->get($urls['refresh_url'])->assertForbidden();
     }
 
+    public function test_the_refresh_link_works_once_for_fifteen_minutes_and_only_the_newest(): void
+    {
+        $this->actingAs($this->owner)->postJson($this->url('/onboarding-link'))->assertOk();
+        $first = $this->stripe->callsTo('createAccountLink')[0]['params']['refresh_url'];
+        $this->app['auth']->forgetGuards();
+        $this->assertStringContainsString('nonce=', $first);
+        // Only a hash of the nonce is stored.
+        parse_str((string) parse_url($first, PHP_URL_QUERY), $query);
+        $this->assertNotSame($query['nonce'], BusinessStripeAccount::query()->sole()->onboarding_refresh_hash);
+        $this->assertArrayNotHasKey('onboarding_refresh_hash', BusinessStripeAccount::query()->sole()->toArray());
+
+        // Once: a new link and off to Stripe. Again: gone.
+        $this->get($first)->assertRedirectContains('https://connect.stripe.test/setup/');
+        $links = count($this->stripe->callsTo('createAccountLink'));
+        $this->get($first)->assertStatus(410);
+        $this->assertCount($links, $this->stripe->callsTo('createAccountLink'), 'A used link makes nothing');
+
+        // The link the refresh made has its own nonce, and only it works.
+        $second = $this->stripe->callsTo('createAccountLink')[1]['params']['refresh_url'];
+        $this->actingAs($this->owner)->postJson($this->url('/onboarding-link'))->assertOk();
+        $third = $this->stripe->callsTo('createAccountLink')[2]['params']['refresh_url'];
+        $this->app['auth']->forgetGuards();
+        $this->get($second)->assertStatus(410);
+
+        // 15 minutes, not a day.
+        $this->travel(16)->minutes();
+        $this->get($third)->assertForbidden();
+
+        // A nonce without the signature, or another nonce under a valid signature, does nothing.
+        $this->actingAs($this->owner)->postJson($this->url('/onboarding-link'))->assertOk();
+        $fourth = collect($this->stripe->callsTo('createAccountLink'))->last()['params']['refresh_url'];
+        $this->app['auth']->forgetGuards();
+        $this->get(preg_replace('/nonce=\w+/', 'nonce=forged', $fourth))->assertForbidden();
+        $this->get($fourth)->assertRedirectContains('https://connect.stripe.test/setup/');
+    }
+
+    public function test_our_own_key_failing_on_a_sync_never_disconnects_the_account(): void
+    {
+        $account = $this->connect($this->shop);
+
+        foreach ([['platform_api_key_expired', 401], [null, 403]] as [$code, $status]) {
+            $this->stripe->failNext('retrieveAccount', new StripeGatewayException($code, $status));
+            $this->actingAs($this->owner)->getJson($this->url().'?refresh=1')->assertStatus(502);
+            $this->assertNull($account->fresh()->disconnected_at);
+            $this->assertSame(PaymentAccountStatus::ACTIVE, $account->fresh()->status());
+        }
+
+        // Stripe's own "no access to this account": the business disconnected Gocha.
+        $this->stripe->failNext('retrieveAccount', new StripeGatewayException('account_invalid', 403));
+        $this->actingAs($this->owner)->getJson($this->url().'?refresh=1')->assertOk();
+        $this->assertSame(PaymentAccountStatus::DISCONNECTED, $account->fresh()->status());
+    }
+
     public function test_payouts_are_recorded_from_stripe_and_shown_to_the_owner(): void
     {
         $account = $this->connect($this->shop);

@@ -4,7 +4,6 @@ namespace App\Services\Payments;
 
 use App\Exceptions\OrderException;
 use App\Models\BusinessStripeAccount;
-use App\Models\CommerceTransition;
 use App\Models\Order;
 use App\Models\OrderDispute;
 use App\Models\OrderRefund;
@@ -17,6 +16,7 @@ use App\Support\RefundStatus;
 use App\Support\StripeEventStatus as S;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Stripe\Exception\SignatureVerificationException;
 use Stripe\Webhook;
@@ -30,20 +30,30 @@ use UnexpectedValueException;
  *  1. Signature first, over the raw body, with the endpoint's own secret. A
  *     bad signature is refused and nothing is stored.
  *  2. The event is stored by its id before anything else; a second delivery
- *     of a handled event does nothing.
+ *     of a handled event does nothing (200 `duplicate`). A delivery that
+ *     arrives while another request holds a live claim on the event answers
+ *     409, so Stripe asks again later instead of being told it is done.
  *  3. Handlers never act on the event body. They take the object id and read
  *     the object again from Stripe, so an old or re-ordered event can only
  *     ever write Stripe's current state. Each handler first brings the order
  *     up to what the object proves (a refund proves a payment).
  *  4. A handler that throws leaves the event `failed` and answers 500, so
- *     Stripe delivers it again.
+ *     Stripe delivers it again. `gocha:payments-events-replay` also replays
+ *     failed and stuck events itself (replayDue), with a cap and backoff.
+ *  5. Only the holder of the current claim (its `claim_token`) writes the
+ *     final status.
  *
  * No payload is kept or logged: ids, types and codes only.
  */
 class StripeWebhookService
 {
-    /** A claim older than this is a handler that died; the next delivery takes over. */
-    private const STALE_CLAIM_MINUTES = 5;
+    /** A claim older than this is a handler that died; the next delivery or the replay takes over. */
+    public const STALE_CLAIM_MINUTES = 5;
+
+    /** Ops alert code: an event failed `payments.webhooks.replay_max_attempts` times. */
+    public const ALERT_REPLAY_EXHAUSTED = 'STRIPE_WEBHOOK_REPLAY_EXHAUSTED';
+
+    private const OUTCOME_EXHAUSTED = 'replay_exhausted';
 
     public function __construct(
         private readonly StripeGateway $stripe,
@@ -52,6 +62,7 @@ class StripeWebhookService
         private readonly RefundService $refunds,
         private readonly LedgerService $ledger,
         private readonly PaymentIssues $issues,
+        private readonly PaidStep $paid,
     ) {}
 
     /**
@@ -88,9 +99,104 @@ class StripeWebhookService
         }
 
         $row = $this->store($scope, $event, $eventId, $type);
-        if (in_array($row->status, [S::PROCESSED, S::IGNORED], true) || ! $this->claim($row)) {
+        if ($this->finished($row)) {
             return [200, ['received' => true, 'duplicate' => true]];
         }
+
+        $token = $this->claim($row);
+        if ($token === null) {
+            // It may have finished a moment ago.
+            if ($this->finished($row->refresh())) {
+                return [200, ['received' => true, 'duplicate' => true]];
+            }
+
+            // Another request (or the replay) is handling it right now. Not a
+            // 2xx: if that handler dies, Stripe must still deliver it again.
+            return [409, ['code' => 'WEBHOOK_IN_PROGRESS', 'message' => 'The event is being handled. Try again later.']];
+        }
+
+        return $this->run($row, $token)
+            ? [200, ['received' => true]]
+            // Stripe delivers it again.
+            : [500, ['code' => 'WEBHOOK_FAILED', 'message' => 'The event could not be handled yet.']];
+    }
+
+    /**
+     * Replay failed events, stale `processing` claims and events stored but
+     * never claimed, through the same handlers (`gocha:payments-events-replay`,
+     * every 5 minutes). Each event waits a backoff after its last attempt;
+     * after `payments.webhooks.replay_max_attempts` attempts it is left for a
+     * person and logged once with ALERT_REPLAY_EXHAUSTED. A Stripe redelivery
+     * can still finish an exhausted event. Idempotent: two runs at once claim
+     * each event once.
+     *
+     * @return array{replayed: int, succeeded: int, exhausted: int}
+     */
+    public function replayDue(int $limit = 200): array
+    {
+        $done = ['replayed' => 0, 'succeeded' => 0, 'exhausted' => 0];
+        if (! Payments::configured()) {
+            return $done;
+        }
+
+        $cap = max(1, (int) config('payments.webhooks.replay_max_attempts', 8));
+        $stale = now()->subMinutes(self::STALE_CLAIM_MINUTES);
+
+        $rows = StripeEvent::query()
+            ->where(fn ($query) => $query
+                ->where('status', S::FAILED)
+                ->orWhere(fn ($q) => $q->where('status', S::PROCESSING)->where('claimed_at', '<', $stale))
+                ->orWhere(fn ($q) => $q->where('status', S::RECEIVED)->where('created_at', '<', $stale)))
+            ->where(fn ($query) => $query->whereNull('outcome')->orWhere('outcome', '!=', self::OUTCOME_EXHAUSTED))
+            ->orderBy('id')
+            ->limit($limit)
+            ->get();
+
+        foreach ($rows as $row) {
+            if ($row->attempts >= $cap) {
+                $done['exhausted'] += $this->exhaust($row, $stale);
+
+                continue;
+            }
+
+            $last = $row->claimed_at ?? $row->created_at;
+            if ($last !== null && $last->copy()->addMinutes(self::backoffMinutes($row->attempts))->isFuture()) {
+                continue;
+            }
+
+            $token = $this->claim($row);
+            if ($token === null) {
+                continue;
+            }
+            $done['replayed']++;
+            if ($this->run($row, $token)) {
+                $done['succeeded']++;
+            }
+        }
+
+        return $done;
+    }
+
+    /** Minutes to wait after the n-th attempt: 5, 10, 20, ... at most 6 hours. */
+    public static function backoffMinutes(int $attempts): int
+    {
+        return (int) min(360, 5 * (2 ** max(0, $attempts - 1)));
+    }
+
+    /**
+     * Handle a claimed event and write its final status, only while this
+     * caller still holds the claim.
+     *
+     * @return bool true when handled (processed or ignored)
+     */
+    private function run(StripeEvent $row, string $token): bool
+    {
+        $eventId = (string) $row->event_id;
+        $type = (string) $row->type;
+        $mine = fn () => StripeEvent::query()
+            ->whereKey($row->id)
+            ->where('status', S::PROCESSING)
+            ->where('claim_token', $token);
 
         try {
             [$status, $outcome] = $this->handle($row->refresh());
@@ -98,7 +204,7 @@ class StripeWebhookService
             $error = $e instanceof StripeGatewayException
                 ? $e->getMessage()
                 : ($e instanceof OrderException ? 'order:'.$e->errorCode : 'exception:'.class_basename($e));
-            StripeEvent::query()->whereKey($row->id)->update([
+            $mine()->update([
                 'status' => S::FAILED,
                 'last_error' => substr($error, 0, 191),
                 'updated_at' => now(),
@@ -108,24 +214,68 @@ class StripeWebhookService
                 'type' => $type,
                 'error' => $error,
             ]);
-            if (! $e instanceof StripeGatewayException && ! $e instanceof OrderException) {
+            if ($e instanceof StripeGatewayException) {
+                // Our key or permissions, not the business: nothing was marked
+                // disconnected, and Stripe (or the replay) tries again.
+                $e->alertIfPlatformAuth('webhook', ['event_id' => $eventId, 'type' => $type]);
+            } elseif (! $e instanceof OrderException) {
                 report($e);
             }
 
-            // Stripe delivers it again.
-            return [500, ['code' => 'WEBHOOK_FAILED', 'message' => 'The event could not be handled yet.']];
+            return false;
         }
 
-        StripeEvent::query()->whereKey($row->id)->update([
+        $written = $mine()->update([
             'status' => $status,
             'outcome' => substr($outcome, 0, 64),
             'last_error' => null,
             'processed_at' => now(),
             'updated_at' => now(),
         ]);
+        if ($written === 0) {
+            // The claim was taken over (this handler ran past the stale
+            // limit). The handlers are idempotent; the new holder writes the status.
+            Log::notice('gocha.payments.webhook_claim_lost', ['event_id' => $eventId, 'type' => $type]);
+        }
         Log::info('gocha.payments.webhook', ['event_id' => $eventId, 'type' => $type, 'status' => $status, 'outcome' => $outcome]);
 
-        return [200, ['received' => true]];
+        return true;
+    }
+
+    private function finished(StripeEvent $row): bool
+    {
+        return in_array($row->status, [S::PROCESSED, S::IGNORED], true);
+    }
+
+    /** Past the attempt cap: left for a person, logged once. */
+    private function exhaust(StripeEvent $row, \DateTimeInterface $stale): int
+    {
+        $marked = StripeEvent::query()
+            ->whereKey($row->id)
+            ->where(fn ($query) => $query
+                ->where('status', S::FAILED)
+                ->orWhere(fn ($q) => $q->where('status', S::PROCESSING)->where('claimed_at', '<', $stale))
+                ->orWhere(fn ($q) => $q->where('status', S::RECEIVED)->where('created_at', '<', $stale)))
+            ->where(fn ($query) => $query->whereNull('outcome')->orWhere('outcome', '!=', self::OUTCOME_EXHAUSTED))
+            ->update([
+                'status' => S::FAILED,
+                'outcome' => self::OUTCOME_EXHAUSTED,
+                'claim_token' => null,
+                'updated_at' => now(),
+            ]);
+
+        if ($marked === 1) {
+            Log::critical('gocha.payments.webhook_replay_exhausted', [
+                'alert' => self::ALERT_REPLAY_EXHAUSTED,
+                'event_id' => $row->event_id,
+                'type' => $row->type,
+                'stripe_account_id' => $row->stripe_account_id,
+                'attempts' => $row->attempts,
+                'error' => $row->last_error,
+            ]);
+        }
+
+        return $marked;
     }
 
     /** Insert the event by id, or return the row a previous delivery made. */
@@ -152,12 +302,16 @@ class StripeWebhookService
     }
 
     /**
-     * Take the event for this request. One atomic update: of two deliveries
-     * arriving together, only one handles it.
+     * Take the event for this caller. One atomic update: of two deliveries
+     * (or a delivery and the replay) arriving together, only one handles it.
+     *
+     * @return string|null the claim token, NULL when someone else holds a live claim or it is finished
      */
-    private function claim(StripeEvent $row): bool
+    private function claim(StripeEvent $row): ?string
     {
-        return StripeEvent::query()
+        $token = bin2hex(random_bytes(16));
+
+        $claimed = StripeEvent::query()
             ->whereKey($row->id)
             ->where(fn ($query) => $query
                 ->whereIn('status', [S::RECEIVED, S::FAILED])
@@ -167,9 +321,12 @@ class StripeWebhookService
             ->update([
                 'status' => S::PROCESSING,
                 'claimed_at' => now(),
-                'attempts' => $row->attempts + 1,
+                'claim_token' => $token,
+                'attempts' => DB::raw('attempts + 1'),
                 'updated_at' => now(),
             ]) === 1;
+
+        return $claimed ? $token : null;
     }
 
     /**
@@ -195,6 +352,8 @@ class StripeWebhookService
             if ($e->notFound()) {
                 return [S::IGNORED, 'object_missing'];
             }
+            // Only `account_invalid`: the business removed Gocha. A 401 or
+            // another 403 is our key and is thrown (500, Stripe retries).
             if ($e->accessRevoked() && $event->stripe_account_id !== null) {
                 if ($account = BusinessStripeAccount::query()->where('stripe_account_id', $event->stripe_account_id)->first()) {
                     $this->accounts->markDisconnected($account);
@@ -259,65 +418,7 @@ class StripeWebhookService
             return [S::IGNORED, 'not_succeeded'];
         }
 
-        return [S::PROCESSED, $this->applyPaid($order, $intent)];
-    }
-
-    /**
-     * The paid step: `markOrderPaid` with what Stripe received. It refuses an
-     * amount or currency that is not the order's; that is recorded for a
-     * person and the order stays unpaid. Safe to repeat.
-     *
-     * @param  array<string, mixed>  $intent  a succeeded intent read from Stripe
-     */
-    private function applyPaid(Order $order, array $intent): string
-    {
-        try {
-            $paid = $this->commerce->markOrderPaid(
-                (int) $order->id,
-                (string) $intent['id'],
-                (int) $intent['amount_received'],
-                (string) $intent['currency'],
-            );
-        } catch (OrderException $e) {
-            $this->issues->record('payment_refused', 'order:'.$order->id.':'.$e->errorCode, [
-                'order_id' => (int) $order->id,
-                'stripe_account_id' => $order->stripe_account_id,
-                'stripe_object_id' => (string) $intent['id'],
-            ], [
-                'code' => $e->errorCode,
-                'amountReceived' => (int) $intent['amount_received'],
-                'currency' => (string) $intent['currency'],
-            ]);
-
-            return 'refused_'.strtolower($e->errorCode);
-        }
-
-        $charge = $intent['charge'] ?? null;
-        Order::query()->whereKey($order->id)->update(array_filter([
-            'charge_id' => $charge['id'] ?? ($intent['charge_id'] ?? null),
-            'application_fee_id' => $charge['application_fee'] ?? null,
-        ]) + ['last_payment_error' => null]);
-
-        if (is_array($charge['balance_transaction'] ?? null)) {
-            $this->ledger->record($charge['balance_transaction'], (string) $order->stripe_account_id, $order);
-        }
-
-        Log::info('gocha.payments.order_paid', ['order_id' => $order->id, 'status' => $paid->status]);
-
-        // Paid after it was cancelled or expired: 3-10 recorded a late payment
-        // and asked for the money to go back. Make sure that happened (the
-        // queued job may already have done it; this is safe to repeat).
-        if ($paid->needsRefund()) {
-            $this->refunds->refundRequested((int) $order->id);
-        }
-
-        $late = CommerceTransition::query()
-            ->where('subject_type', CommerceTransition::ORDER)
-            ->where('subject_id', $order->id)
-            ->where('reason', CommerceReason::LATE_PAYMENT)
-            ->exists();
-
-        return $late ? 'late_payment_refund' : 'paid';
+        return [S::PROCESSED, $this->paid->apply($order, $intent)];
     }
 
     /**
@@ -393,7 +494,7 @@ class StripeWebhookService
 
         $intent = $this->stripe->retrievePaymentIntent($account, (string) $order->payment_intent_id);
         if ($intent['status'] === 'succeeded') {
-            $this->applyPaid($order, $intent);
+            $this->paid->apply($order, $intent);
         }
     }
 

@@ -235,6 +235,34 @@ class PaymentIntentTest extends TestCase
         $this->assertSame(OrderStatus::PAID, $status($done));
     }
 
+    public function test_a_succeeded_payment_whose_webhook_never_comes_is_recorded_at_the_cap(): void
+    {
+        $id = $this->placed();
+        $this->start($id)->assertOk();
+        $order = Order::query()->findOrFail($id);
+        $this->stripe->succeed($order->payment_intent_id);
+        $status = fn () => Order::query()->findOrFail($id)->status;
+
+        // Inside the cap (15 + 30 minutes after the intent): the window moves, the webhook may still come.
+        $this->travel(16)->minutes();
+        $this->artisan('gocha:orders-expire')->assertSuccessful();
+        $this->assertSame(OrderStatus::AWAITING_PAYMENT, $status());
+        $this->travel(10)->minutes();
+        $this->artisan('gocha:orders-expire')->assertSuccessful();
+        $this->assertSame(OrderStatus::AWAITING_PAYMENT, $status());
+
+        // Past the cap it is not extended again: the paid step runs from the intent Stripe returns.
+        $this->travel(20)->minutes();
+        $this->artisan('gocha:orders-expire')->assertSuccessful();
+        $this->assertSame(OrderStatus::PAID, $status());
+        $this->assertNotNull(Order::query()->findOrFail($id)->charge_id);
+        $this->assertSame([], $this->stripe->callsTo('cancelPaymentIntent'));
+
+        // And the late webhook changes nothing more.
+        $this->connectEvent('payment_intent.succeeded', $order->payment_intent_id, $this->acct)->assertOk();
+        $this->assertSame(1, \App\Models\CommerceTransition::query()->where('subject_id', $id)->where('to_status', OrderStatus::PAID)->count());
+    }
+
     public function test_the_client_secret_is_never_logged(): void
     {
         $log = $this->captureLogs();

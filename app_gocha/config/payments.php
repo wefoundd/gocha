@@ -122,6 +122,13 @@ return [
         'max_failed_attempts' => 5,
     ],
 
+    'webhooks' => [
+        // `gocha:payments-events-replay`: attempts (Stripe deliveries and
+        // replays together) before an event is left for a person and logged
+        // with STRIPE_WEBHOOK_REPLAY_EXHAUSTED. Backoff 5, 10, 20, ... minutes.
+        'replay_max_attempts' => 8,
+    ],
+
     'reconcile' => [
         // Previous whole UTC days checked by `gocha:payments-reconcile`.
         'window_days' => 3,
@@ -131,8 +138,12 @@ return [
         // Where the owner lands after Stripe's hosted onboarding. The server
         // re-reads the account first; arriving here proves nothing.
         'app_return_url' => env('GOCHA_PAYMENTS_RETURN_URL', 'https://app.gocha.ai/'),
-        // How long the signed refresh / return links given to Stripe stay valid.
+        // How long the signed return link given to Stripe stays valid. It
+        // only re-reads the account and sends the owner back to the app.
         'link_valid_hours' => 24,
+        // The refresh link makes a new onboarding link, so it is single use
+        // and short lived (a nonce, consumed on use; 410 after).
+        'refresh_valid_minutes' => 15,
         'dashboard_url' => 'https://dashboard.stripe.com/',
     ],
 

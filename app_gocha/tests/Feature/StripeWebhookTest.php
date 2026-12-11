@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\BusinessListing;
+use App\Models\BusinessStripeAccount;
 use App\Models\CatalogItem;
 use App\Models\CommerceTransition;
 use App\Models\Order;
@@ -13,6 +14,7 @@ use App\Models\PaymentReconciliationIssue;
 use App\Models\StripeEvent;
 use App\Models\User;
 use App\Services\Payments\StripeGatewayException;
+use App\Services\Payments\StripeWebhookService;
 use App\Support\OrderStatus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Stripe\WebhookSignature;
@@ -149,11 +151,14 @@ class StripeWebhookTest extends TestCase
         $this->assertSame(1, PaymentLedgerEntry::query()->count());
         $this->assertSame(1, CommerceTransition::query()->where('subject_id', $order->id)->where('to_status', OrderStatus::PAID)->count());
 
-        // An event being handled by another request right now is not handled twice.
+        // An event being handled by another request right now is not handled
+        // twice, and is not acknowledged either: 409, so Stripe asks again
+        // (if that handler dies, the event is not lost).
         StripeEvent::query()->where('event_id', 'evt_twin')->update(['status' => 'processing', 'claimed_at' => now()]);
         $calls = count($this->stripe->calls);
-        $this->paidEvent($order, ['id' => 'evt_twin'])->assertOk()->assertJsonPath('duplicate', true);
+        $this->paidEvent($order, ['id' => 'evt_twin'])->assertStatus(409)->assertJsonPath('code', 'WEBHOOK_IN_PROGRESS');
         $this->assertCount($calls, $this->stripe->calls);
+        $this->assertSame('processing', StripeEvent::query()->where('event_id', 'evt_twin')->value('status'));
     }
 
     public function test_a_handler_that_fails_answers_500_and_the_redelivery_finishes_the_job(): void
@@ -495,5 +500,166 @@ class StripeWebhookTest extends TestCase
             $this->assertStringNotContainsString($secret, $logged);
         }
         $this->assertStringContainsString('gocha.payments.order_paid', $logged);
+    }
+
+    // ---- Review fixes: our key, live claims, replay, claim ownership -------
+
+    public function test_our_own_key_failing_is_retried_and_never_disconnects_the_business(): void
+    {
+        $log = $this->captureLogs();
+        $order = $this->order();
+        $this->stripe->succeed($order->payment_intent_id);
+        $account = BusinessStripeAccount::query()->where('stripe_account_id', $this->acct)->sole();
+        $created = count($this->stripe->callsTo('createAccount'));
+
+        // An expired key, a 401 with no code, a 403 permission error: ours, not the business's.
+        foreach ([['platform_api_key_expired', 401], [null, 401], ['secret_key_required', 403], [null, 403]] as $i => [$code, $status]) {
+            $this->stripe->failNext('retrievePaymentIntent', new StripeGatewayException($code, $status));
+            $this->paidEvent($order, ['id' => 'evt_key_'.$i])->assertStatus(500);
+
+            $this->assertSame('failed', $this->lastEvent()->status);
+            $this->assertSame(OrderStatus::AWAITING_PAYMENT, $order->fresh()->status);
+            $this->assertNull($account->fresh()->disconnected_at);
+            $this->assertTrue($account->fresh()->charges_enabled);
+        }
+
+        // The same on an account event: the account is left as it is.
+        $this->stripe->failNext('retrieveAccount', new StripeGatewayException('platform_api_key_expired', 401));
+        $this->connectEvent('account.updated', $this->acct, $this->acct)->assertStatus(500);
+        $this->assertNull($account->fresh()->disconnected_at);
+
+        // Nothing made a new Stripe account, and the owner's next tap does not either.
+        $this->actingAs($this->owner)->postJson("/api/businesses/mine/{$this->shop->id}/payments/onboarding-link")->assertOk();
+        $this->assertCount($created, $this->stripe->callsTo('createAccount'));
+        $this->assertSame($this->acct, $account->fresh()->stripe_account_id);
+
+        // Ops are told, with a code and no secret.
+        $logged = implode("\n", $log->getArrayCopy());
+        $this->assertStringContainsString(StripeGatewayException::ALERT_PLATFORM_AUTH, $logged);
+        $this->assertStringNotContainsString('sk_test_fake', $logged);
+
+        // Fixed key: the redelivery finishes the job.
+        $this->paidEvent($order, ['id' => 'evt_key_0'])->assertOk();
+        $this->assertSame(OrderStatus::PAID, $order->fresh()->status);
+    }
+
+    public function test_account_invalid_still_means_the_business_disconnected(): void
+    {
+        $order = $this->order();
+        $this->stripe->succeed($order->payment_intent_id);
+        $this->stripe->failNext('retrievePaymentIntent', new StripeGatewayException('account_invalid', 403));
+
+        $this->paidEvent($order)->assertOk();
+        $this->assertSame(['ignored', 'no_access'], [$this->lastEvent()->status, $this->lastEvent()->outcome]);
+        $this->assertNotNull(BusinessStripeAccount::query()->where('stripe_account_id', $this->acct)->value('disconnected_at'));
+    }
+
+    public function test_failed_and_stuck_events_are_replayed_with_backoff(): void
+    {
+        // Failed: Stripe was down when the event came.
+        $failed = $this->order();
+        $this->stripe->succeed($failed->payment_intent_id);
+        $this->stripe->failNext('retrievePaymentIntent', new StripeGatewayException('api_connection_error', null, true));
+        $this->paidEvent($failed, ['id' => 'evt_failed'])->assertStatus(500);
+
+        // Stuck: the handler died mid-way and left its claim.
+        $stuck = $this->order();
+        $this->stripe->succeed($stuck->payment_intent_id);
+        $this->stripe->failNext('retrievePaymentIntent', new StripeGatewayException('api_connection_error', null, true));
+        $this->paidEvent($stuck, ['id' => 'evt_stuck'])->assertStatus(500);
+        StripeEvent::query()->where('event_id', 'evt_stuck')->update(['status' => 'processing', 'claimed_at' => now()]);
+
+        // Stored, never claimed (the process died between the two).
+        $lost = $this->order();
+        $this->stripe->succeed($lost->payment_intent_id);
+        StripeEvent::query()->create([
+            'event_id' => 'evt_lost', 'scope' => 'connect', 'type' => 'payment_intent.succeeded',
+            'stripe_account_id' => $this->acct, 'object_id' => $lost->payment_intent_id,
+            'livemode' => false, 'status' => 'received',
+        ]);
+
+        // Too early: the failed one waits its backoff, the claim is still live.
+        $this->artisan('gocha:payments-events-replay')->expectsOutput('replayed=0')->assertSuccessful();
+        $this->assertSame(OrderStatus::AWAITING_PAYMENT, $failed->fresh()->status);
+
+        $this->travel(6)->minutes();
+        $this->artisan('gocha:payments-events-replay')->expectsOutput('replayed=3')->expectsOutput('succeeded=3')->assertSuccessful();
+        foreach ([$failed, $stuck, $lost] as $order) {
+            $this->assertSame(OrderStatus::PAID, $order->fresh()->status);
+        }
+        $this->assertSame(['processed', 2], [
+            StripeEvent::query()->where('event_id', 'evt_failed')->value('status'),
+            (int) StripeEvent::query()->where('event_id', 'evt_failed')->value('attempts'),
+        ]);
+
+        // Idempotent: nothing left to do.
+        $calls = count($this->stripe->calls);
+        $this->artisan('gocha:payments-events-replay')->expectsOutput('replayed=0')->assertSuccessful();
+        $this->assertCount($calls, $this->stripe->calls);
+    }
+
+    public function test_an_event_that_keeps_failing_stops_at_the_cap_and_alerts_once(): void
+    {
+        config(['payments.webhooks.replay_max_attempts' => 3]);
+        $log = $this->captureLogs();
+        $order = $this->order();
+        $this->stripe->succeed($order->payment_intent_id);
+        $down = fn () => $this->stripe->failNext('retrievePaymentIntent', new StripeGatewayException('api_connection_error', null, true));
+
+        $down();
+        $this->paidEvent($order, ['id' => 'evt_cap'])->assertStatus(500);       // attempt 1
+        $this->travel(6)->minutes();
+        $down();
+        $this->artisan('gocha:payments-events-replay')->expectsOutput('replayed=1')->expectsOutput('succeeded=0');   // 2
+        // The backoff doubles: 5 minutes is not enough now.
+        $this->travel(6)->minutes();
+        $this->artisan('gocha:payments-events-replay')->expectsOutput('replayed=0');
+        $this->travel(5)->minutes();
+        $down();
+        $this->artisan('gocha:payments-events-replay')->expectsOutput('replayed=1');   // 3
+        $this->assertSame(3, (int) $this->lastEvent()->attempts);
+
+        $this->travel(1)->hours();
+        $this->artisan('gocha:payments-events-replay')->expectsOutput('replayed=0')->expectsOutput('exhausted=1');
+        $this->artisan('gocha:payments-events-replay')->expectsOutput('exhausted=0');
+        $this->assertSame(['failed', 'replay_exhausted'], [$this->lastEvent()->status, $this->lastEvent()->outcome]);
+        $alerts = array_filter($log->getArrayCopy(), fn ($line) => str_contains($line, StripeWebhookService::ALERT_REPLAY_EXHAUSTED));
+        $this->assertCount(1, $alerts, 'Alerted once');
+        $this->assertSame(OrderStatus::AWAITING_PAYMENT, $order->fresh()->status);
+
+        // Stripe's own redelivery can still finish it.
+        $this->paidEvent($order, ['id' => 'evt_cap'])->assertOk();
+        $this->assertSame(['processed', 'paid'], [$this->lastEvent()->status, $this->lastEvent()->outcome]);
+        $this->assertSame(OrderStatus::PAID, $order->fresh()->status);
+    }
+
+    public function test_only_the_current_claim_holder_writes_the_final_status(): void
+    {
+        $log = $this->captureLogs();
+        $order = $this->order();
+        $this->stripe->succeed($order->payment_intent_id);
+
+        // While this handler runs, it passes the stale limit and another
+        // delivery takes the event over (a new claim token).
+        $this->stripe->beforeNext('retrievePaymentIntent', fn () => StripeEvent::query()
+            ->where('event_id', 'evt_slow')
+            ->update(['claim_token' => str_repeat('b', 32), 'claimed_at' => now()]));
+        $this->paidEvent($order, ['id' => 'evt_slow'])->assertOk();
+
+        $row = StripeEvent::query()->where('event_id', 'evt_slow')->sole();
+        $this->assertSame(['processing', str_repeat('b', 32), null], [$row->status, $row->claim_token, $row->outcome]);
+        $this->assertStringContainsString('gocha.payments.webhook_claim_lost', implode("\n", $log->getArrayCopy()));
+        // The work itself is idempotent and was done.
+        $this->assertSame(OrderStatus::PAID, $order->fresh()->status);
+
+        // A handler that fails after losing its claim does not mark it failed either.
+        $other = $this->order();
+        $this->stripe->succeed($other->payment_intent_id);
+        $this->stripe->beforeNext('retrievePaymentIntent', fn () => StripeEvent::query()
+            ->where('event_id', 'evt_slow_fail')
+            ->update(['claim_token' => str_repeat('c', 32), 'claimed_at' => now()]));
+        $this->stripe->failNext('retrievePaymentIntent', new StripeGatewayException('api_connection_error', null, true));
+        $this->paidEvent($other, ['id' => 'evt_slow_fail'])->assertStatus(500);
+        $this->assertSame('processing', StripeEvent::query()->where('event_id', 'evt_slow_fail')->value('status'));
     }
 }

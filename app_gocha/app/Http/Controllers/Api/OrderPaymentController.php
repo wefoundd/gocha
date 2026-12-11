@@ -10,6 +10,7 @@ use App\Services\Payments\Payments;
 use App\Services\Payments\RefundService;
 use App\Support\OrderActor;
 use App\Support\OrderStatus;
+use App\Support\RefundStatus;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -62,9 +63,11 @@ class OrderPaymentController extends Controller
 
         $order = $order->fresh(['lines', 'reservation', 'customer', 'transitions']);
 
+        // 202: Stripe did not answer yet. The refund keeps its amount and is
+        // sent again with the same key (the sweep, or the owner's next tap).
         return response()->json([
             'refund' => $refund->toPayload(),
             'order' => $order->toPayload(OrderActor::BUSINESS, withHistory: true),
-        ], 201);
+        ], $refund->status === RefundStatus::CREATED ? 202 : 201);
     }
 }

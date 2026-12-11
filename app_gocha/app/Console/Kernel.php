@@ -49,6 +49,12 @@ class Kernel extends ConsoleKernel
             ->everyMinute()
             ->withoutOverlapping(2);
 
+        // Stripe events that failed or whose handler died, replayed with
+        // backoff and a cap (docs/design/payments-stripe.md section 15).
+        $schedule->command('gocha:payments-events-replay')
+            ->everyFiveMinutes()
+            ->withoutOverlapping(10);
+
         // The payment ledger against Stripe, previous three UTC days
         // (docs/design/payments-stripe.md section 10). Does nothing without a Stripe key.
         $schedule->command('gocha:payments-reconcile')

@@ -14,7 +14,9 @@ use App\Support\CommerceReason;
 use App\Support\OrderStatus;
 use App\Support\ReservationStatus;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Symfony\Component\Process\Process;
 use Tests\Support\CommerceFixtures;
 use Tests\TestCase;
@@ -458,18 +460,20 @@ class CommerceConcurrencyTest extends TestCase
         $shop = $this->listing($owner);
         $order = $this->cardPaid($shop, User::factory()->create(), OrderStatus::PAID);
 
-        // 12.50 paid; six refunds of 5.00 arrive together. Only two fit.
+        // 12.50 paid; six refunds of 5.00 arrive together. At most two fit. A
+        // tap that arrives while an identical refund is still on its way to
+        // Stripe is that refund again (same row, same key), not a new one.
         $results = $this->together(array_fill(0, 6, [
             'action' => 'refund', 'userId' => $owner->id, 'orderId' => $order->id, 'amount' => 500,
         ]));
 
-        $this->assertSame(2, $this->tally($results, null));
-        $this->assertSame(4, $this->tally($results, 'REFUND_EXCEEDS_PAYMENT'));
+        $this->assertSame(6, $this->tally($results, null) + $this->tally($results, 'REFUND_EXCEEDS_PAYMENT'));
 
         $rows = \App\Models\OrderRefund::query()->where('order_id', $order->id)->orderBy('seq')->get();
-        $this->assertSame([1, 2], $rows->pluck('seq')->all());
-        $this->assertSame(1000, (int) $rows->sum('amount_minor'));
-        $this->assertSame(2, $rows->pluck('stripe_refund_id')->filter()->unique()->count());
+        $this->assertContains($rows->count(), [1, 2]);
+        $this->assertSame(range(1, $rows->count()), $rows->pluck('seq')->all());
+        $this->assertSame(500 * $rows->count(), (int) $rows->sum('amount_minor'));
+        $this->assertSame($rows->count(), $rows->pluck('stripe_refund_id')->filter()->unique()->count());
         // Partly refunded: the order carries on.
         $this->assertSame(OrderStatus::PAID, $order->fresh()->status);
     }
@@ -498,5 +502,49 @@ class CommerceConcurrencyTest extends TestCase
         $this->assertSame(1, CommerceTransition::query()
             ->where('subject_type', 'order')->where('subject_id', $order->id)
             ->where('to_status', OrderStatus::REFUNDED)->count());
+    }
+
+    public function test_two_dashboard_partial_refunds_settling_at_once_return_the_right_total_fee(): void
+    {
+        Schema::create('fake_stripe_fees', function (Blueprint $table) {
+            $table->string('id')->primary();
+            $table->integer('amount');
+            $table->integer('amount_refunded');
+        });
+        Schema::create('fake_stripe_fee_refunds', function (Blueprint $table) {
+            $table->id();
+            $table->string('fee_id');
+            $table->integer('amount');
+            $table->string('idempotency_key')->unique();
+        });
+
+        try {
+            $owner = User::factory()->create();
+            $shop = $this->listing($owner);
+            $order = $this->cardPaid($shop, User::factory()->create(), OrderStatus::PAID);
+            $order->forceFill(['fee_bps' => 100, 'fee_minor' => 13, 'fee_refundable' => true, 'application_fee_id' => 'fee_conc'])->save();
+            DB::table('fake_stripe_fees')->insert(['id' => 'fee_conc', 'amount' => 13, 'amount_refunded' => 0]);
+
+            // The business refunds 12.50 in two halves in its Stripe Dashboard;
+            // both refund webhooks settle at the same moment. Neither returned
+            // Gocha's fee, so the true-up must return all 0.13, once.
+            $refund = fn (string $id) => [
+                'id' => $id, 'status' => 'succeeded', 'amount' => 625, 'currency' => 'usd',
+                'payment_intent' => $order->payment_intent_id, 'charge' => null, 'metadata' => [],
+                'failure_reason' => null, 'created' => time(), 'balance_transaction' => null,
+            ];
+            $this->together([
+                ['action' => 'sync-refund', 'orderId' => $order->id, 'refund' => $refund('re_dash_a')],
+                ['action' => 'sync-refund', 'orderId' => $order->id, 'refund' => $refund('re_dash_b')],
+            ]);
+
+            $this->assertSame(13, (int) DB::table('fake_stripe_fees')->where('id', 'fee_conc')->value('amount_refunded'));
+            $this->assertSame(13, (int) DB::table('fake_stripe_fee_refunds')->sum('amount'));
+            $this->assertSame(0, \App\Models\PaymentReconciliationIssue::query()->where('type', 'fee_true_up_refused')->count());
+            $this->assertSame(OrderStatus::REFUNDED, $order->fresh()->status);
+        } finally {
+            Schema::dropIfExists('fake_stripe_fee_refunds');
+            Schema::dropIfExists('fake_stripe_fees');
+        }
     }
 }
