@@ -373,11 +373,13 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - **Light is the default** (2-01). `theme/themeStore.ts`: key `gocha.theme.mode.v1`, written only by Settings → Appearance; no saved value → light, saved `dark`/`light` kept. Before 2-01 the default was dark, so people who never touched the switch move to light. `web/index.html` paints the saved theme before the bundle loads.
   - `tokens.ts` (+ `tokens.web.ts`, change both): `spacing` (`xs..xl` = 4/8/12/16/24), `text` (largeTitle, title, body, label, caption, small), `radii`, `sizes` (touch 44, header 56, icons, avatars), `elevation` (`boxShadow`), `typography` (legacy sizes).
   - Use it as `const { theme } = useGochaTheme()`, then `theme.colors.*`. `ThemeProvider initialMode=…` is a scoped preview that never saves.
-  - **Design system** (`docs/design/design-system.md`): `src/components/ui/` has `Button`, `IconButton`, `ListRow`, `ScreenHeader`, `Sheet`, `TextField` (1A-03) and `Avatar`, `Badge`, `Banner`, `Chip`, `EmptyState`, `SegmentedControl`, `Skeleton`/`SkeletonRow` (2-01). Component gallery: `src/screens/dev/ComponentGalleryScreen.tsx`, Settings row and route exist only when `__DEV__`. Most existing screens still hard-code spacing and font sizes (restyle is 2-03).
+  - **Design system** (`docs/design/design-system.md`): `src/components/ui/` has `Button`, `IconButton`, `ListRow`, `ScreenHeader`, `Sheet`, `TextField` (1A-03) and `Avatar`, `Badge`, `Banner`, `Chip`, `EmptyState`, `SegmentedControl`, `Skeleton`/`SkeletonRow` (2-01). Component gallery: `src/screens/dev/ComponentGalleryScreen.tsx`, Settings row and route exist only when `__DEV__`. Restyled onto it in 2-03 batch B: welcome, sign in / create account (review login fields), code, onboarding, consent, Discover (Around Me, Businesses, business page, listing form, `IndustryPicker`, `AddressAutocompleteField`), Catch Up, `BootstrapErrorBoundary` (reads the saved theme and device language itself, it sits above every provider). Signed-out and first-run screens share `components/auth/AuthLayout.tsx`. Other screens still hard-code spacing and font sizes until their 2-03 batch.
 - **i18n:**
   - Usage: `const { t } = useLanguage(); t('tabs.chats')`.
   - Keys are the `StringKey` union in `src/i18n/strings.ts`. Add a new key to the union and to every language map. 31 languages are listed in `languages.ts`, with RTL support.
-  - Many screens still hard-code English.
+  - `src/i18n/screenStrings.ts` (2-03 batch B) holds the auth, onboarding, consent, Discover, business and Catch Up keys; `StringKey` includes them and `translate()` reads it first. English is complete there; another language may omit a key and falls back to English. The consent legal text (`consent.rulesBody`, `consent.aiBody`, `consent.agree`, `consent.allowAi`) is English in every language until the owner approves translations.
+  - `useLanguage()` outside `LanguageProvider` returns English (isolated tests) instead of throwing.
+  - Many screens not yet restyled still hard-code English.
 
 ### Feature status (what is real vs mock)
 | Area | Status |
@@ -413,7 +415,7 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
 ### Tests and type checking
 - **Jest:** 58 suites in `__tests__/` (408 tests passing at the last run). Run with `npm test` or `npx jest __tests__/x.test.ts`. Core-logic suites added in 1A: `tokenRotation`, `secureTokenStorage`, `accountScopedState`, `messageStore`, `chatCatchUp`, `realtimeSessionSafety`, `deviceId`, `messageBanner`, `chatLink`; in 1B: `callState`, `callEngine`, `callGroup`, `callHistory`, `callE2ee`.
 - **jest.config.js:** RN preset, Ionicons and AsyncStorage mocked.
-- **Type check:** `npm run typecheck:baseline` fails if `tsc` errors rise above `tsc-baseline.txt` (39 now; 199 before the 1A-01 tsconfig fix, 49 after it, 39 after the 1A-24 fixes). CI runs it. Lower the number when you fix errors; never raise it. See the app README.
+- **Type check:** `npm run typecheck:baseline` fails if `tsc` errors rise above `tsc-baseline.txt` (35 now; 199 before the 1A-01 tsconfig fix, 49 after it, 39 after the 1A-24 fixes, 35 after 2-03 batch B). CI runs it. Lower the number when you fix errors; never raise it. See the app README.
 - **`npm run lint`** no longer lints build output (`.eslintignore`); a few real lint errors remain and lint is not in CI yet.
 - **CI:** `.github/workflows/ci.yml` runs `php artisan test`, Jest and the tsc baseline on every PR and on pushes to `main` and `phase/**`. It never deploys.
 

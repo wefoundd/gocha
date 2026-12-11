@@ -81,10 +81,18 @@ export function LanguageProvider({ children }: { children: ReactNode }) {
   return <LanguageContext.Provider value={value}>{children}</LanguageContext.Provider>;
 }
 
+/**
+ * English, for a screen rendered outside the provider (isolated tests). The
+ * app always mounts `LanguageProvider` above every screen.
+ */
+const FALLBACK_LANGUAGE: LanguageContextValue = {
+  language: DEFAULT_LANGUAGE,
+  rtl: false,
+  options: LANGUAGE_OPTIONS,
+  t: (key) => translate(DEFAULT_LANGUAGE, key),
+  setLanguage: () => undefined,
+};
+
 export function useLanguage(): LanguageContextValue {
-  const context = useContext(LanguageContext);
-  if (!context) {
-    throw new Error('useLanguage must be used within LanguageProvider');
-  }
-  return context;
+  return useContext(LanguageContext) ?? FALLBACK_LANGUAGE;
 }

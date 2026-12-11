@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ScrollView, Text, View, StyleSheet } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { Avatar, UniversalLoader } from '../../components/app';
-import { BrandBadge, CtaButton } from '../../components/brand';
+import { Avatar, Banner, Button, EmptyState, SkeletonRow } from '../../components/ui';
 import {
   ApiError,
   approveCommunityGroupJoinRequest,
@@ -13,6 +11,8 @@ import {
   type CommunityGroupRecord,
 } from '../../api/client';
 import { formatApiError } from '../../api/formatApiError';
+import type { StringKey } from '../../i18n/strings';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
 
 type AroundMeCard = {
@@ -21,9 +21,7 @@ type AroundMeCard = {
   name: string;
   description: string;
   memberCount: number;
-  avatarLabel: string;
-  avatarColor: string;
-  interestTags: string[];
+  location: string | null;
   membershipStatus: 'none' | 'pending' | 'member' | 'owner';
   pendingRequests: NonNullable<CommunityGroupRecord['pendingRequests']>;
 };
@@ -36,23 +34,22 @@ function mapApiGroup(group: CommunityGroupRecord): AroundMeCard {
     name: group.name,
     description: group.description ?? '',
     memberCount: group.memberCount,
-    avatarLabel: group.avatarLabel ?? group.name.slice(0, 2).toUpperCase(),
-    avatarColor: group.avatarColor ?? '#1B00D8',
-    interestTags: location ? [location] : [],
+    location: location || null,
     membershipStatus: group.membershipStatus ?? 'none',
     pendingRequests: group.pendingRequests ?? [],
   };
 }
 
-function joinButtonLabel(status: AroundMeCard['membershipStatus']): string {
-  if (status === 'pending') return 'Requested';
-  if (status === 'member') return 'Joined';
-  if (status === 'owner') return 'Your group';
-  return 'Request to join';
+function joinButtonLabelKey(status: AroundMeCard['membershipStatus']): StringKey {
+  if (status === 'pending') return 'aroundMe.requested';
+  if (status === 'member') return 'aroundMe.joined';
+  if (status === 'owner') return 'aroundMe.yourGroup';
+  return 'aroundMe.requestToJoin';
 }
 
 export function AroundMeScreen() {
   const { theme } = useGochaTheme();
+  const { t } = useLanguage();
   const [apiGroups, setApiGroups] = useState<CommunityGroupRecord[]>([]);
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -104,12 +101,14 @@ export function AroundMeScreen() {
       mergeGroup(payload.group);
       setCardMessage((prev) => ({
         ...prev,
-        [card.id]: 'Request sent. The group owner will review it.',
+        [card.id]: t('aroundMe.requestSent'),
       }));
     } catch (err) {
       setCardMessage((prev) => ({
         ...prev,
-        [card.id]: err instanceof ApiError ? formatApiError(err, 'Could not send join request.') : 'Could not send join request.',
+        [card.id]: err instanceof ApiError
+          ? formatApiError(err, t('aroundMe.requestFailed'))
+          : t('aroundMe.requestFailed'),
       }));
     } finally {
       setBusyId(null);
@@ -127,84 +126,41 @@ export function AroundMeScreen() {
     } catch (err) {
       setCardMessage((prev) => ({
         ...prev,
-        [card.id]: err instanceof ApiError ? formatApiError(err, 'Could not update request.') : 'Could not update request.',
+        [card.id]: err instanceof ApiError
+          ? formatApiError(err, t('aroundMe.updateFailed'))
+          : t('aroundMe.updateFailed'),
       }));
     } finally {
       setBusyId(null);
     }
   }
 
+  const { colors, spacing, radii } = theme;
+  const font = { fontFamily: theme.typography.sans };
+  const secondary = [theme.text.caption, font, { color: colors.textSecondary }];
+
   return (
     <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Text
-        style={{
-          color: theme.colors.cardForeground,
-          fontFamily: theme.typography.serif,
-          fontSize: 26,
-        }}>
-        Around Me
-      </Text>
-      <Text
-        style={{
-          color: theme.colors.mutedForeground,
-          fontFamily: theme.typography.sans,
-          fontSize: 14,
-          lineHeight: 20,
-          marginBottom: 8,
-        }}>
-        Discover local public groups with a location. Private groups stay invite-only.
-      </Text>
+      style={[styles.flex, { backgroundColor: colors.background }]}
+      contentContainerStyle={[styles.content, { padding: spacing.lg, gap: spacing.md }]}>
+      <Text style={secondary}>{t('aroundMe.intro')}</Text>
 
       {loadState === 'loading' && groups.length === 0 ? (
-        <View style={styles.stateBox}>
-          <UniversalLoader size={0.28} />
+        <View accessibilityLabel={t('common.loading')} accessibilityState={{ busy: true }}>
+          <SkeletonRow />
+          <SkeletonRow />
+          <SkeletonRow />
         </View>
       ) : null}
 
       {loadState !== 'loading' && groups.length === 0 ? (
-        <View
-          style={[
-            styles.stateBox,
-            {
-              backgroundColor: theme.colors.card,
-              borderColor: theme.colors.border,
-              borderRadius: theme.radii.card,
-              borderWidth: 1,
-            },
-          ]}>
-          <Ionicons
-            name={loadState === 'error' ? 'cloud-offline-outline' : 'people-outline'}
-            size={28}
-            color={theme.colors.primary}
-          />
-          <Text
-            style={{
-              color: theme.colors.cardForeground,
-              fontFamily: theme.typography.sans,
-              fontSize: 16,
-              fontWeight: '600',
-              textAlign: 'center',
-            }}>
-            {loadState === 'error' ? 'Could not load groups' : 'No groups around you yet'}
-          </Text>
-          <Text
-            style={{
-              color: theme.colors.mutedForeground,
-              fontFamily: theme.typography.sans,
-              fontSize: 14,
-              lineHeight: 20,
-              textAlign: 'center',
-            }}>
-            {loadState === 'error'
-              ? 'Check your connection and try again.'
-              : 'Public groups with a location will show up here. Create one to get started.'}
-          </Text>
-          {loadState === 'error' ? (
-            <CtaButton label="Try again" fullWidth={false} compact onPress={load} />
-          ) : null}
-        </View>
+        <EmptyState
+          icon={loadState === 'error' ? 'cloud-offline-outline' : 'people-outline'}
+          title={loadState === 'error' ? t('aroundMe.loadFailedTitle') : t('aroundMe.emptyTitle')}
+          message={loadState === 'error' ? t('aroundMe.loadFailedMessage') : t('aroundMe.emptyMessage')}
+          actionLabel={loadState === 'error' ? t('common.tryAgain') : undefined}
+          onAction={loadState === 'error' ? load : undefined}
+        />
       ) : null}
 
       {groups.map((group) => (
@@ -213,96 +169,62 @@ export function AroundMeScreen() {
           style={[
             styles.card,
             {
-              backgroundColor: theme.colors.card,
-              borderColor: theme.colors.border,
-              borderRadius: theme.radii.card,
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+              borderRadius: radii.card,
+              padding: spacing.lg,
+              gap: spacing.md,
             },
           ]}>
-          <View style={styles.cardHeader}>
-            <Avatar label={group.avatarLabel} color={group.avatarColor} size={48} />
-            <View style={{ flex: 1 }}>
-              <Text
-                style={{
-                  color: theme.colors.cardForeground,
-                  fontFamily: theme.typography.sans,
-                  fontSize: 17,
-                  fontWeight: '600',
-                }}>
-                {group.name}
-              </Text>
-              <Text
-                style={{
-                  color: theme.colors.mutedForeground,
-                  fontFamily: theme.typography.sans,
-                  fontSize: 13,
-                }}>
-                {group.memberCount} members
+          <View style={[styles.row, { gap: spacing.md }]}>
+            <Avatar name={group.name} size="medium" decorative />
+            <View style={styles.flex}>
+              <Text style={[theme.text.title, font, { color: colors.text }]}>{group.name}</Text>
+              <Text style={secondary}>
+                {[t('aroundMe.members').replace('{count}', String(group.memberCount)), group.location]
+                  .filter(Boolean)
+                  .join(' · ')}
               </Text>
             </View>
-            <BrandBadge label="Discoverable" tone="secondary" />
           </View>
-          <Text
-            style={{
-              color: theme.colors.mutedForeground,
-              fontFamily: theme.typography.sans,
-              fontSize: 14,
-              lineHeight: 20,
-            }}>
-            {group.description}
-          </Text>
-          <View style={styles.tagsRow}>
-            <View style={styles.tags}>
-              {group.interestTags.map((tag) => (
-                <BrandBadge key={tag} label={tag} />
-              ))}
-            </View>
-            <CtaButton
-              label={joinButtonLabel(group.membershipStatus)}
-              fullWidth={false}
-              compact
-              loading={busyId === group.id}
-              disabled={group.membershipStatus !== 'none'}
-              onPress={() => handleJoin(group)}
-            />
-          </View>
+          {group.description ? (
+            <Text style={[theme.text.body, font, { color: colors.textSecondary }]}>
+              {group.description}
+            </Text>
+          ) : null}
+          <Button
+            size="small"
+            variant={group.membershipStatus === 'none' ? 'primary' : 'secondary'}
+            label={t(joinButtonLabelKey(group.membershipStatus))}
+            loading={busyId === group.id}
+            disabled={group.membershipStatus !== 'none'}
+            onPress={() => handleJoin(group)}
+          />
           {cardMessage[group.id] ? (
-            <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans, fontSize: 13 }}>
+            <Text style={[theme.text.caption, font, { color: colors.primaryText }]}>
               {cardMessage[group.id]}
             </Text>
           ) : null}
           {group.membershipStatus === 'owner' && group.pendingRequests.length > 0 ? (
-            <View style={styles.requests}>
-              <Text
-                style={{
-                  color: theme.colors.cardForeground,
-                  fontFamily: theme.typography.sans,
-                  fontSize: 14,
-                  fontWeight: '600',
-                }}>
-                Join requests
+            <View style={{ gap: spacing.sm }}>
+              <Text accessibilityRole="header" style={[theme.text.label, font, { color: colors.text }]}>
+                {t('aroundMe.joinRequests')}
               </Text>
               {group.pendingRequests.map((request) => (
-                <View key={request.id} style={styles.requestRow}>
-                  <Text
-                    style={{
-                      flex: 1,
-                      color: theme.colors.cardForeground,
-                      fontFamily: theme.typography.sans,
-                      fontSize: 14,
-                    }}>
-                    {request.user?.displayName ?? 'Gocha user'}
+                <View key={request.id} style={[styles.row, { gap: spacing.sm }]}>
+                  <Text style={[theme.text.body, font, styles.flex, { color: colors.text }]}>
+                    {request.user?.displayName ?? t('common.gochaUser')}
                   </Text>
-                  <CtaButton
-                    label="Approve"
-                    fullWidth={false}
-                    compact
+                  <Button
+                    size="small"
+                    label={t('aroundMe.joinRequestApprove')}
                     loading={busyId === `${group.id}:${request.id}`}
                     onPress={() => handleDecide(group, request.id, 'approve')}
                   />
-                  <CtaButton
-                    label="Decline"
-                    fullWidth={false}
-                    compact
+                  <Button
+                    size="small"
+                    variant="secondary"
+                    label={t('aroundMe.joinRequestDecline')}
                     disabled={busyId === `${group.id}:${request.id}`}
                     onPress={() => handleDecide(group, request.id, 'decline')}
                   />
@@ -313,79 +235,14 @@ export function AroundMeScreen() {
         </View>
       ))}
 
-      <View
-        style={[
-          styles.privateNote,
-          {
-            backgroundColor: theme.colors.muted,
-            borderRadius: theme.radii.card,
-            borderColor: theme.colors.border,
-          },
-        ]}>
-        <Ionicons name="lock-closed-outline" size={18} color={theme.colors.primary} />
-        <Text
-          style={{
-            flex: 1,
-            color: theme.colors.cardForeground,
-            fontFamily: theme.typography.sans,
-            fontSize: 13,
-            lineHeight: 18,
-          }}>
-          Private groups are hidden from Around Me. Join only through a direct invitation
-          from the group admin.
-        </Text>
-      </View>
+      <Banner message={t('aroundMe.privateNote')} />
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  content: {
-    padding: 16,
-    paddingBottom: 32,
-    gap: 12,
-  },
-  card: {
-    padding: 14,
-    borderWidth: 1,
-    gap: 10,
-  },
-  cardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  tagsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  tags: {
-    flex: 1,
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  requests: {
-    gap: 8,
-    paddingTop: 4,
-  },
-  requestRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  stateBox: {
-    alignItems: 'center',
-    gap: 8,
-    padding: 24,
-  },
-  privateNote: {
-    flexDirection: 'row',
-    gap: 10,
-    padding: 12,
-    borderWidth: 1,
-    alignItems: 'flex-start',
-  },
+  content: { flexGrow: 1 },
+  card: { borderWidth: StyleSheet.hairlineWidth },
+  row: { flexDirection: 'row', alignItems: 'center' },
+  flex: { flex: 1 },
 });

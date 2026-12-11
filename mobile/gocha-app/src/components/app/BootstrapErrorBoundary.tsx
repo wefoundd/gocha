@@ -1,6 +1,11 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react';
-import { Pressable, Text, View, StyleSheet } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 
+import { EmptyState } from '../ui';
+import { detectLanguage } from '../../i18n/languages';
+import { translate } from '../../i18n/strings';
+import { ThemeProvider, useGochaTheme, type ThemeMode } from '../../theme';
+import { readStoredThemeMode } from '../../theme/themeStore';
 import { isWebClient } from '../../utils/isWebClient';
 
 type Props = {
@@ -11,17 +16,46 @@ type State = {
   error: Error | null;
 };
 
-function BootstrapErrorFallback({ onRetry }: { onRetry: () => void }) {
+// The boundary sits above every provider, so the fallback reads the saved
+// theme and the device language itself, and never lets that read throw.
+function safeThemeMode(): ThemeMode {
+  try {
+    return readStoredThemeMode();
+  } catch {
+    return 'light';
+  }
+}
+
+function safeLanguage(): string {
+  try {
+    return detectLanguage();
+  } catch {
+    return 'en';
+  }
+}
+
+function FallbackBody({ onRetry }: { onRetry: () => void }) {
+  const { theme } = useGochaTheme();
+  const language = safeLanguage();
   return (
-    <View style={styles.screen}>
-      <Text style={styles.title}>Something went wrong</Text>
-      <Text style={styles.message}>
-        Reload to sign in again or restore your session.
-      </Text>
-      <Pressable onPress={onRetry} style={styles.button} accessibilityRole="button">
-        <Text style={styles.buttonLabel}>Reload</Text>
-      </Pressable>
+    <View style={[styles.screen, { backgroundColor: theme.colors.background }]}>
+      <EmptyState
+        icon="alert-circle-outline"
+        title={translate(language, 'bootstrap.title')}
+        message={translate(language, 'bootstrap.message')}
+        actionLabel={translate(language, 'bootstrap.reload')}
+        onAction={onRetry}
+      />
     </View>
+  );
+}
+
+function BootstrapErrorFallback({ onRetry }: { onRetry: () => void }) {
+  // Scoped: shows the saved theme without writing it or repainting the page.
+  return (
+    <ThemeProvider initialMode={safeThemeMode()}>
+      <FallbackBody onRetry={onRetry} />
+    </ThemeProvider>
   );
 }
 
@@ -55,32 +89,5 @@ export class BootstrapErrorBoundary extends Component<Props, State> {
 }
 
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 16,
-    padding: 24,
-    backgroundColor: '#0d0221',
-  },
-  title: {
-    fontSize: 20,
-    textAlign: 'center',
-    color: '#f4f4ff',
-  },
-  message: {
-    textAlign: 'center',
-    maxWidth: 320,
-    color: '#9aa0c3',
-  },
-  button: {
-    backgroundColor: '#1B00D8',
-    borderRadius: 12,
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-  },
-  buttonLabel: {
-    color: '#ffffff',
-    fontSize: 16,
-  },
+  screen: { flex: 1 },
 });

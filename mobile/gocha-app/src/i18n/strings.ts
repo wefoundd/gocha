@@ -1,6 +1,10 @@
 import { DEFAULT_LANGUAGE, type AppLanguageCode } from './languages';
+import { isScreenStringKey, screenString, type ScreenStringKey } from './screenStrings';
 
-export type StringKey =
+/** Every key `t()` accepts: this file's keys plus the screen keys in screenStrings.ts. */
+export type StringKey = CoreStringKey | ScreenStringKey;
+
+type CoreStringKey =
   | 'tabs.chats'
   | 'tabs.catchUp'
   | 'tabs.discover'
@@ -147,7 +151,7 @@ export type StringKey =
   | 'calls.openChat'
   | 'calls.groupCall';
 
-type Dictionary = Record<StringKey, string>;
+type Dictionary = Record<CoreStringKey, string>;
 
 const en: Dictionary = {
   'tabs.chats': 'Chats',
@@ -1111,6 +1115,9 @@ const DICTIONARIES: Partial<Record<AppLanguageCode, Dictionary>> = {
 };
 
 export function translate(language: string, key: StringKey): string {
+  if (isScreenStringKey(key)) {
+    return screenString(language, key);
+  }
   const dict = DICTIONARIES[language as AppLanguageCode] ?? en;
   return dict[key] ?? en[key] ?? key;
 }
