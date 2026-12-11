@@ -34,7 +34,8 @@ import {
 import { GroupPostComposer, type GroupPostKind } from '../../components/chat/GroupPostComposer';
 import { StatusRing } from '../../components/status/StatusRing';
 import { ChatCallButtons } from '../../components/calls/ChatCallButtons';
-import { isCallableChat, useCalls } from '../../calls/CallProvider';
+import { GroupCallBanner } from '../../components/calls/GroupCallBanner';
+import { isCallableChat, useCallActions, useCallsEnabled } from '../../calls/CallProvider';
 import { openStatusViewer } from '../../navigation/rootNavigation';
 import { statusRingTone } from '../../status/statusLogic';
 import type { ActionSheetItem } from '../../components/chat/ActionSheet';
@@ -77,8 +78,10 @@ export function ChatDetailScreen() {
   const messages = useChatMessages(chatId);
   const typingNames = useChatTyping(chatId);
   const realtimeLive = useRealtimeLive();
-  const calls = useCalls();
-  const canCallBack = Boolean(chat && calls.state.enabled && isCallableChat(chat));
+  // Narrow reads: the chat must not re-render on every call update (speaking, mute).
+  const calls = useCallActions();
+  const callsEnabled = useCallsEnabled();
+  const canCallBack = Boolean(chat && callsEnabled && isCallableChat(chat));
   const listRef = useRef<FlatList<ChatMessage>>(null);
   const [draft, setDraft] = useState(() => chatApi.getChatDraft(chatId));
   const draftRef = useRef(draft);
@@ -569,6 +572,8 @@ export function ChatDetailScreen() {
           />
         </View>
       </View>
+
+      <GroupCallBanner chat={chat} />
 
       {searchOpen ? (
         <View style={[styles.searchBar, { backgroundColor: theme.colors.muted }]}>

@@ -32,7 +32,9 @@ export type CallRecord = {
   endReason: string | null;
   initiatorUserId: number;
   isOutgoing: boolean;
+  startedAt: string | null;
   answeredAt: string | null;
+  endedAt: string | null;
   durationSec: number | null;
   myState: CallParticipantState | string | null;
   participants: CallParticipant[];
@@ -145,7 +147,9 @@ export function parseCallRecord(raw: unknown): CallRecord | null {
     endReason: asString(value.endReason),
     initiatorUserId,
     isOutgoing: Boolean(value.isOutgoing),
+    startedAt: asString(value.startedAt),
     answeredAt: asString(value.answeredAt),
+    endedAt: asString(value.endedAt),
     durationSec: asDuration(value.durationSec),
     myState: asString(value.myState),
     participants,

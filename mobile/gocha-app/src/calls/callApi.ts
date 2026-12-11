@@ -28,14 +28,24 @@ export type CallApi = {
   get(callId: number): Promise<CallRecord | null>;
   /** The newest calls this user was rung for or took part in. */
   recent(limit: number): Promise<CallRecord[]>;
+  /** One page of call history, newest first (`GET /api/calls`). */
+  history(cursor: string | null, limit?: number): Promise<CallHistoryPage>;
+  /** The live call in a conversation, if any (`GET /conversations/{id}/calls/active`). */
+  active(conversationId: number): Promise<CallRecord | null>;
 };
+
+export type CallHistoryPage = { calls: CallRecord[]; nextCursor: string | null };
+
+export const CALL_HISTORY_PAGE = 30;
 
 export const CALL_PATHS = {
   start: (conversationId: number) => `/api/conversations/${conversationId}/calls`,
   call: (callId: number) => `/api/calls/${callId}`,
   action: (callId: number, action: 'accept' | 'decline' | 'cancel' | 'leave' | 'token') =>
     `/api/calls/${callId}/${action}`,
-  list: (limit: number) => `/api/calls?limit=${limit}`,
+  list: (limit: number, cursor?: string | null) =>
+    `/api/calls?limit=${limit}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+  active: (conversationId: number) => `/api/conversations/${conversationId}/calls/active`,
 };
 
 /**
@@ -99,6 +109,22 @@ export function createCallApi(request: RequestFn = apiRequest): CallApi {
         ? payload.calls.map(parseCallRecord).filter((call): call is CallRecord => call !== null)
         : [];
     },
+    history: async (cursor, limit = CALL_HISTORY_PAGE) =>
+      parseHistoryPage(await get<unknown>(CALL_PATHS.list(limit, cursor))),
+    active: async (conversationId) => asCall(await get(CALL_PATHS.active(conversationId))),
+  };
+}
+
+/** `{calls, paging: {hasMore, nextCursor}}`; rows that do not parse are dropped. */
+export function parseHistoryPage(payload: unknown): CallHistoryPage {
+  const body = (payload ?? {}) as { calls?: unknown; paging?: { hasMore?: unknown; nextCursor?: unknown } };
+  const calls = Array.isArray(body.calls)
+    ? body.calls.map(parseCallRecord).filter((call): call is CallRecord => call !== null)
+    : [];
+  const next = body.paging?.nextCursor;
+  return {
+    calls,
+    nextCursor: body.paging?.hasMore === true && typeof next === 'string' && next !== '' ? next : null,
   };
 }
 

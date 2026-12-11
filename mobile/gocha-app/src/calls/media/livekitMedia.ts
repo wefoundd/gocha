@@ -7,6 +7,7 @@ import {
   type CallVideoRef,
   type MediaConnectOptions,
   type MediaDisconnectReason,
+  type RemoteMedia,
 } from './types';
 import type { CallE2ee, CallKind } from '../types';
 
@@ -18,6 +19,10 @@ import type { CallE2ee, CallKind } from '../types';
  */
 
 type LiveKitModule = typeof LiveKit;
+
+/** Group calls: how long a weak connection lasts before incoming video stops, and how long good before it returns. */
+export const AUDIO_ONLY_AFTER_MS = 4_000;
+export const VIDEO_BACK_AFTER_MS = 15_000;
 
 export type PlatformHooks = {
   supportsSpeaker: boolean;
@@ -82,27 +87,100 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
           handle: { participant, publication, track: publication.track },
         };
       };
+      const userIdOf = (identity: string): number | null => {
+        const id = /^\d+$/.test(identity) ? Number(identity) : NaN;
+        return Number.isSafeInteger(id) && id > 0 ? id : null;
+      };
       const emitVideo = () => {
         if (closed) return;
+        const remotes: RemoteMedia[] = [];
         let remote: CallVideoRef | null = null;
         for (const participant of room.remoteParticipants.values()) {
-          remote = cameraRef(participant, false);
-          if (remote) break;
+          const video = cameraRef(participant, false);
+          remote ??= video;
+          remotes.push({
+            userId: userIdOf(participant.identity),
+            micOn: participant.isMicrophoneEnabled,
+            speaking: participant.isSpeaking,
+            video,
+          });
         }
-        emit({ type: 'video', local: cameraRef(room.localParticipant, true), remote });
+        // Loudest first, so the audio layout and the first grid page show who is talking.
+        const order = new Map(room.activeSpeakers.map((speaker, index) => [userIdOf(speaker.identity), index]));
+        const rank = (entry: RemoteMedia) => order.get(entry.userId) ?? Number.MAX_SAFE_INTEGER;
+        remotes.sort((a, b) => rank(a) - rank(b));
+        emit({ type: 'video', local: cameraRef(room.localParticipant, true), remote, remotes });
+      };
+
+      /*
+       * Group calls on a weak connection: stop receiving video (unsubscribe), keep audio.
+       * LiveKit's adaptive stream and dynacast already lower and pause layers; this is the
+       * last step. Poor for AUDIO_ONLY_AFTER_MS turns it on; good for VIDEO_BACK_AFTER_MS
+       * turns it off again.
+       */
+      let audioOnly = false;
+      let qualityTimer: ReturnType<typeof setTimeout> | null = null;
+      const stopQualityTimer = () => {
+        if (qualityTimer) clearTimeout(qualityTimer);
+        qualityTimer = null;
+      };
+      const setRemoteVideo = (publication: LiveKit.RemoteTrackPublication) => {
+        if (publication.kind === lk.Track.Kind.Video && publication.isDesired === audioOnly) {
+          publication.setSubscribed(!audioOnly);
+        }
+      };
+      const applyAudioOnly = (on: boolean) => {
+        if (closed || audioOnly === on) return;
+        audioOnly = on;
+        room.remoteParticipants.forEach((participant) => participant.trackPublications.forEach(setRemoteVideo));
+        emit({ type: 'audioOnly', on });
+      };
+      // Only this client's own quality decides; the timer restarts only when it flips.
+      let pendingPoor: boolean | null = null;
+      const localPoor = () =>
+        [lk.ConnectionQuality.Poor, lk.ConnectionQuality.Lost].includes(room.localParticipant.connectionQuality);
+      const watchLocalQuality = () => {
+        if (!options.group || closed) return;
+        const poor = localPoor();
+        if (poor === audioOnly) {
+          stopQualityTimer();
+          pendingPoor = null;
+          return;
+        }
+        if (qualityTimer && pendingPoor === poor) return;
+        stopQualityTimer();
+        pendingPoor = poor;
+        qualityTimer = setTimeout(
+          () => {
+            qualityTimer = null;
+            pendingPoor = null;
+            applyAudioOnly(poor);
+          },
+          poor ? AUDIO_ONLY_AFTER_MS : VIDEO_BACK_AFTER_MS,
+        );
       };
       const emitQuality = () => {
         if (closed) return;
         const bad = [lk.ConnectionQuality.Poor, lk.ConnectionQuality.Lost];
-        const participants: LiveKit.Participant[] = [room.localParticipant, ...room.remoteParticipants.values()];
+        // Group: "Poor connection" is about this client only; anyone else's weak link is not news here.
+        const participants: LiveKit.Participant[] = options.group
+          ? [room.localParticipant]
+          : [room.localParticipant, ...room.remoteParticipants.values()];
         emit({ type: 'quality', poor: participants.some((p) => bad.includes(p.connectionQuality)) });
+        watchLocalQuality();
       };
 
       room
-        .on(lk.RoomEvent.TrackSubscribed, (track) => {
+        .on(lk.RoomEvent.TrackSubscribed, (track, publication) => {
           if (track.kind === lk.Track.Kind.Audio) hooks.onRemoteAudio?.(track, true);
+          if (audioOnly) setRemoteVideo(publication);
           emitVideo();
         })
+        .on(lk.RoomEvent.TrackPublished, (publication) => {
+          if (audioOnly) setRemoteVideo(publication);
+        })
+        .on(lk.RoomEvent.ParticipantConnected, emitVideo)
+        .on(lk.RoomEvent.ActiveSpeakersChanged, emitVideo)
         .on(lk.RoomEvent.TrackUnsubscribed, (track) => {
           if (track.kind === lk.Track.Kind.Audio) hooks.onRemoteAudio?.(track, false);
           emitVideo();
@@ -118,6 +196,7 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
         .on(lk.RoomEvent.Disconnected, (reason) => {
           if (closed) return;
           closed = true;
+          stopQualityTimer();
           void hooks.afterDisconnect().catch(() => undefined);
           emit({ type: 'disconnected', reason: mapDisconnect(lk, reason) });
         });
@@ -127,6 +206,7 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
         await room.connect(options.url, options.token);
       } catch (error) {
         closed = true;
+        stopQualityTimer();
         await hooks.afterDisconnect().catch(() => undefined);
         throw error;
       }
@@ -187,6 +267,7 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
             return;
           }
           closed = true;
+          stopQualityTimer();
           room.removeAllListeners();
           room.remoteParticipants.forEach((participant) =>
             participant.trackPublications.forEach((publication) => {

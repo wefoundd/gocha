@@ -307,6 +307,16 @@ class CallService
                 throw $this->alreadyInCall($userId);
             }
 
+            // The group cap counts who is in the call now, so late joiners (rejoins, members
+            // added after the start) cannot pass it. The room has the same cap at the provider.
+            if ($conversation->isGroup()
+                && CallParticipant::query()
+                    ->where('call_id', $call->id)
+                    ->where('state', CallParticipantState::ACCEPTED)
+                    ->count() >= self::maxGroupParticipants()) {
+                throw new CallException('CALL_GROUP_TOO_LARGE', 'This call is full.', 422, $this->ids($call));
+            }
+
             // A member who was added to the group after the call started.
             $row ??= CallParticipant::query()->create([
                 'call_id' => $call->id,

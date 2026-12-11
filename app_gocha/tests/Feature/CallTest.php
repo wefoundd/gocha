@@ -626,6 +626,35 @@ class CallTest extends TestCase
         $this->asUser($alice)->getJson("/api/conversations/{$conversationId}/calls/active")->assertOk()->assertJsonPath('call', null);
     }
 
+    public function test_a_full_group_call_refuses_one_more_joiner(): void
+    {
+        config(['gocha.calls.max_group_participants' => 2]);
+        [$alice, $bob, , $conversationId] = $this->groupChat();
+        $dave = User::factory()->create(['name' => 'Dave Late']);
+        ConversationParticipant::query()->create(['conversation_id' => $conversationId, 'user_id' => $dave->id]);
+
+        // Three members: the start already passes the cap.
+        $this->startCall($alice, $conversationId)->assertStatus(422)->assertJsonPath('code', 'CALL_GROUP_TOO_LARGE');
+
+        ConversationParticipant::query()->where('conversation_id', $conversationId)->where('user_id', $dave->id)->delete();
+        config(['gocha.calls.max_group_participants' => 3]);
+        $callId = (int) $this->startCall($alice, $conversationId)->json('call.id');
+        $this->callAction($bob, $callId, 'accept', 'device-bob-phone')->assertOk();
+
+        // Dave joins the group after the start; the call is not full yet.
+        ConversationParticipant::query()->create(['conversation_id' => $conversationId, 'user_id' => $dave->id]);
+        config(['gocha.calls.max_group_participants' => 2]);
+        $this->callAction($dave, $callId, 'accept', 'device-dave-01')
+            ->assertStatus(422)
+            ->assertJsonPath('code', 'CALL_GROUP_TOO_LARGE')
+            ->assertJsonPath('callId', $callId);
+        $this->assertNull($this->participantOf($callId, $dave)?->active_user_id);
+
+        // Someone leaves: there is room again.
+        $this->callAction($bob, $callId, 'leave')->assertOk();
+        $this->callAction($dave, $callId, 'accept', 'device-dave-01')->assertOk()->assertJsonPath('call.myState', 'accepted');
+    }
+
     public function test_group_members_who_do_not_answer_stop_ringing_while_the_call_goes_on(): void
     {
         [$alice, $bob, $carol, $conversationId] = $this->groupChat();

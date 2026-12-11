@@ -24,6 +24,15 @@ export type MediaDisconnectReason =
   /** Network or server trouble: may come back with a new token. */
   | 'lost';
 
+/** One other person in the room, as the media layer sees them. */
+export type RemoteMedia = {
+  /** The user id from the LiveKit identity (the server uses the user id), or null. */
+  userId: number | null;
+  micOn: boolean;
+  speaking: boolean;
+  video: CallVideoRef | null;
+};
+
 export type MediaEvent =
   | { type: 'reconnecting' }
   | { type: 'reconnected' }
@@ -31,7 +40,10 @@ export type MediaEvent =
   | { type: 'quality'; poor: boolean }
   /** The microphone could not be turned on (refused or missing). */
   | { type: 'micFailed' }
-  | { type: 'video'; local: CallVideoRef | null; remote: CallVideoRef | null };
+  /** Who is in the room and their video; `remotes` is everyone else, loudest speaker first. */
+  | { type: 'video'; local: CallVideoRef | null; remote: CallVideoRef | null; remotes: RemoteMedia[] }
+  /** Group calls: incoming video was paused (true) or resumed for a weak connection. */
+  | { type: 'audioOnly'; on: boolean };
 
 export type MediaConnectOptions = {
   url: string;
@@ -42,6 +54,8 @@ export type MediaConnectOptions = {
   microphone: boolean;
   camera: boolean;
   speaker: boolean;
+  /** Group call: weak connections fall back to audio only. */
+  group?: boolean;
   onEvent: (event: MediaEvent) => void;
 };
 

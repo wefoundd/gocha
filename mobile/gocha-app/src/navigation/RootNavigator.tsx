@@ -2,6 +2,7 @@ import { Platform } from 'react-native';
 import { getFocusedRouteNameFromRoute } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 
+import { useCallsEnabled } from '../calls/CallProvider';
 import { CatchUpScreen } from '../screens/catchup/CatchUpScreen';
 import { CallsScreen } from '../screens/calls/CallsScreen';
 import { SettingsStackNavigator } from './SettingsStackNavigator';
@@ -48,6 +49,7 @@ function chatsTabBarStyle(route: { name: string; key: string; params?: object })
 }
 
 export function RootNavigator() {
+  const callsEnabled = useCallsEnabled();
   return (
     <Tab.Navigator
       tabBar={(props) => <MainTabBar {...props} />}
@@ -67,8 +69,8 @@ export function RootNavigator() {
           tabBarStyle: discoverTabBarStyle(route),
         })}
       />
-      {/* Calls is still a placeholder; keep it off the store builds. */}
-      {Platform.OS === 'web' ? <Tab.Screen name="CallsTab" component={CallsScreen} /> : null}
+      {/* Calls off (production today): the web keeps its placeholder, native has no tab. Calls on: history everywhere. */}
+      {Platform.OS === 'web' || callsEnabled ? <Tab.Screen name="CallsTab" component={CallsScreen} /> : null}
       <Tab.Screen name="SettingsTab" component={SettingsStackNavigator} />
     </Tab.Navigator>
   );

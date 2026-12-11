@@ -9,9 +9,17 @@ import {
   type CallSession,
   type CallStoreState,
 } from './callState';
-import { E2eeUnsupportedError, type CallMedia, type CallMediaSession, type CallVideoRef, type MediaEvent } from './media/types';
+import {
+  E2eeUnsupportedError,
+  type CallMedia,
+  type CallMediaSession,
+  type CallVideoRef,
+  type MediaEvent,
+  type RemoteMedia,
+} from './media/types';
 import type { Ringer } from './ringer';
 import {
+  isLiveState,
   parseCallEvent,
   type CallEvent,
   type CallJoin,
@@ -38,6 +46,8 @@ export type CallEngineDeps = {
   isSocketLive: () => boolean;
   /** Chat name for the conversation, when the chat list has it. */
   peerNameFor?: (conversationId: number) => string | null;
+  /** Whether the conversation is a group, when the chat list knows it. */
+  isGroupChat?: (conversationId: number) => boolean;
   now?: () => number;
   /** Whether the app starts in front (`AppState.currentState === 'active'`). Default true. */
   foreground?: boolean;
@@ -47,14 +57,26 @@ export type CallSnapshot = CallStoreState & {
   /** `calls.enabled` from /api/meta; false hides every call button. */
   enabled: boolean;
   video: { local: CallVideoRef | null; remote: CallVideoRef | null };
+  /** Everyone else in the room (group layouts), loudest first. */
+  remotes: RemoteMedia[];
+  /** Group call on a weak connection: incoming video is paused. */
+  audioOnly: boolean;
+  /** The live call in the open group chat, for its banner. */
+  chatCall: ChatCallState | null;
   supportsSpeaker: boolean;
 };
+
+export type ChatCallState = { conversationId: number; call: CallRecord | null };
 
 /** Session poll while the socket is not live, and the slow safety net while it is. */
 export const POLL_RINGING_MS = 2_000;
 export const POLL_LIVE_SOCKET_MS = 15_000;
 /** Looking for an incoming call while there is no socket to announce one. */
 export const POLL_INCOMING_MS = 5_000;
+/** The open group chat's banner while there is no socket to announce a call there. */
+export const POLL_CHAT_CALL_MS = 5_000;
+/** Coalesces bursts of `call.*` events into one read. */
+const REFRESH_DEBOUNCE_MS = 300;
 /** How long the ended screen stays before it closes itself. */
 export const ENDED_VISIBLE_MS = 1_800;
 /** Token refresh attempts after the room was lost (the server grace is 15 s). */
@@ -70,6 +92,12 @@ export class CallEngine {
   private snapshot: CallSnapshot;
   private enabled = false;
   private video: CallSnapshot['video'] = { local: null, remote: null };
+  private remotes: RemoteMedia[] = [];
+  private audioOnly = false;
+  private chatCall: ChatCallState | null = null;
+  private chatTimer: ReturnType<typeof setTimeout> | null = null;
+  private chatRequest = 0;
+  private refreshTimer: ReturnType<typeof setTimeout> | null = null;
   private supportsSpeaker = false;
   private listeners = new Set<() => void>();
   private keySeq = 0;
@@ -101,7 +129,15 @@ export class CallEngine {
   };
 
   private buildSnapshot(): CallSnapshot {
-    return { ...this.state, enabled: this.enabled, video: this.video, supportsSpeaker: this.supportsSpeaker };
+    return {
+      ...this.state,
+      enabled: this.enabled,
+      video: this.video,
+      remotes: this.remotes,
+      audioOnly: this.audioOnly,
+      chatCall: this.chatCall,
+      supportsSpeaker: this.supportsSpeaker,
+    };
   }
 
   private notify(): void {
@@ -147,6 +183,10 @@ export class CallEngine {
     }
     if (before?.key !== after?.key || before?.callId !== after?.callId || before?.phase !== after?.phase) {
       this.schedulePoll();
+      const conversationId = after?.conversationId ?? before?.conversationId;
+      if (conversationId !== undefined && conversationId === this.chatCall?.conversationId) {
+        this.refreshChatCall(REFRESH_DEBOUNCE_MS);
+      }
     }
     this.updateRingCap(after);
   }
@@ -189,17 +229,23 @@ export class CallEngine {
     this.enabled = enabled;
     this.notify();
     this.schedulePoll();
+    if (enabled) this.refreshChatCall(0);
+    else this.scheduleChatPoll();
   }
 
   setForeground(foreground: boolean): void {
     this.foreground = foreground;
     if (foreground) this.pollNow();
     else this.schedulePoll();
+    if (foreground) this.refreshChatCall(0);
+    else this.scheduleChatPoll();
   }
 
   /** The socket went live or down. */
   socketChanged(): void {
     this.schedulePoll();
+    // Catch up once on what the socket may have missed, then poll only while it is down.
+    this.refreshChatCall(0);
   }
 
   handleSocketEvent(name: string, payload: unknown): void {
@@ -212,6 +258,14 @@ export class CallEngine {
       }
     }
     this.dispatch({ type: 'event', event, viewer: this.viewer, nowMs: this.now() });
+    const session = this.state.session;
+    if (session?.isGroup && session.callId === event.callId && isSessionLive(session)) {
+      // Events carry ids only: read the call again for names and states (participant list).
+      this.refreshSession();
+    }
+    if (event.conversationId === this.chatCall?.conversationId) {
+      this.refreshChatCall(REFRESH_DEBOUNCE_MS);
+    }
   }
 
   dismissNotice(): void {
@@ -220,10 +274,10 @@ export class CallEngine {
 
   // ---- actions ------------------------------------------------------------
 
-  async start(conversationId: number, kind: CallKind, peerName: string | null): Promise<void> {
+  async start(conversationId: number, kind: CallKind, peerName: string | null, isGroup = false): Promise<void> {
     if (!this.enabled || isSessionLive(this.state.session)) return;
     const key = ++this.keySeq;
-    this.dispatch({ type: 'startRequested', key, conversationId, kind, peerName });
+    this.dispatch({ type: 'startRequested', key, conversationId, kind, peerName, isGroup });
 
     const media = await this.prepareMedia(kind);
     if (!this.current(key)) return;
@@ -260,6 +314,25 @@ export class CallEngine {
     await this.acceptCall(session.key, session.callId, session.kind);
   }
 
+  /** Join a group call that is already going on (the chat banner). */
+  async join(call: CallRecord, peerName: string | null): Promise<void> {
+    const session = this.state.session;
+    if (isSessionLive(session)) {
+      // In another call here: offer to leave it, as a start would.
+      if (session.callId !== call.id) {
+        this.dispatch({
+          type: 'notice',
+          notice: { kind: 'alreadyInCall', callId: session.callId, conversationId: session.conversationId },
+        });
+      }
+      return;
+    }
+    if (!this.enabled || !isLiveState(call.state)) return;
+    const key = ++this.keySeq;
+    this.dispatch({ type: 'joinRequested', key, call, peerName });
+    if (this.current(key)) await this.acceptCall(key, call.id, call.kind);
+  }
+
   decline(): void {
     const session = this.state.session;
     if (!session || session.direction !== 'incoming' || session.phase !== 'ringing' || session.callId === null) {
@@ -280,7 +353,9 @@ export class CallEngine {
     }
     const callId = session.callId;
     const ringingOut = session.direction === 'outgoing' && session.serverState !== 'active';
-    this.dispatch({ type: 'end', outcome });
+    // Leaving a group call ends it only for this user; the others carry on.
+    const left = outcome === 'ended' && session.isGroup && !ringingOut;
+    this.dispatch({ type: 'end', outcome: left ? 'left' : outcome });
     if (callId === null) {
       // `start` is still out; it cancels the call when it returns.
       return;
@@ -343,8 +418,12 @@ export class CallEngine {
     this.clearRingCap();
     if (this.pollTimer) clearTimeout(this.pollTimer);
     if (this.clearTimer) clearTimeout(this.clearTimer);
+    if (this.chatTimer) clearTimeout(this.chatTimer);
+    if (this.refreshTimer) clearTimeout(this.refreshTimer);
     this.pollTimer = null;
     this.clearTimer = null;
+    this.chatTimer = null;
+    this.refreshTimer = null;
     this.listeners.clear();
   }
 
@@ -408,6 +487,8 @@ export class CallEngine {
         return 'ended';
       case 'USER_BLOCKED':
         return 'blocked';
+      case 'CALL_GROUP_TOO_LARGE':
+        return 'tooLarge';
       case 'CALLS_DISABLED':
         this.setEnabled(false);
         return 'unavailable';
@@ -508,8 +589,10 @@ export class CallEngine {
         kind: session.kind,
         e2ee: join.e2ee,
         microphone: this.permissions.microphone && !controls.muted,
-        camera: this.permissions.camera && controls.cameraOn,
+        // Never a camera in a voice call (e.g. a video tap that was adopted into a voice call).
+        camera: session.kind === 'video' && this.permissions.camera && controls.cameraOn,
         speaker: controls.speakerOn,
+        group: session.isGroup,
         onEvent: (event) => this.onMediaEvent(key, event),
       });
     } catch (error) {
@@ -548,9 +631,21 @@ export class CallEngine {
       case 'quality':
         this.dispatch({ type: 'quality', quality: event.poor ? 'poor' : 'good' });
         return;
-      case 'video':
+      case 'video': {
+        if (!this.current(key)) return;
+        // Speaking and mute changes arrive often: only a real change re-renders the call screen.
+        const sameVideo =
+          sameRef(this.video.local, event.local) && sameRef(this.video.remote, event.remote);
+        const sameRoster = sameRemotes(this.remotes, event.remotes);
+        if (sameVideo && sameRoster) return;
+        if (!sameVideo) this.video = { local: event.local, remote: event.remote };
+        if (!sameRoster) this.remotes = event.remotes;
+        this.notify();
+        return;
+      }
+      case 'audioOnly':
         if (this.current(key)) {
-          this.video = { local: event.local, remote: event.remote };
+          this.audioOnly = event.on;
           this.notify();
         }
         return;
@@ -559,6 +654,8 @@ export class CallEngine {
         this.media = null;
         this.mediaKey = null;
         this.video = { local: null, remote: null };
+        this.remotes = [];
+        this.audioOnly = false;
         if (!this.current(key)) return;
         if (event.reason === 'duplicate') {
           // The same account joined from another device; that device has the call now.
@@ -628,6 +725,8 @@ export class CallEngine {
     if (this.video.local || this.video.remote) {
       this.video = { local: null, remote: null };
     }
+    this.remotes = [];
+    this.audioOnly = false;
     if (media) void media.disconnect().catch(() => undefined);
   }
 
@@ -686,6 +785,7 @@ export class CallEngine {
             key,
             call: newest,
             peerName: this.deps.peerNameFor?.(newest.conversationId) ?? this.peerFromRecord(newest),
+            isGroup: this.deps.isGroupChat?.(newest.conversationId),
           });
           if (this.current(key)) this.warmMedia();
         }
@@ -727,11 +827,126 @@ export class CallEngine {
     if (this.disposed || isSessionLive(this.state.session) || !this.enabled) return;
     const key = ++this.keySeq;
     const knownName = this.deps.peerNameFor?.(event.conversationId) ?? null;
+    const isGroup = this.deps.isGroupChat?.(event.conversationId);
     if (call) {
-      this.dispatch({ type: 'incomingRecord', key, call, peerName: knownName ?? this.peerFromRecord(call) });
+      this.dispatch({ type: 'incomingRecord', key, call, peerName: knownName ?? this.peerFromRecord(call), isGroup });
     } else {
-      this.dispatch({ type: 'incoming', key, event, peerName: knownName });
+      this.dispatch({ type: 'incoming', key, event, peerName: knownName, isGroup });
     }
     if (this.current(key)) this.warmMedia();
   }
+
+  // ---- group calls: the session's participant list and the chat banner ---
+
+  /** Reads the current call again (debounced): names and states for the participant list. */
+  private refreshSession(): void {
+    if (this.refreshTimer || this.disposed) return;
+    this.refreshTimer = setTimeout(() => {
+      this.refreshTimer = null;
+      const callId = this.state.session?.callId;
+      if (!isSessionLive(this.state.session) || callId == null) return;
+      void this.deps.api
+        .get(callId)
+        .then((call) => {
+          if (call) this.applyRecord(call);
+        })
+        .catch(() => undefined);
+    }, REFRESH_DEBOUNCE_MS);
+  }
+
+  /**
+   * The open group chat shows "Call in progress · Join". Read once when it opens,
+   * on `call.*` events for it, and every POLL_CHAT_CALL_MS only while calls are on,
+   * the socket is down and the app is in front. Returns the stop function.
+   * An arrow property, so React effects can depend on it (stable per engine).
+   */
+  watchChat = (conversationId: number): (() => void) => {
+    if (this.disposed) return () => undefined;
+    this.chatCall = { conversationId, call: null };
+    this.chatRequest += 1;
+    this.notify();
+    this.refreshChatCall(0);
+    return () => {
+      if (this.chatCall?.conversationId !== conversationId) return;
+      this.chatCall = null;
+      this.chatRequest += 1;
+      if (this.chatTimer) clearTimeout(this.chatTimer);
+      this.chatTimer = null;
+      this.notify();
+    };
+  };
+
+  /** This device is in (or ringing for) a call in the watched chat: the session already says it all. */
+  private inWatchedChat(): boolean {
+    const session = this.state.session;
+    return isSessionLive(session) && session.conversationId === this.chatCall?.conversationId;
+  }
+
+  private refreshChatCall(delayMs: number): void {
+    if (this.chatTimer) clearTimeout(this.chatTimer);
+    this.chatTimer = null;
+    // Read again once the session ends (afterChange calls this then).
+    if (this.disposed || !this.chatCall || !this.enabled || this.inWatchedChat()) return;
+    this.chatTimer = setTimeout(() => {
+      this.chatTimer = null;
+      void this.readChatCall();
+    }, delayMs);
+  }
+
+  private scheduleChatPoll(): void {
+    if (this.chatTimer) clearTimeout(this.chatTimer);
+    this.chatTimer = null;
+    if (this.disposed || !this.chatCall || !this.enabled || this.deps.isSocketLive() || !this.foreground) return;
+    if (this.inWatchedChat()) return;
+    this.chatTimer = setTimeout(() => {
+      this.chatTimer = null;
+      void this.readChatCall();
+    }, POLL_CHAT_CALL_MS);
+  }
+
+  private async readChatCall(): Promise<void> {
+    const watched = this.chatCall;
+    if (!watched || !this.enabled || this.disposed) return;
+    const request = ++this.chatRequest;
+    let call: CallRecord | null | undefined;
+    try {
+      call = await this.deps.api.active(watched.conversationId);
+    } catch (error) {
+      const known = readCallError(error);
+      if (known?.code === 'CALLS_DISABLED') this.setEnabled(false);
+      // No longer a member (403) or the chat is gone (404): no banner.
+      else if (known?.status === 403 || known?.status === 404) call = null;
+    }
+    // Dropped: the chat closed, another one opened, or a newer read started.
+    if (this.disposed || request !== this.chatRequest || this.chatCall?.conversationId !== watched.conversationId) {
+      return;
+    }
+    if (call !== undefined) {
+      const live = call !== null && isLiveState(call.state) ? call : null;
+      this.chatCall = { conversationId: watched.conversationId, call: live };
+      this.notify();
+    }
+    this.scheduleChatPoll();
+  }
+}
+
+function sameRef(a: CallVideoRef | null, b: CallVideoRef | null): boolean {
+  // The handle object is rebuilt on every event; the track inside it is what a view attaches.
+  const track = (ref: CallVideoRef) => (ref.handle as { track?: unknown } | null)?.track;
+  return a === b || (a !== null && b !== null && a.id === b.id && track(a) === track(b));
+}
+
+function sameRemotes(a: RemoteMedia[], b: RemoteMedia[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((row, i) => {
+      const other = b[i];
+      return (
+        row.userId === other.userId &&
+        row.micOn === other.micOn &&
+        row.speaking === other.speaking &&
+        sameRef(row.video, other.video)
+      );
+    })
+  );
 }
