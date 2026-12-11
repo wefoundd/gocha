@@ -325,6 +325,9 @@ class CallService
                         'accepted_device' => $device,
                         'joined_at' => now(),
                         'left_at' => null,
+                        // A new visit: an old session or drop marker must not end it.
+                        'provider_session_id' => null,
+                        'provider_left_at' => null,
                     ]);
             } catch (UniqueConstraintViolationException) {
                 throw $this->alreadyInCall($userId);
@@ -723,6 +726,10 @@ class CallService
                 if ($event->participantSid === null || $row->provider_session_id === $event->participantSid) {
                     return false;
                 }
+                // A late join from an earlier visit must not replace this visit's session.
+                if ($event->occurredAt !== null && $row->joined_at !== null && $event->occurredAt->lt($row->joined_at->copy()->subSeconds(2))) {
+                    return false;
+                }
                 $row->forceFill(['provider_session_id' => $event->participantSid, 'provider_left_at' => null])->save();
 
                 return true;
@@ -828,7 +835,13 @@ class CallService
         $changed = CallParticipant::query()
             ->whereKey($row->id)
             ->where('state', CallParticipantState::ACCEPTED)
-            ->update(['state' => CallParticipantState::LEFT, 'active_user_id' => null, 'left_at' => now()]);
+            ->update([
+                'state' => CallParticipantState::LEFT,
+                'active_user_id' => null,
+                'left_at' => now(),
+                'provider_session_id' => null,
+                'provider_left_at' => null,
+            ]);
         if ($changed !== 1) {
             return $call;
         }
@@ -841,6 +854,9 @@ class CallService
 
         if ($isGroup && $othersInCall) {
             $this->realtime->participant($call, $userId, CallParticipantState::LEFT);
+            // The call goes on: take the leaver out of the media too. Never blocks the leave.
+            $room = (string) $call->room_name;
+            DB::afterCommit(fn () => $this->media->removeParticipant($room, (string) $userId));
 
             return $call;
         }

@@ -163,6 +163,34 @@ class CallWebhookTest extends TestCase
         $this->assertSame('active', $this->callState($call->id));
     }
 
+    public function test_rejoining_a_group_call_after_a_drop_is_not_undone_by_the_old_drop(): void
+    {
+        [$alice, $bob, $carol, $conversationId] = $this->groupChat();
+        $this->travelTo(now()->startOfSecond());
+        $call = Call::query()->findOrFail($this->startCall($alice, $conversationId)->json('call.id'));
+        $this->callAction($bob, $call->id, 'accept', 'device-bob-phone')->assertOk();
+        $this->callAction($carol, $call->id, 'accept', 'device-carol-phone')->assertOk();
+
+        // Bob's connection drops and the grace runs out: he leaves, the call goes on.
+        $this->participantEvent('participant_joined', $call, $bob, 'PA_bob_1');
+        $this->participantEvent('participant_left', $call, $bob, 'PA_bob_1')->assertJsonPath('changed', true);
+        $this->travel(16)->seconds();
+        $this->artisan('gocha:calls-sweep')->expectsOutput('calls_ring_expired=0 calls_stale_closed=0 calls_dropped_left=1');
+        $this->assertSame('left', $this->participantOf($call->id, $bob)?->state);
+
+        // He joins again; the next sweep, before his new join arrives, keeps him in.
+        $this->callAction($bob, $call->id, 'accept', 'device-bob-phone')->assertOk();
+        $this->travel(2)->seconds();
+        $this->artisan('gocha:calls-sweep')->expectsOutput('calls_ring_expired=0 calls_stale_closed=0 calls_dropped_left=0');
+        $this->assertSame('accepted', $this->participantOf($call->id, $bob)?->state);
+
+        // A late join from his first visit does not replace the new session.
+        $this->participantEvent('participant_joined', $call, $bob, 'PA_bob_2')->assertJsonPath('changed', true);
+        $stale = $this->body('participant_joined', $call, ['participant' => ['identity' => (string) $bob->id, 'sid' => 'PA_bob_1'], 'createdAt' => now()->subMinute()->getTimestamp()]);
+        $this->webhook($stale, $this->sign($stale))->assertOk()->assertJsonPath('changed', false);
+        $this->assertSame('PA_bob_2', $this->participantOf($call->id, $bob)?->provider_session_id);
+    }
+
     public function test_a_late_leave_from_the_ringing_phase_does_not_end_the_answered_call(): void
     {
         [$alice, $bob, $conversationId] = $this->directChat();
