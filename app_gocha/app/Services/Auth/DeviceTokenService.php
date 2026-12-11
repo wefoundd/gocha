@@ -68,7 +68,8 @@ class DeviceTokenService
             return null;
         }
 
-        return $accessToken->tokenable instanceof User ? $accessToken : null;
+        // A disabled user's tokens are deleted when they are disabled (3-17); this is the second check.
+        return $accessToken->tokenable instanceof User && ! $accessToken->tokenable->isDisabled() ? $accessToken : null;
     }
 
     /**

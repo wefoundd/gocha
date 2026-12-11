@@ -19,3 +19,10 @@ test('drafts tab hides live and pending rows', () => {
   );
   expect(rows.map((row) => row.status)).toEqual(['draft']);
 });
+
+test('a suspended listing stays under live so its open orders can be worked', () => {
+  expect(pickListingsTab([{ status: 'draft' }, { status: 'suspended' }])).toBe('live');
+  const rows = listingsForTab([{ status: 'suspended' }, { status: 'draft' }], 'live');
+  expect(rows.map((row) => row.status)).toEqual(['suspended']);
+  expect(listingsForTab([{ status: 'suspended' }], 'drafts')).toEqual([]);
+});

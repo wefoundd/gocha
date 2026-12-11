@@ -26,6 +26,9 @@ class AdminRolesTest extends TestCase
         P::ORDERS_VIEW,
         P::PAYOUTS_VIEW,
         P::AUDIT_VIEW,
+        P::USERS_DISABLE,
+        P::ADMINS_VIEW,
+        P::ADMINS_MANAGE,
     ];
 
     protected function setUp(): void
@@ -49,7 +52,7 @@ class AdminRolesTest extends TestCase
         }
 
         $this->assertEqualsCanonicalizing(
-            [P::DASHBOARD_VIEW, P::ACCOUNT_SELF, P::REPORTS_VIEW, P::REPORTS_HANDLE, P::USERS_VIEW, P::USERS_HANDLE],
+            [P::DASHBOARD_VIEW, P::ACCOUNT_SELF, P::REPORTS_VIEW, P::REPORTS_HANDLE, P::USERS_VIEW],
             P::forRole('support'),
         );
 
@@ -73,7 +76,7 @@ class AdminRolesTest extends TestCase
         foreach (self::ADMIN_ONLY as $permission) {
             $this->adminPost('/admin/_test/'.$permission)->assertForbidden()->assertDontSee('done:');
         }
-        foreach ([P::REPORTS_VIEW, P::REPORTS_HANDLE, P::USERS_VIEW, P::USERS_HANDLE] as $permission) {
+        foreach ([P::REPORTS_VIEW, P::REPORTS_HANDLE, P::USERS_VIEW] as $permission) {
             $this->adminPost('/admin/_test/'.$permission)->assertOk()->assertSee('done:'.$permission);
         }
 

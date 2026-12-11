@@ -12,6 +12,7 @@ use App\Support\CatalogCurrency;
 use App\Support\OrderStatus;
 use App\Support\PlatformFee;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\Support\ActsAsAdmin;
 use Tests\Support\CommerceFixtures;
 use Tests\Support\PaymentFixtures;
 use Tests\TestCase;
@@ -23,6 +24,7 @@ use Tests\TestCase;
  */
 class PaymentFeeTest extends TestCase
 {
+    use ActsAsAdmin;
     use CommerceFixtures;
     use PaymentFixtures;
     use RefreshDatabase;
@@ -214,7 +216,6 @@ class PaymentFeeTest extends TestCase
         $this->enablePayments();
         $account = $this->connect($this->shop);
         $pizza = $this->product($this->shop);   // 12.50
-        $admin = User::factory()->create(['is_admin' => true]);
         $place = fn (int $quantity = 1) => Order::query()->findOrFail(
             $this->placeOrder($this->customer, $this->shop, [['itemId' => $pizza->id, 'quantity' => $quantity]])->assertCreated()->json('order.id'),
         );
@@ -223,22 +224,34 @@ class PaymentFeeTest extends TestCase
         $first = $place();
         $this->assertSame([100, 13, true, $account->stripe_account_id], [$first->fee_bps, $first->fee_minor, $first->fee_refundable, $first->stripe_account_id]);
 
-        // Only an admin changes it, within 0 to 10%.
-        $this->actingAs($this->owner)->putJson('/api/admin/payments/fee', ['feeBps' => 250])->assertForbidden();
-        $this->actingAs($admin)->putJson('/api/admin/payments/fee', ['feeBps' => 1001])->assertStatus(422);
-        $this->actingAs($admin)->putJson('/api/admin/payments/fee', ['feeBps' => -1])->assertStatus(422);
-        $this->actingAs($admin)->putJson('/api/admin/payments/fee', [])->assertStatus(422);
+        // The app has no fee route (3-17 review): not for an API admin, not for anyone.
+        $apiAdmin = User::factory()->create(['is_admin' => true]);
+        $this->actingAs($apiAdmin)->putJson('/api/admin/payments/fee', ['feeBps' => 250])->assertNotFound();
+        $this->actingAs($apiAdmin)->getJson('/api/admin/payments/fee')->assertNotFound();
         $this->assertSame(0, PlatformFeeSetting::query()->count());
 
-        $this->actingAs($admin)->putJson('/api/admin/payments/fee', ['feeBps' => 250])->assertOk()
-            ->assertJsonPath('fee.feeBps', 250)->assertJsonPath('fee.refundReturnsFee', true);
+        // Only the web admin changes it (2FA, audited), within 0 to 10%.
+        $webAdmin = $this->makeAdmin();
+        $admin = $webAdmin->user;
+        $this->signInAdmin($webAdmin);
+        $this->adminPost('/admin/fees', ['fee_percent' => '10.01', 'refund_returns_fee' => '1'])->assertRedirect();
+        $this->assertAdminErrors('fee_percent');
+        $this->adminPost('/admin/fees', ['fee_percent' => '-1', 'refund_returns_fee' => '1'])->assertRedirect();
+        $this->assertAdminErrors('fee_percent');
+        $this->adminPost('/admin/fees', [])->assertRedirect();
+        $this->assertAdminErrors(['fee_percent', 'refund_returns_fee']);
+        $this->assertSame(0, PlatformFeeSetting::query()->count());
+
+        $this->adminPost('/admin/fees', ['fee_percent' => '2.5', 'refund_returns_fee' => '1'])->assertRedirect('/admin/fees');
+        $this->assertSame(['feeBps' => 250, 'refundReturnsFee' => true], app(PlatformFeeSettings::class)->current());
         $second = $place(2);    // 25.00 at 2.5% = 0.625 -> 0.63
         $this->assertSame([250, 63, true], [$second->fee_bps, $second->fee_minor, $second->fee_refundable]);
 
-        // Q9 switched off: kept from the previous row, the fee unchanged.
-        $this->actingAs($admin)->putJson('/api/admin/payments/fee', ['refundReturnsFee' => false])->assertOk()
-            ->assertJsonPath('fee.feeBps', 250)->assertJsonPath('fee.refundReturnsFee', false)
-            ->assertJsonCount(2, 'history');
+        // Q9 switched off, the fee unchanged.
+        $this->adminPost('/admin/fees', ['fee_percent' => '2.50', 'refund_returns_fee' => '0'])->assertRedirect('/admin/fees');
+        $this->assertSame(['feeBps' => 250, 'refundReturnsFee' => false], app(PlatformFeeSettings::class)->current());
+        $this->assertSame(2, PlatformFeeSetting::query()->count());
+        $this->assertSame(2, \App\Models\AdminAuditLog::query()->where('action', 'fees.changed')->count());
         $third = $place();
         $this->assertSame([250, 31, false], [$third->fee_bps, $third->fee_minor, $third->fee_refundable]);
 

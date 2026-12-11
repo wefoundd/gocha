@@ -13,6 +13,11 @@ class ContentReport extends Model
 
     public const STATUS_RESOLVED = 'resolved';
 
+    /** Closed with no action: not a breach (3-17). */
+    public const STATUS_DISMISSED = 'dismissed';
+
+    public const STATUSES = [self::STATUS_OPEN, self::STATUS_RESOLVED, self::STATUS_DISMISSED];
+
     protected $fillable = [
         'reporter_user_id',
         'reported_user_id',
@@ -25,6 +30,7 @@ class ContentReport extends Model
         'status',
         'resolved_by_user_id',
         'resolved_at',
+        'resolution_note',
     ];
 
     protected $casts = [
@@ -39,6 +45,11 @@ class ContentReport extends Model
     public function reportedUser(): BelongsTo
     {
         return $this->belongsTo(User::class, 'reported_user_id');
+    }
+
+    public function resolver(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'resolved_by_user_id');
     }
 
     public function toAdminPayload(): array

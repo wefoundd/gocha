@@ -16,6 +16,8 @@ use Illuminate\Support\Str;
 
 class OtpAuthService
 {
+    public const DISABLED_MESSAGE = 'This account has been disabled. Contact Gocha support.';
+
     public function __construct(
         private readonly ResendMailer $mailer,
         private readonly CharacterAvatarService $avatars,
@@ -169,6 +171,11 @@ class OtpAuthService
                         ? 'No Gocha account exists for this email. Sign up or check the address.'
                         : 'No Gocha account exists for this phone number. Sign up or check the number.',
                 );
+            }
+
+            // Disabled by an admin (3-17): the code was right, the sign-in is still refused.
+            if ($user->isDisabled()) {
+                throw new OtpVerificationException('ACCOUNT_DISABLED', self::DISABLED_MESSAGE);
             }
         }
 
