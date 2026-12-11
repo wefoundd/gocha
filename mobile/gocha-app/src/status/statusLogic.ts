@@ -1,3 +1,8 @@
+import { translate, type StringKey } from '../i18n/strings';
+
+/** A translator (`useLanguage().t`); English when none is passed. */
+type Translate = (key: StringKey) => string;
+
 export const STATUS_BACKGROUNDS = [
   '#1B00D8',
   '#00669c',
@@ -106,7 +111,11 @@ export function previousAuthorIndex(current: number): number {
   return Math.max(0, current - 1);
 }
 
-export function statusExpiresLabel(expiresAt: string | null | undefined, nowMs = Date.now()): string {
+export function statusExpiresLabel(
+  expiresAt: string | null | undefined,
+  nowMs = Date.now(),
+  t: Translate = (key) => translate('en', key),
+): string {
   if (!expiresAt) {
     return '';
   }
@@ -116,12 +125,18 @@ export function statusExpiresLabel(expiresAt: string | null | undefined, nowMs =
   }
   const remaining = expiresMs - nowMs;
   if (remaining <= 0) {
-    return 'Expired';
+    return t('status.expired');
   }
   const hours = Math.floor(remaining / 3_600_000);
   const minutes = Math.max(1, Math.round((remaining % 3_600_000) / 60_000));
-  if (hours >= 1) {
-    return hours === 1 ? 'Expires in 1 hour' : `Expires in ${hours} hours`;
-  }
-  return minutes === 1 ? 'Expires in 1 minute' : `Expires in ${minutes} minutes`;
+  // "2 hours", "20 minutes": the same words as the disappearing-message timers.
+  const value =
+    hours >= 1
+      ? hours === 1
+        ? t('chat.duration.hour')
+        : t('chat.duration.hours').replace('{count}', String(hours))
+      : minutes === 1
+        ? t('chat.duration.minute')
+        : t('chat.duration.minutes').replace('{count}', String(minutes));
+  return t('status.expiresIn').replace('{value}', value);
 }

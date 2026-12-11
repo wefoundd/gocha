@@ -255,6 +255,29 @@ const STRINGS = {
   "bootstrap.title": { en: "Something went wrong", he: "משהו השתבש", es: "Algo salió mal", fr: "Un problème est survenu", ar: "حدث خطأ ما", ru: "Что-то пошло не так", de: "Etwas ist schiefgelaufen", pt: "Algo deu errado" },
   "bootstrap.body": { en: "Reload to sign in again or restore your session.", he: "טענו מחדש כדי להתחבר שוב או לשחזר את ההתחברות.", es: "Recarga para volver a iniciar sesión o restaurar tu sesión.", fr: "Rechargez pour vous reconnecter ou restaurer votre session.", ar: "أعد التحميل لتسجيل الدخول مجددًا أو استعادة جلستك.", ru: "Перезагрузите, чтобы войти снова или восстановить сеанс.", de: "Neu laden, um dich erneut anzumelden oder die Sitzung wiederherzustellen.", pt: "Recarregue para entrar de novo ou restaurar sua sessão." },
   "bootstrap.reload": { en: "Reload", he: "טעינה מחדש", es: "Recargar", fr: "Recharger", ar: "إعادة التحميل", ru: "Перезагрузить", de: "Neu laden", pt: "Recarregar" },
+  // Status expiry (2-07, status/statusLogic.ts statusExpiresLabel)
+  "status.expired": { en: "Expired", he: "פג תוקף", es: "Caducado", fr: "Expiré", ar: "منتهي", ru: "Истёк", de: "Abgelaufen", pt: "Expirado" },
+  "status.expiresIn": { en: "Expires in {value}", he: "יפוג בעוד {value}", es: "Caduca en {value}", fr: "Expire dans {value}", ar: "ينتهي خلال {value}", ru: "Истекает через {value}", de: "Läuft ab in {value}", pt: "Expira em {value}" },
+  // My business listings (2-07)
+  "myListings.title": { en: "My business listings", he: "העסקים שלי", es: "Mis negocios", fr: "Mes établissements", ar: "أنشطتي التجارية", ru: "Мои компании", de: "Meine Unternehmenseinträge", pt: "Meus negócios" },
+  "myListings.tab.live": { en: "Live", he: "פעילים", es: "Publicados", fr: "En ligne", ar: "منشورة", ru: "Опубликованы", de: "Live", pt: "Publicados" },
+  "myListings.tab.drafts": { en: "Drafts", he: "טיוטות", es: "Borradores", fr: "Brouillons", ar: "مسودات", ru: "Черновики", de: "Entwürfe", pt: "Rascunhos" },
+  "myListings.tab.pending": { en: "Pending", he: "בבדיקה", es: "En revisión", fr: "En attente", ar: "قيد المراجعة", ru: "На проверке", de: "In Prüfung", pt: "Em análise" },
+  "myListings.status.live": { en: "Live", he: "פעיל", es: "Publicado", fr: "En ligne", ar: "منشور", ru: "Опубликовано", de: "Live", pt: "Publicado" },
+  "myListings.status.pending": { en: "Pending review", he: "ממתין לבדיקה", es: "Pendiente de revisión", fr: "En attente de vérification", ar: "بانتظار المراجعة", ru: "Ожидает проверки", de: "Wartet auf Prüfung", pt: "Aguardando análise" },
+  "myListings.status.draft": { en: "Draft", he: "טיוטה", es: "Borrador", fr: "Brouillon", ar: "مسودة", ru: "Черновик", de: "Entwurf", pt: "Rascunho" },
+  "myListings.status.unpublished": { en: "Unpublished", he: "לא מפורסם", es: "Sin publicar", fr: "Dépublié", ar: "غير منشور", ru: "Снято с публикации", de: "Nicht veröffentlicht", pt: "Despublicado" },
+  "myListings.status.rejected": { en: "Rejected", he: "נדחה", es: "Rechazado", fr: "Refusé", ar: "مرفوض", ru: "Отклонено", de: "Abgelehnt", pt: "Recusado" },
+  "myListings.add": { en: "Add listing", he: "הוספת עסק", es: "Añadir negocio", fr: "Ajouter un établissement", ar: "إضافة نشاط تجاري", ru: "Добавить компанию", de: "Eintrag hinzufügen", pt: "Adicionar negócio" },
+  "myListings.empty": { en: "No listings in this tab yet.", he: "אין עדיין עסקים בלשונית הזו.", es: "Aún no hay negocios en esta pestaña.", fr: "Aucun établissement dans cet onglet pour l'instant.", ar: "لا توجد أنشطة في هذا التبويب بعد.", ru: "В этой вкладке пока пусто.", de: "Noch keine Einträge in diesem Tab.", pt: "Nenhum negócio nesta aba ainda." },
+  "myListings.loadFailed": { en: "Could not load your listings.", he: "לא ניתן לטעון את העסקים שלך.", es: "No se pudieron cargar tus negocios.", fr: "Impossible de charger vos établissements.", ar: "تعذّر تحميل أنشطتك التجارية.", ru: "Не удалось загрузить ваши компании.", de: "Deine Einträge konnten nicht geladen werden.", pt: "Não foi possível carregar seus negócios." },
+  "myListings.actionFailed": { en: "Action failed.", he: "הפעולה נכשלה.", es: "La acción falló.", fr: "L'action a échoué.", ar: "تعذّر تنفيذ الإجراء.", ru: "Действие не выполнено.", de: "Aktion fehlgeschlagen.", pt: "A ação falhou." },
+  "myListings.edit": { en: "Edit", he: "עריכה", es: "Editar", fr: "Modifier", ar: "تعديل", ru: "Изменить", de: "Bearbeiten", pt: "Editar" },
+  "myListings.republish": { en: "Republish", he: "פרסום מחדש", es: "Volver a publicar", fr: "Republier", ar: "إعادة النشر", ru: "Опубликовать снова", de: "Erneut veröffentlichen", pt: "Republicar" },
+  "myListings.submit": { en: "Submit for review", he: "שליחה לבדיקה", es: "Enviar a revisión", fr: "Envoyer pour vérification", ar: "إرسال للمراجعة", ru: "Отправить на проверку", de: "Zur Prüfung senden", pt: "Enviar para análise" },
+  "myListings.unpublish": { en: "Unpublish", he: "הסרת פרסום", es: "Dejar de publicar", fr: "Dépublier", ar: "إلغاء النشر", ru: "Снять с публикации", de: "Veröffentlichung aufheben", pt: "Despublicar" },
+  "myListings.navigate": { en: "Navigate", he: "ניווט", es: "Cómo llegar", fr: "Itinéraire", ar: "الاتجاهات", ru: "Маршрут", de: "Route", pt: "Como chegar" },
+  "myListings.delete": { en: "Delete", he: "מחיקה", es: "Eliminar", fr: "Supprimer", ar: "حذف", ru: "Удалить", de: "Löschen", pt: "Excluir" },
 } satisfies Record<string, Translations>;
 
 export type SettingsStringKey = keyof typeof STRINGS;

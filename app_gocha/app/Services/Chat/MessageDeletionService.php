@@ -7,6 +7,7 @@ use App\Models\Message;
 use App\Models\MessageHide;
 use App\Models\MessageTranscript;
 use App\Models\User;
+use App\Support\MessagePreview;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -67,7 +68,7 @@ class MessageDeletionService
         }
 
         $conversation->forceFill([
-            'last_message_body' => $latest->body,
+            'last_message_body' => MessagePreview::for($latest),
             'last_message_at' => $latest->created_at,
             'last_message_sender_user_id' => $latest->sender_user_id,
         ])->save();

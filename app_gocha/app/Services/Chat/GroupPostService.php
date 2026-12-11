@@ -9,6 +9,7 @@ use App\Models\Message;
 use App\Models\MessageResponse;
 use App\Models\User;
 use App\Models\UserBlock;
+use App\Support\MessagePreview;
 use App\Support\MessageType;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -77,7 +78,7 @@ class GroupPostService
             ]);
 
             $conversation->forceFill([
-                'last_message_body' => $this->previewLabel($type, $body),
+                'last_message_body' => MessagePreview::post($type, $body),
                 'last_message_at' => $message->created_at,
                 'last_message_sender_user_id' => $sender->id,
             ])->save();
@@ -873,18 +874,5 @@ class GroupPostService
         if ($message->type !== $type) {
             throw new GroupPostException('WRONG_TYPE', 'This action does not apply to that post.', 422);
         }
-    }
-
-    private function previewLabel(string $type, string $body): string
-    {
-        $prefix = match ($type) {
-            MessageType::OFFER => 'Offer',
-            MessageType::POLL => 'Poll',
-            MessageType::RSVP => 'RSVP',
-            MessageType::RIDE => 'Ride',
-            default => 'Post',
-        };
-
-        return $body !== '' ? $prefix.': '.$body : $prefix;
     }
 }

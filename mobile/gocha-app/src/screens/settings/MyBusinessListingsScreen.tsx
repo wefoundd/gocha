@@ -27,30 +27,31 @@ import { listingsForTab, pickListingsTab, type ListingsTabId } from '../../busin
 import { industryLabel } from '../../data/businessIndustries';
 import type { SettingsStackParamList } from '../../navigation/types';
 import { useGochaTheme } from '../../theme';
+import { useLanguage } from '../../i18n/LanguageContext';
+import type { StringKey } from '../../i18n/strings';
+import { useIsRtl } from '../../components/ui/internal';
 
 type TabId = ListingsTabId;
 
-function statusLabel(status: string): string {
-  switch (status) {
-    case 'approved':
-      return 'Live';
-    case 'pending_review':
-      return 'Pending review';
-    case 'draft':
-      return 'Draft';
-    case 'unpublished':
-      return 'Unpublished';
-    case 'rejected':
-      return 'Rejected';
-    default:
-      return status;
-  }
+const STATUS_KEYS: Record<string, StringKey> = {
+  approved: 'myListings.status.live',
+  pending_review: 'myListings.status.pending',
+  draft: 'myListings.status.draft',
+  unpublished: 'myListings.status.unpublished',
+  rejected: 'myListings.status.rejected',
+};
+
+function statusLabel(status: string, t: (key: StringKey) => string): string {
+  const key = STATUS_KEYS[status];
+  return key ? t(key) : status;
 }
 
 export function MyBusinessListingsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<SettingsStackParamList>>();
   const route = useRoute<RouteProp<SettingsStackParamList, 'MyBusinessListings'>>();
   const { theme } = useGochaTheme();
+  const { t } = useLanguage();
+  const rtl = useIsRtl();
   const [tab, setTab] = useState<TabId | null>(route.params?.tab ?? null);
   const [listings, setListings] = useState<OwnerBusinessListing[]>([]);
   const [loading, setLoading] = useState(true);
@@ -63,11 +64,11 @@ export function MyBusinessListingsScreen() {
     try {
       setListings(await fetchMyBusinessListings());
     } catch (err) {
-      setError(formatApiError(err, 'Could not load your listings.'));
+      setError(formatApiError(err, t('myListings.loadFailed')));
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useFocusEffect(
     useCallback(() => {
@@ -92,7 +93,7 @@ export function MyBusinessListingsScreen() {
       await action();
       await load();
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Action failed.');
+      setError(err instanceof ApiError ? err.message : t('myListings.actionFailed'));
     } finally {
       setActionId(null);
     }
@@ -104,9 +105,9 @@ export function MyBusinessListingsScreen() {
   }
 
   const tabs: { id: TabId; label: string }[] = [
-    { id: 'live', label: 'Live' },
-    { id: 'drafts', label: 'Drafts' },
-    { id: 'pending', label: 'Pending' },
+    { id: 'live', label: t('myListings.tab.live') },
+    { id: 'drafts', label: t('myListings.tab.drafts') },
+    { id: 'pending', label: t('myListings.tab.pending') },
   ];
 
   return (
@@ -114,12 +115,12 @@ export function MyBusinessListingsScreen() {
       style={{ flex: 1, backgroundColor: theme.colors.background }}
       contentContainerStyle={styles.content}>
       <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primaryText} />
-        <Text style={{ color: theme.colors.primaryText, fontFamily: theme.typography.sans }}>Settings</Text>
+        <Ionicons name={rtl ? 'chevron-forward' : 'chevron-back'} size={22} color={theme.colors.primaryText} />
+        <Text style={{ color: theme.colors.primaryText, fontFamily: theme.typography.sans }}>{t('settings.title')}</Text>
       </Pressable>
 
       <Text style={[styles.title, { color: theme.colors.cardForeground, fontFamily: theme.typography.serif }]}>
-        My business listings
+        {t('myListings.title')}
       </Text>
 
       <View style={styles.tabRow}>
@@ -153,7 +154,7 @@ export function MyBusinessListingsScreen() {
         onPress={() => navigation.navigate('BusinessListingForm')}
         style={[styles.addRow, { borderColor: theme.colors.primaryText }]}>
         <Ionicons name="add" size={20} color={theme.colors.primaryText} />
-        <Text style={{ color: theme.colors.primaryText, fontFamily: theme.typography.sans }}>Add listing</Text>
+        <Text style={{ color: theme.colors.primaryText, fontFamily: theme.typography.sans }}>{t('myListings.add')}</Text>
       </Pressable>
 
       {error ? <Text style={{ color: theme.colors.destructive, marginBottom: 8 }}>{error}</Text> : null}
@@ -162,7 +163,7 @@ export function MyBusinessListingsScreen() {
         <ActivityIndicator color={theme.colors.primaryText} />
       ) : visible.length === 0 ? (
         <Text style={{ color: theme.colors.mutedForeground, fontFamily: theme.typography.sans }}>
-          No listings in this tab yet.
+          {t('myListings.empty')}
         </Text>
       ) : (
         visible.map((listing) => {
@@ -203,7 +204,7 @@ export function MyBusinessListingsScreen() {
                     }}>
                     {listing.name}
                   </Text>
-                  <Text style={{ color: theme.colors.primaryText, fontSize: 12 }}>{statusLabel(listing.status)}</Text>
+                  <Text style={{ color: theme.colors.primaryText, fontSize: 12 }}>{statusLabel(listing.status, t)}</Text>
                 </View>
                 <Text style={{ color: theme.colors.mutedForeground, fontSize: 13 }}>
                   {industryLabel(listing.category)}
@@ -220,7 +221,7 @@ export function MyBusinessListingsScreen() {
                       onPress={() =>
                         navigation.navigate('BusinessListingForm', { listingId: listing.id })
                       }>
-                      <Text style={{ color: theme.colors.primaryText }}>Edit</Text>
+                      <Text style={{ color: theme.colors.primaryText }}>{t('myListings.edit')}</Text>
                     </Pressable>
                   ) : null}
                   {canRepublish ? (
@@ -230,7 +231,7 @@ export function MyBusinessListingsScreen() {
                         runAction(listing.id, () => submitBusinessListingForReview(listing.id))
                       }>
                       <Text style={{ color: theme.colors.primaryText }}>
-                        {listing.status === 'rejected' ? 'Republish' : 'Submit for review'}
+                        {listing.status === 'rejected' ? t('myListings.republish') : t('myListings.submit')}
                       </Text>
                     </Pressable>
                   ) : null}
@@ -238,18 +239,18 @@ export function MyBusinessListingsScreen() {
                     <Pressable
                       disabled={busy}
                       onPress={() => runAction(listing.id, () => unpublishBusinessListing(listing.id))}>
-                      <Text style={{ color: theme.colors.primaryText }}>Unpublish</Text>
+                      <Text style={{ color: theme.colors.primaryText }}>{t('myListings.unpublish')}</Text>
                     </Pressable>
                   ) : null}
                   {canNavigate ? (
                     <Pressable onPress={() => openMaps(listing.address!)}>
-                      <Text style={{ color: theme.colors.primaryText }}>Navigate</Text>
+                      <Text style={{ color: theme.colors.primaryText }}>{t('myListings.navigate')}</Text>
                     </Pressable>
                   ) : null}
                   <Pressable
                     disabled={busy}
                     onPress={() => runAction(listing.id, () => deleteBusinessListing(listing.id))}>
-                    <Text style={{ color: theme.colors.destructive }}>Delete</Text>
+                    <Text style={{ color: theme.colors.destructive }}>{t('myListings.delete')}</Text>
                   </Pressable>
                 </View>
               </View>

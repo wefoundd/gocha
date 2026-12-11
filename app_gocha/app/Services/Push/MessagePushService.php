@@ -415,14 +415,8 @@ class MessagePushService
         $text = trim((string) preg_replace('/\s+/u', ' ', (string) $message->body));
 
         if (MessageType::isInteractive($type)) {
-            $label = match ($type) {
-                MessageType::OFFER => 'Offer',
-                MessageType::POLL => 'Poll',
-                MessageType::RIDE => 'Ride',
-                default => 'Event',
-            };
-
-            return $text !== '' ? Str::limit($label.': '.$text, self::PREVIEW_LENGTH) : 'New post';
+            // The same words as the chat list (MessagePreview::post): type and title only.
+            return Str::limit(MessagePreview::post($type, $text), self::PREVIEW_LENGTH);
         }
 
         return Str::limit(

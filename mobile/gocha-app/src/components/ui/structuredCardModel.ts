@@ -217,6 +217,16 @@ export function resolveCardLabel(
 }
 
 /** A row's line: "Pickup · Woodmere", or just one of the two. */
+/**
+ * Wraps user content (a title, a place, a poll option) in a Unicode
+ * first-strong isolate, so it keeps its own direction inside a card laid out
+ * in the app's direction: "Picnic day?" stays as typed in an Arabic card, and
+ * an Arabic title reads correctly in an English one.
+ */
+export function isolate(value: string): string {
+  return value ? `⁨${value}⁩` : value;
+}
+
 export function rowLine(prefix: string | null, value: string): string {
   if (prefix && value) return `${prefix} · ${value}`;
   return prefix || value;

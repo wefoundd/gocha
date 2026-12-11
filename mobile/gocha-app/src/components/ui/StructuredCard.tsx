@@ -11,6 +11,7 @@ import {
   cardMode,
   choiceRequest,
   choiceShare,
+  isolate,
   requestKey,
   resolveCardLabel,
   rowIcon,
@@ -42,8 +43,16 @@ export type StructuredCardProps = {
 export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProps) {
   const { theme } = useGochaTheme();
   const { colors, spacing, radii, text } = theme;
-  const { language } = useLanguage();
+  const { language, rtl } = useLanguage();
   const mode = cardMode(card);
+  // The message list is forced LTR (bubble sides are physical), so the card
+  // sets its own direction: in Arabic or Hebrew the icons, rows, choices and
+  // footnote all start on the right, and every line starts on the same side
+  // whatever script it holds (2-07; the footnote used to sit alone on the right).
+  const dir = { direction: rtl ? 'rtl' : 'ltr' } as const;
+  const line = { writingDirection: rtl ? 'rtl' : 'ltr', textAlign: 'auto' } as const;
+  // react-native-web reads start/end from `dir` (DirectionScope.web.tsx); native ignores it.
+  const webDir = { dir: rtl ? 'rtl' : 'ltr' } as object;
 
   const say = useCallback(
     (labelKey: string | null, label: string, values: Record<string, string | number> = {}) =>
@@ -91,7 +100,7 @@ export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProp
   };
 
   const footnote = card.footnote ? (
-    <Text style={[text.caption, { color: colors.textSecondary }]} numberOfLines={1}>
+    <Text style={[text.caption, line, { color: colors.textSecondary }]} numberOfLines={1}>
       {say(card.footnote.labelKey, card.footnote.label, card.footnote.params)}
     </Text>
   ) : null;
@@ -99,23 +108,24 @@ export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProp
   const rows = card.rows.map((row, index) => (
     <View key={`${row.icon}-${index}`} style={[styles.row, { gap: spacing.xs }]}>
       <Ionicons name={rowIcon(row.icon)} size={16} color={colors.textSecondary} />
-      <Text style={[text.caption, styles.flex, { color: colors.text }]} numberOfLines={1}>
-        {rowLine(row.label !== null ? say(row.labelKey, row.label) : null, row.text)}
+      <Text style={[text.caption, styles.flex, line, { color: colors.text }]} numberOfLines={1}>
+        {rowLine(row.label !== null ? say(row.labelKey, row.label) : null, isolate(row.text))}
       </Text>
     </View>
   ));
 
   const frame = [
     styles.card,
+    dir,
     { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: radii.card, padding: spacing.md, gap: spacing.sm },
   ];
 
   if (mode === 'fallback') {
     return (
-      <View style={frame}>
-        <Text style={[text.label, { color: colors.text }]} numberOfLines={2}>{card.title}</Text>
+      <View {...webDir} style={frame}>
+        <Text style={[text.label, line, { color: colors.text }]} numberOfLines={2}>{isolate(card.title)}</Text>
         {rows}
-        <Text style={[text.caption, { color: colors.textSecondary }]}>
+        <Text style={[text.caption, line, { color: colors.textSecondary }]}>
           {say('card.updateToRespond', 'Update Gocha to respond')}
         </Text>
       </View>
@@ -125,7 +135,7 @@ export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProp
   if (mode === 'compact') {
     const action = card.secondaryAction ?? card.primaryAction;
     return (
-      <View style={[frame, { paddingVertical: spacing.sm, gap: spacing.xs }]}>
+      <View {...webDir} style={[frame, { paddingVertical: spacing.sm, gap: spacing.xs }]}>
         <View style={[styles.row, { gap: spacing.sm }]}>
           {card.media ? (
             <Image
@@ -134,7 +144,7 @@ export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProp
               style={[styles.thumb, { borderRadius: radii.control }]}
             />
           ) : null}
-          <Text style={[text.label, styles.flex, { color: colors.text }]} numberOfLines={1}>{card.title}</Text>
+          <Text style={[text.label, styles.flex, line, { color: colors.text }]} numberOfLines={1}>{isolate(card.title)}</Text>
           {badge(card.statusBadge)}
         </View>
         {footnote || action ? (
@@ -157,7 +167,7 @@ export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProp
   }
 
   return (
-    <View style={frame}>
+    <View {...webDir} style={frame}>
       {card.media ? (
         <Image
           source={{ uri: card.media.url }}
@@ -167,11 +177,11 @@ export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProp
         />
       ) : null}
       <View style={[styles.row, styles.top, { gap: spacing.sm }]}>
-        <Text style={[text.label, styles.flex, { color: colors.text }]}>{card.title}</Text>
+        <Text style={[text.label, styles.flex, line, { color: colors.text }]}>{isolate(card.title)}</Text>
         {badge(card.statusBadge)}
       </View>
       {card.body ? (
-        <Text style={[text.caption, { color: colors.textSecondary }]} numberOfLines={3}>{card.body}</Text>
+        <Text style={[text.caption, line, { color: colors.textSecondary }]} numberOfLines={3}>{isolate(card.body)}</Text>
       ) : null}
       {rows}
       {card.choices.map((choice) => {
@@ -205,7 +215,7 @@ export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProp
                 },
               ]}
             />
-            <Text style={[text.caption, styles.flex, { color: colors.text }]} numberOfLines={2}>{label}</Text>
+            <Text style={[text.caption, styles.flex, line, { color: colors.text }]} numberOfLines={2}>{isolate(label)}</Text>
             {choiceBusy ? (
               <ActivityIndicator size="small" color={colors.textSecondary} />
             ) : (
@@ -284,7 +294,7 @@ const styles = StyleSheet.create({
   },
   fill: {
     position: 'absolute',
-    left: 0,
+    start: 0,
     top: 0,
     bottom: 0,
     opacity: 0.16,

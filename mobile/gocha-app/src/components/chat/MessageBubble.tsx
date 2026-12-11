@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Image, Pressable, View, Text, StyleSheet, Platform } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
@@ -13,6 +13,7 @@ import { VoiceTranscriptView } from './VoiceTranscriptView';
 import { CallLogRow } from '../calls/CallLogRow';
 import { StructuredCard } from '../ui/StructuredCard';
 import type { CardActRequest } from '../ui/structuredCardModel';
+import { localizeCardRows } from '../../chat/cardLocale';
 import { useGochaTheme } from '../../theme';
 
 type Props = {
@@ -54,8 +55,13 @@ function ChatBubble({
 }: Props) {
   const { theme } = useGochaTheme();
   const { colors, spacing, radii, sizes } = theme;
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { stickerEmoji } = useChat();
+  // Ride date and time in the viewer's language, from the raw post values (2-07).
+  const card = useMemo(
+    () => (message.card ? localizeCardRows(message.card, message.post, language) : undefined),
+    [message.card, message.post, language],
+  );
   const [showOriginal, setShowOriginal] = useState(false);
   const outgoing = message.isOutgoing;
   const font = { fontFamily: theme.typography.sans };
@@ -174,8 +180,8 @@ function ChatBubble({
         // Every post with a server card (offer, poll, RSVP, and types this
         // build does not know, which get the read-only fallback) is drawn by
         // the structured card (2-05).
-        if (message.card) {
-          return <StructuredCard card={message.card} onAct={onAct} onMediaError={onMediaError} />;
+        if (card) {
+          return <StructuredCard card={card} onAct={onAct} onMediaError={onMediaError} />;
         }
         // A post with no card: cached from a server older than 2-02.
         if (message.type === 'offer' || message.type === 'poll' || message.type === 'rsvp') {
