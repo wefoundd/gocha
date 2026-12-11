@@ -153,6 +153,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 - **Catch Up:**
   - The scheduled command `gocha:catch-up-generate` (every 5 minutes, cache lock, at most 40 calls per run) runs `CatchUpBriefGenerator`.
   - For each user who allows AI, it sends the last 20 messages of each conversation. Only the user's own messages and those from senders who consented are included.
+  - Messages the reader cannot see never reach OpenAI: deleted for everyone (`deleted_at`, body kept on the row), deleted by the reader for themselves (`message_hides`), or from someone blocked in either direction (`UserBlock::hiddenUserIdsFor`). Covered by `CatchUpPrivacyTest`.
   - `CatchUpBriefValidator` checks the result, which is upserted into `catch_up_briefs`.
   - `gocha:catch-up-watchdog` (every 10 minutes) alerts if the heartbeat is stale.
   - `GET /catch-up` reads the stored briefs.
