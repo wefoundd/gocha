@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
+import { useEffect, useMemo, useRef, useState, useCallback, type ComponentRef } from 'react';
 import { AppState, FlatList, Pressable, Text, TextInput, View, StyleSheet } from 'react-native';
 import type { AppStateStatus } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
@@ -74,7 +74,7 @@ export function ChatsScreen() {
   const rtl = useIsRtl();
   const otherUnreadIds = useOtherAccountUnread(accounts, activeAccountId);
   const showAccountBadge = shouldShowAccountLogoBadge(otherUnreadIds);
-  const searchRef = useRef<TextInput>(null);
+  const searchRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [query, setQuery] = useState('');
   const [contextChat, setContextChat] = useState<ChatRecord | null>(null);
   const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
@@ -524,7 +524,7 @@ export function ChatsScreen() {
                 chevron
                 onPress={() => chat.setActiveFilter('archived')}
               />
-            ) : null
+            ) : undefined
           }
           renderItem={({ item }) => (
             <SwipeableChatListItem

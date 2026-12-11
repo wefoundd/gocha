@@ -63,7 +63,7 @@ The older `spacing.screen/section/stack`, `typography.*` sizes, `radius` and `sh
 | `TextField` | Labelled input with helper or error text. |
 | `Avatar` | `name` (initials + spoken label), `uri`, `size` small/medium/large. Falls back to initials when the photo is missing, SVG or broken. `decorative` when the row already says the name. |
 | `Badge` | `count` (`max` 99 → `99+`) or `dot`; tone `alert` (unread), `primary`, `neutral` (muted). Hidden at 0. Give `accessibilityLabel` or it is silent. |
-| `Chip` | Filter / choice (`selected`, announces it) or input chip (`onRemove` + `removeLabel`). 32 high, 44 touch. |
+| `Chip` | Filter / choice (`selected`, announces it) or input chip (`onRemove` + `removeLabel`). Optional `onLongPress` (chat list filters: edit a custom list). 32 high, 44 touch. |
 | `SegmentedControl` | Two to four equal options for views of the same content. Announced as a radio group. More options: chips or a picker row. |
 | `Banner` | Inline `info` / `warning` / `error` / `success` message with one optional action and a close button. Errors and warnings are announced. Not a toast. |
 | `EmptyState` | Icon, title, one line, one optional primary action. Empty lists, no search results. |
@@ -73,6 +73,16 @@ The older `spacing.screen/section/stack`, `typography.*` sizes, `radius` and `sh
 `StructuredCard` is plan 6.2 (task 2-02).
 
 **Settings layout (2-03).** `components/app/SettingsGroup.tsx`: `SettingsPage` (ScreenContainer + `ScreenHeader` with back + scroll, centred 720 column, optional intro and keyboard avoidance) and `SettingsGroup` (inset grouped surface with an optional section title and footer) holding `ListRow`s. Every Settings sub-screen uses them. Chat label colours come from `LABEL_SWATCHES` in `theme/palette.ts`.
+
+**Chats (2-03 batch C).**
+- List rows (`ChatListItem`): 48 avatar, name `text.label`, preview `textSecondary`, date `primaryText` and bold when unread, ui `Badge` (`alert`, `neutral` when muted, `dot` when marked unread), hairline under the content (`divider={false}` for the last row in a grouped card).
+- Header: `largeTitle`, account logo at the start, icon actions at the end; the new chat menu uses the `create-outline` trigger, chat options use `ellipsis-vertical`.
+- Bubbles: outgoing `primary` fill + `onPrimary` text, incoming `surface` + `text` on a `background` list. The tail corner (spacing.xs radius) is a physical corner, because the message list is forced LTR. Group sender names `text.small` in `primaryText`, shown once per run. Read ticks `primaryText`.
+- Date separators: a `surface` pill with a hairline, Today / Yesterday / long date.
+- Composer: `surfaceAlt` pill (focus border `primaryText`), inline icons `textSecondary`, send is a filled `primary` circle with an `onPrimary` icon, mirrored in RTL. Mic is `primaryText`.
+- Tab bar: `surface`, filled icon + `primaryText` for the active tab, outline + `textSecondary` otherwise.
+- `SearchField` (`components/app`): `surfaceAlt` field, optional clear button (`clearLabel`).
+- `ActionSheet` (`components/chat`): bottom sheet of actions with optional icons, `scrim`, max width 520.
 
 **Gallery.** Dev builds only: Settings → "Component gallery (dev)" (`src/screens/dev/ComponentGalleryScreen.tsx`). It shows every token and component in light, dark or both side by side, LTR or RTL. It is registered behind `__DEV__`, so release apps and the production web bundle have no route to it. Use it for visual QA after changing a token or component.
 

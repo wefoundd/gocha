@@ -3,6 +3,9 @@ import { ActivityIndicator, Pressable, ScrollView, Text, View, StyleSheet } from
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { Avatar } from '../app/Avatar';
+import { SectionLabel } from '../app/SectionLabel';
+import { EmptyState } from '../ui/EmptyState';
+import { useIsRtl } from '../ui/internal';
 import { SwipeableChatListItem } from './SwipeableChatListItem';
 import type { ChatRecord } from '../../chat/types';
 import type {
@@ -10,6 +13,7 @@ import type {
   GlobalSearchMessageResult,
   PublicUserProfile,
 } from '../../api/client';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
 import { formatShortMonthDay } from '../../utils/formatDateTime';
 
@@ -39,43 +43,32 @@ function SearchSection({
   children: ReactNode;
 }) {
   const { theme } = useGochaTheme();
+  const { colors, spacing, radii } = theme;
 
   return (
-    <View style={styles.section}>
-      <View style={styles.sectionHeader}>
-        <Text
-          style={{
-            color: theme.colors.cardForeground,
-            fontFamily: theme.typography.sans,
-            fontSize: 13,
-            fontWeight: '700',
-            letterSpacing: 0.4,
-            textTransform: 'uppercase',
-          }}>
-          {title}
-        </Text>
-        {subtitle ? (
-          <Text
-            style={{
-              color: theme.colors.mutedForeground,
-              fontFamily: theme.typography.sans,
-              fontSize: 12,
-              marginTop: 2,
-            }}>
-            {subtitle}
-          </Text>
-        ) : null}
-      </View>
+    <View style={{ marginBottom: spacing.xl, paddingHorizontal: spacing.lg }}>
+      <SectionLabel>{title}</SectionLabel>
       <View
         style={[
           styles.sectionBody,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.border,
-          },
+          { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: radii.card },
         ]}>
         {children}
       </View>
+      {subtitle ? (
+        <Text
+          style={[
+            theme.text.caption,
+            {
+              color: colors.textSecondary,
+              fontFamily: theme.typography.sans,
+              marginTop: spacing.sm,
+              paddingHorizontal: spacing.xs,
+            },
+          ]}>
+          {subtitle}
+        </Text>
+      ) : null}
     </View>
   );
 }
@@ -92,33 +85,43 @@ function ContactRow({
   trailing?: ReactNode;
 }) {
   const { theme } = useGochaTheme();
+  const { colors, spacing, sizes } = theme;
+  const rtl = useIsRtl();
+  const font = { fontFamily: theme.typography.sans };
 
   return (
-    <Pressable onPress={onPress} style={styles.contactRow}>
-      <Avatar label={displayName.slice(0, 2).toUpperCase()} color={theme.colors.primary} size={44} />
-      <View style={{ flex: 1, gap: 2 }}>
-        <Text
-          style={{
-            color: theme.colors.cardForeground,
-            fontFamily: theme.typography.sans,
-            fontSize: 16,
-            fontWeight: '600',
-          }}>
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={[displayName, username?.trim() ? `@${username.trim()}` : null].filter(Boolean).join(', ')}
+      style={({ pressed }) => [
+        styles.row,
+        {
+          gap: spacing.md,
+          paddingHorizontal: spacing.lg,
+          paddingVertical: spacing.sm,
+          minHeight: sizes.touch + spacing.md,
+          borderBottomColor: colors.border,
+          backgroundColor: pressed ? colors.surfaceAlt : 'transparent',
+        },
+      ]}>
+      <Avatar label={displayName.slice(0, 2).toUpperCase()} size={sizes.avatarMd} />
+      <View style={styles.flex}>
+        <Text numberOfLines={1} style={[theme.text.body, font, { color: colors.text, fontWeight: '600' }]}>
           {displayName}
         </Text>
         {username?.trim() ? (
-          <Text
-            style={{
-              color: theme.colors.mutedForeground,
-              fontFamily: theme.typography.sans,
-              fontSize: 13,
-            }}>
+          <Text numberOfLines={1} style={[theme.text.caption, font, { color: colors.textSecondary }]}>
             @{username.trim()}
           </Text>
         ) : null}
       </View>
       {trailing ?? (
-        <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
+        <Ionicons
+          name={rtl ? 'chevron-back' : 'chevron-forward'}
+          size={sizes.icon}
+          color={colors.textSecondary}
+        />
       )}
     </Pressable>
   );
@@ -132,45 +135,53 @@ function MessageResultRow({
   onPress: () => void;
 }) {
   const { theme } = useGochaTheme();
+  const { colors, spacing, sizes, radii } = theme;
+  const { t } = useLanguage();
+  const font = { fontFamily: theme.typography.sans };
   const sentLabel = message.sentAt ? formatShortMonthDay(new Date(message.sentAt)) : '';
 
   return (
-    <Pressable onPress={onPress} style={styles.messageRow}>
-      <View style={[styles.messageIcon, { backgroundColor: theme.colors.muted }]}>
-        <Ionicons name="chatbubble-outline" size={18} color={theme.colors.primary} />
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      style={({ pressed }) => [
+        styles.row,
+        styles.messageRow,
+        {
+          gap: spacing.md,
+          paddingHorizontal: spacing.lg,
+          paddingVertical: spacing.md,
+          borderBottomColor: colors.border,
+          backgroundColor: pressed ? colors.surfaceAlt : 'transparent',
+        },
+      ]}>
+      <View
+        style={[
+          styles.messageIcon,
+          {
+            width: sizes.avatarMd,
+            height: sizes.avatarMd,
+            borderRadius: radii.control,
+            backgroundColor: colors.primarySoft,
+          },
+        ]}>
+        <Ionicons name="chatbubble-outline" size={sizes.icon - 2} color={colors.primaryText} />
       </View>
-      <View style={{ flex: 1, gap: 4 }}>
-        <View style={styles.messageMeta}>
+      <View style={[styles.flex, { gap: spacing.xs / 2 }]}>
+        <View style={[styles.messageMeta, { gap: spacing.sm }]}>
           <Text
             numberOfLines={1}
-            style={{
-              color: theme.colors.cardForeground,
-              fontFamily: theme.typography.sans,
-              fontSize: 15,
-              fontWeight: '600',
-              flex: 1,
-            }}>
+            style={[theme.text.body, font, styles.flex, { color: colors.text, fontWeight: '600' }]}>
             {message.conversationName}
           </Text>
           {sentLabel ? (
-            <Text
-              style={{
-                color: theme.colors.mutedForeground,
-                fontFamily: theme.typography.sans,
-                fontSize: 12,
-              }}>
+            <Text style={[theme.text.small, font, { color: colors.textSecondary, fontWeight: '400' }]}>
               {sentLabel}
             </Text>
           ) : null}
         </View>
-        <Text
-          numberOfLines={2}
-          style={{
-            color: theme.colors.mutedForeground,
-            fontFamily: theme.typography.sans,
-            fontSize: 14,
-          }}>
-          {message.isOutgoing ? 'You: ' : ''}
+        <Text numberOfLines={2} style={[theme.text.caption, font, { color: colors.textSecondary }]}>
+          {message.isOutgoing ? `${t('chats.search.you')} ` : ''}
           {message.text}
         </Text>
       </View>
@@ -194,6 +205,8 @@ export function GlobalSearchResults({
   onLongPressChat,
 }: Props) {
   const { theme } = useGochaTheme();
+  const { colors, spacing } = theme;
+  const { t } = useLanguage();
   const trimmed = query.trim();
   const hasLocalResults = conversations.length > 0 || localContacts.length > 0;
   const hasRemoteResults = contacts.length > 0 || messages.length > 0 || people.length > 0;
@@ -205,19 +218,11 @@ export function GlobalSearchResults({
 
   if (!hasLocalResults && !hasRemoteResults && !showRemoteLoading) {
     return (
-      <View style={[styles.empty, { backgroundColor: theme.colors.card }]}>
-        <Text
-          style={{
-            color: theme.colors.mutedForeground,
-            fontFamily: theme.typography.sans,
-            fontSize: 15,
-            textAlign: 'center',
-          }}>
-          {trimmed.length < 2
-            ? 'Keep typing to search messages and discoverable people.'
-            : 'No matches yet. For new people, type the full name exactly or use @username.'}
-        </Text>
-      </View>
+      <EmptyState
+        icon="search-outline"
+        title={trimmed.length < 2 ? t('chats.search.keepTyping') : t('chats.search.noMatches')}
+        message={trimmed.length < 2 ? undefined : t('chats.search.noMatchesHint')}
+      />
     );
   }
 
@@ -231,16 +236,17 @@ export function GlobalSearchResults({
 
   return (
     <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.scrollContent}
+      style={{ flex: 1, backgroundColor: colors.background }}
+      contentContainerStyle={{ paddingTop: spacing.sm, paddingBottom: spacing.xl }}
       keyboardShouldPersistTaps="handled">
       {conversations.length > 0 ? (
-        <SearchSection title="Conversations">
-          {conversations.map((chat) => (
+        <SearchSection title={t('chats.search.conversations')}>
+          {conversations.map((chat, index) => (
             <SwipeableChatListItem
               key={chat.id}
               chat={chat}
               selected={false}
+              divider={index < conversations.length - 1}
               onPress={() => onOpenChat(chat.id)}
               onLongPress={() => onLongPressChat(chat)}
             />
@@ -249,7 +255,7 @@ export function GlobalSearchResults({
       ) : null}
 
       {visibleLocalContacts.length > 0 || visibleRemoteContacts.length > 0 ? (
-        <SearchSection title="Contacts" subtitle="People you have chatted with">
+        <SearchSection title={t('chats.search.contacts')} subtitle={t('chats.search.contactsHint')}>
           {visibleLocalContacts.map((chat) => (
             <ContactRow
               key={chat.id}
@@ -269,7 +275,7 @@ export function GlobalSearchResults({
       ) : null}
 
       {messages.length > 0 ? (
-        <SearchSection title="Messages" subtitle="Matches inside your conversations">
+        <SearchSection title={t('chats.search.messages')} subtitle={t('chats.search.messagesHint')}>
           {messages.map((message) => (
             <MessageResultRow
               key={message.id}
@@ -281,15 +287,13 @@ export function GlobalSearchResults({
       ) : null}
 
       {showRemoteLoading ? (
-        <View style={styles.loadingWrap}>
-          <ActivityIndicator color={theme.colors.primary} />
+        <View style={{ paddingVertical: spacing.lg }} accessibilityLabel={t('common.loading')}>
+          <ActivityIndicator color={colors.primaryText} />
         </View>
       ) : null}
 
       {people.length > 0 ? (
-        <SearchSection
-          title="People on Gocha"
-          subtitle="Type the full name exactly, or search with @username">
+        <SearchSection title={t('chats.search.people')} subtitle={t('chats.search.peopleHint')}>
           {people.map((person) => (
             <ContactRow
               key={person.id}
@@ -298,9 +302,9 @@ export function GlobalSearchResults({
               onPress={() => onStartChatWithPerson(person)}
               trailing={
                 startingChatUserId === person.id ? (
-                  <ActivityIndicator color={theme.colors.primary} />
+                  <ActivityIndicator color={colors.primaryText} />
                 ) : (
-                  <Ionicons name="person-add-outline" size={18} color={theme.colors.primary} />
+                  <Ionicons name="person-add-outline" size={theme.sizes.icon} color={colors.primaryText} />
                 )
               }
             />
@@ -312,55 +316,25 @@ export function GlobalSearchResults({
 }
 
 const styles = StyleSheet.create({
-  scrollContent: {
-    paddingBottom: 24,
-    paddingTop: 8,
-  },
-  section: {
-    gap: 8,
-    marginBottom: 18,
-    paddingHorizontal: 16,
-  },
-  sectionHeader: {
-    paddingHorizontal: 4,
-  },
+  flex: { flex: 1, minWidth: 0 },
   sectionBody: {
-    borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
   },
-  contactRow: {
+  row: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   messageRow: {
     alignItems: 'flex-start',
-    flexDirection: 'row',
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
   },
   messageIcon: {
     alignItems: 'center',
-    borderRadius: 12,
-    height: 40,
     justifyContent: 'center',
-    width: 40,
   },
   messageMeta: {
     alignItems: 'center',
     flexDirection: 'row',
-    gap: 8,
-  },
-  loadingWrap: {
-    paddingVertical: 16,
-  },
-  empty: {
-    flex: 1,
-    paddingHorizontal: 24,
-    paddingTop: 32,
   },
 });

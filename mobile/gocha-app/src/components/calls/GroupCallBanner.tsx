@@ -51,7 +51,7 @@ export function GroupCallBanner({ chat }: { chat: ChatRecord }) {
         borderBottomWidth: 1,
       }}
       accessibilityLiveRegion="polite">
-      <Ionicons name={call.kind === 'video' ? 'videocam' : 'call'} size={theme.sizes.icon} color={theme.colors.primary} />
+      <Ionicons name={call.kind === 'video' ? 'videocam' : 'call'} size={theme.sizes.icon} color={theme.colors.primaryText} />
       <View style={{ flex: 1 }}>
         <Text style={[theme.text.label, { color: theme.colors.cardForeground, fontFamily: theme.typography.sans }]}>
           {t('calls.groupCallInProgress')}

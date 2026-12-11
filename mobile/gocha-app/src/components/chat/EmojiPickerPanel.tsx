@@ -16,7 +16,7 @@ export function EmojiPickerPanel({ onPick }: Props) {
       style={[
         styles.panel,
         {
-          backgroundColor: theme.colors.card,
+          backgroundColor: theme.colors.surface,
           borderTopColor: theme.colors.border,
         },
       ]}>

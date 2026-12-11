@@ -1,11 +1,10 @@
-import { forwardRef } from 'react';
+import { forwardRef, type ComponentRef } from 'react';
 import {
   Platform,
   Pressable,
   View,
   TextInput,
   StyleSheet,
-  type TextInput as TextInputType,
   type TextStyle,
 } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
@@ -27,7 +26,7 @@ const webNoOutline =
   Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as TextStyle) : null;
 
 /** Rounded search input for the top of a list (Chats). */
-export const SearchField = forwardRef<TextInputType, Props>(function SearchField(
+export const SearchField = forwardRef<ComponentRef<typeof TextInput>, Props>(function SearchField(
   { value, onChangeText, placeholder, accessibilityLabel, clearLabel },
   ref,
 ) {

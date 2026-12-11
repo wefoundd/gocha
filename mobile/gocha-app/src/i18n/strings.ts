@@ -1,13 +1,14 @@
 import { DEFAULT_LANGUAGE, type AppLanguageCode } from './languages';
 import { isScreenStringKey, screenString, type ScreenStringKey } from './screenStrings';
 import { settingsString, type SettingsStringKey } from './settingsStrings';
+import { chatString, type ChatStringKey } from './chatStrings';
 
 /**
  * Every key `t()` accepts: this file's keys, the settings keys in
- * settingsStrings.ts (2-03 batch A) and the screen keys in screenStrings.ts
- * (2-03 batch B).
+ * settingsStrings.ts (2-03 batch A), the screen keys in screenStrings.ts
+ * (2-03 batch B) and the chat keys in chatStrings.ts (2-03 batch C).
  */
-export type StringKey = CoreStringKey | SettingsStringKey | ScreenStringKey;
+export type StringKey = CoreStringKey | SettingsStringKey | ScreenStringKey | ChatStringKey;
 
 type CoreStringKey =
   | 'tabs.chats'
@@ -1306,6 +1307,10 @@ export function translate(language: string, key: StringKey): string {
   }
   if (isScreenStringKey(key)) {
     return screenString(language, key);
+  }
+  const chat = chatString(language, key);
+  if (chat !== null) {
+    return chat;
   }
   const coreKey = key as CoreStringKey;
   const dict = DICTIONARIES[language as AppLanguageCode] ?? en;

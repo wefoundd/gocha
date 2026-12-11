@@ -3,7 +3,9 @@ import { Pressable, ScrollView, Text, View, StyleSheet } from 'react-native';
 
 import { useChat } from '../../chat/ChatContext';
 import { STICKER_PACKS } from '../../chat/seedData';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
+import { SegmentedControl } from '../ui/SegmentedControl';
 
 type Tab = 'emoji' | 'stickers';
 
@@ -14,6 +16,8 @@ type Props = {
 
 export function EmojiStickerPickerPanel({ onPickEmoji, onPickSticker }: Props) {
   const { theme } = useGochaTheme();
+  const { colors, spacing } = theme;
+  const { t } = useLanguage();
   const { emojiGrid, stickerEmoji } = useChat();
   const [tab, setTab] = useState<Tab>('emoji');
 
@@ -22,38 +26,20 @@ export function EmojiStickerPickerPanel({ onPickEmoji, onPickSticker }: Props) {
       style={[
         styles.panel,
         {
-          backgroundColor: theme.colors.card,
-          borderTopColor: theme.colors.border,
+          backgroundColor: colors.surface,
+          borderTopColor: colors.border,
         },
       ]}>
-      <View style={styles.tabs}>
-        {(['emoji', 'stickers'] as Tab[]).map((item) => {
-          const active = tab === item;
-          return (
-            <Pressable
-              key={item}
-              onPress={() => setTab(item)}
-              style={[
-                styles.tab,
-                {
-                  backgroundColor: active ? theme.colors.primary : theme.colors.muted,
-                  borderRadius: theme.radii.pill,
-                },
-              ]}>
-              <Text
-                style={{
-                  color: active
-                    ? theme.colors.primaryForeground
-                    : theme.colors.mutedForeground,
-                  fontFamily: theme.typography.sans,
-                  fontSize: 13,
-                  fontWeight: '600',
-                }}>
-                {item === 'emoji' ? 'Emoji' : 'Stickers'}
-              </Text>
-            </Pressable>
-          );
-        })}
+      <View style={{ paddingHorizontal: spacing.md, paddingTop: spacing.sm, paddingBottom: spacing.sm }}>
+        <SegmentedControl<Tab>
+          accessibilityLabel={t('chat.emojiStickers')}
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: 'emoji', label: t('chat.emoji') },
+            { value: 'stickers', label: t('chat.stickers') },
+          ]}
+        />
       </View>
 
       <ScrollView
@@ -64,7 +50,7 @@ export function EmojiStickerPickerPanel({ onPickEmoji, onPickSticker }: Props) {
         {tab === 'emoji' ? (
           <View style={styles.grid}>
             {emojiGrid.map((emoji) => (
-              <Pressable key={emoji} onPress={() => onPickEmoji(emoji)} style={styles.emojiCell}>
+              <Pressable key={emoji} accessibilityRole="button" accessibilityLabel={emoji} onPress={() => onPickEmoji(emoji)} style={styles.emojiCell}>
                 <Text style={{ fontSize: 26 }}>{emoji}</Text>
               </Pressable>
             ))}
@@ -73,12 +59,10 @@ export function EmojiStickerPickerPanel({ onPickEmoji, onPickSticker }: Props) {
           STICKER_PACKS.map((pack) => (
             <View key={pack.id} style={styles.pack}>
               <Text
-                style={{
-                  color: theme.colors.mutedForeground,
-                  fontFamily: theme.typography.sans,
-                  fontSize: 12,
-                  marginBottom: 8,
-                }}>
+                style={[
+                  theme.text.small,
+                  { color: colors.textSecondary, fontFamily: theme.typography.sans, marginBottom: spacing.sm },
+                ]}>
                 {pack.name}
               </Text>
               <View style={styles.grid}>
@@ -101,17 +85,6 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     height: 260,
   },
-  tabs: {
-    flexDirection: 'row',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingTop: 10,
-    paddingBottom: 8,
-  },
-  tab: {
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-  },
   scroll: {
     flex: 1,
   },
@@ -125,8 +98,8 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   emojiCell: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },

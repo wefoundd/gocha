@@ -3,6 +3,7 @@ import styled from 'styled-components';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { useGochaTheme } from '../../theme';
+import { useIsRtl } from '../ui/internal';
 import type { DropdownMenuItem } from './DropdownMenu';
 
 type Props = {
@@ -21,6 +22,9 @@ export function DropdownMenu({
   onClose,
 }: Props) {
   const { theme } = useGochaTheme();
+  // Raw CSS does not mirror like React Native's left/right, so flip the side in RTL.
+  const isRtl = useIsRtl();
+  const side: 'left' | 'right' = isRtl ? (anchor === 'right' ? 'left' : 'right') : anchor;
 
   if (!visible || typeof document === 'undefined') {
     return null;
@@ -34,7 +38,7 @@ export function DropdownMenu({
         style={{ backgroundColor: theme.overlayMenu.backdropColor }}
       />
       <MenuPanel
-        $anchor={anchor}
+        $anchor={side}
         $menuTop={menuTop}
         $maxHeight={theme.overlayMenu.panelMaxHeight}
         $minWidth={theme.overlayMenu.panelMinWidth}

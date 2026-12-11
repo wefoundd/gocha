@@ -10,9 +10,17 @@ type Props = {
   onPress: () => void;
   onLongPress: () => void;
   onAvatarPress?: () => void;
+  divider?: boolean;
 };
 
-export function SwipeableChatListItem({ chat, selected, onPress, onLongPress, onAvatarPress }: Props) {
+export function SwipeableChatListItem({
+  chat,
+  selected,
+  onPress,
+  onLongPress,
+  onAvatarPress,
+  divider,
+}: Props) {
   const { preferences, applySwipeAction } = useChat();
   const { t } = useLanguage();
 
@@ -30,6 +38,7 @@ export function SwipeableChatListItem({ chat, selected, onPress, onLongPress, on
         onPress={onPress}
         onLongPress={onLongPress}
         onAvatarPress={onAvatarPress}
+        divider={divider}
       />
     </SwipeableRow>
   );

@@ -72,12 +72,12 @@ export function DurationPickerSheet({
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
+      <Pressable style={[styles.backdrop, { backgroundColor: theme.colors.scrim }]} onPress={onClose}>
         <Pressable
           style={[
             styles.sheet,
             {
-              backgroundColor: theme.colors.card,
+              backgroundColor: theme.colors.surface,
               borderColor: theme.colors.border,
               borderRadius: theme.radii.card,
             },
@@ -85,7 +85,7 @@ export function DurationPickerSheet({
           onPress={(event) => event.stopPropagation()}>
           <Text
             style={{
-              color: theme.colors.cardForeground,
+              color: theme.colors.text,
               fontFamily: theme.typography.sans,
               fontSize: 17,
               fontWeight: '600',
@@ -105,7 +105,7 @@ export function DurationPickerSheet({
                 style={[styles.row, { borderBottomColor: theme.colors.border }]}>
                 <Text
                   style={{
-                    color: theme.colors.cardForeground,
+                    color: theme.colors.text,
                     fontFamily: theme.typography.sans,
                     fontSize: 16,
                   }}>
@@ -122,7 +122,7 @@ export function DurationPickerSheet({
                 style={[styles.row, { borderBottomColor: theme.colors.border }]}>
                 <Text
                   style={{
-                    color: theme.colors.destructive,
+                    color: theme.colors.dangerText,
                     fontFamily: theme.typography.sans,
                     fontSize: 16,
                   }}>
@@ -140,7 +140,7 @@ export function DurationPickerSheet({
                 style={[styles.row, { borderBottomColor: theme.colors.border }]}>
                 <Text
                   style={{
-                    color: theme.colors.cardForeground,
+                    color: theme.colors.text,
                     fontFamily: theme.typography.sans,
                     fontSize: 16,
                   }}>
@@ -153,7 +153,7 @@ export function DurationPickerSheet({
           <View style={[styles.customBlock, { borderTopColor: theme.colors.border }]}>
             <Text
               style={{
-                color: theme.colors.mutedForeground,
+                color: theme.colors.textSecondary,
                 fontFamily: theme.typography.sans,
                 fontSize: 13,
                 marginBottom: 8,
@@ -166,12 +166,12 @@ export function DurationPickerSheet({
                 onChangeText={setCustomValue}
                 keyboardType="numeric"
                 placeholder="Amount"
-                placeholderTextColor={theme.colors.mutedForeground}
+                placeholderTextColor={theme.colors.textSecondary}
                 style={[
                   styles.customInput,
                   {
-                    backgroundColor: theme.colors.muted,
-                    color: theme.colors.cardForeground,
+                    backgroundColor: theme.colors.surfaceAlt,
+                    color: theme.colors.text,
                     borderColor: theme.colors.border,
                     borderRadius: theme.radii.card,
                   },
@@ -187,15 +187,15 @@ export function DurationPickerSheet({
                       style={[
                         styles.unitChip,
                         {
-                          backgroundColor: active ? theme.colors.primary : theme.colors.muted,
+                          backgroundColor: active ? theme.colors.primary : theme.colors.surfaceAlt,
                           borderRadius: theme.radii.pill,
                         },
                       ]}>
                       <Text
                         style={{
                           color: active
-                            ? theme.colors.primaryForeground
-                            : theme.colors.mutedForeground,
+                            ? theme.colors.onPrimary
+                            : theme.colors.textSecondary,
                           fontFamily: theme.typography.sans,
                           fontSize: 11,
                         }}>
@@ -217,7 +217,7 @@ export function DurationPickerSheet({
               ]}>
               <Text
                 style={{
-                  color: theme.colors.primaryForeground,
+                  color: theme.colors.onPrimary,
                   fontFamily: theme.typography.sans,
                   fontWeight: '600',
                 }}>
@@ -234,7 +234,6 @@ export function DurationPickerSheet({
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.45)',
     justifyContent: 'flex-end',
     padding: 16,
   },

@@ -13,6 +13,7 @@ import {
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
+import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
@@ -131,7 +132,7 @@ function chatSubtitle(chat: ChatRecord, t: (key: StringKey) => string): string {
 }
 
 export function ChatDetailScreen() {
-  const navigation = useNavigation();
+  const navigation = useNavigation<NativeStackNavigationProp<ChatsStackParamList>>();
   const tabNavigation =
     navigation.getParent<BottomTabNavigationProp<RootTabParamList>>();
   const route = useRoute<RouteProp<ChatsStackParamList, 'ChatDetail'>>();
@@ -612,12 +613,12 @@ export function ChatDetailScreen() {
           onPress={() => navigation.navigate('ChatInfo', { chatId: chat.id })}>
           <Text
             numberOfLines={1}
-            style={[theme.text.label, { color: colors.text, fontFamily: theme.typography.sans }]}>
+            style={[theme.text.label, styles.headerLine, { color: colors.text, fontFamily: theme.typography.sans }]}>
             {chat.name}
           </Text>
           <Text
             numberOfLines={1}
-            style={[theme.text.small, { color: colors.textSecondary, fontFamily: theme.typography.sans, fontWeight: '400' }]}>
+            style={[theme.text.small, styles.headerLine, { color: colors.textSecondary, fontFamily: theme.typography.sans, fontWeight: '400' }]}>
             {chatSubtitle(chat, t)}
           </Text>
         </Pressable>
@@ -704,7 +705,7 @@ export function ChatDetailScreen() {
           }
         }}
         ListFooterComponent={
-          showTypingIndicator ? <TypingIndicator label={typingLabel} /> : null
+          showTypingIndicator ? <TypingIndicator label={typingLabel} /> : undefined
         }
         renderItem={({ item, index }) => {
           const replySource = item.replyToId
@@ -887,7 +888,7 @@ export function ChatDetailScreen() {
         showOff={false}
         onClose={() => setMutePickerOpen(false)}
         onSelect={(seconds) => {
-          if (seconds !== null) {
+          if (typeof seconds === 'number') {
             chatApi.muteChat(chat.id, seconds);
           }
         }}
@@ -926,7 +927,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  headerText: { flex: 1, minWidth: 0, justifyContent: 'center' },
+  headerText: { flex: 1, minWidth: 0, justifyContent: 'center', alignItems: 'flex-start' },
+  headerLine: { maxWidth: '100%' },
   headerActions: { flexDirection: 'row', alignItems: 'center' },
   searchBar: {
     flexDirection: 'row',

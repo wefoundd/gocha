@@ -22,9 +22,18 @@ type Props = {
   onPress: () => void;
   onLongPress?: () => void;
   onAvatarPress?: () => void;
+  /** Hairline under the row. Off for the last row inside a grouped card. */
+  divider?: boolean;
 };
 
-export function ChatListItem({ chat, selected, onPress, onLongPress, onAvatarPress }: Props) {
+export function ChatListItem({
+  chat,
+  selected,
+  onPress,
+  onLongPress,
+  onAvatarPress,
+  divider = true,
+}: Props) {
   const { theme } = useGochaTheme();
   const { colors, spacing, sizes } = theme;
   const { t } = useLanguage();
@@ -101,6 +110,7 @@ export function ChatListItem({ chat, selected, onPress, onLongPress, onAvatarPre
             paddingVertical: spacing.md,
             paddingEnd: spacing.lg,
             borderBottomColor: colors.border,
+            borderBottomWidth: divider ? StyleSheet.hairlineWidth : 0,
           },
         ]}>
         <View style={[styles.topRow, { gap: spacing.sm }]}>
@@ -187,7 +197,6 @@ const styles = StyleSheet.create({
     minWidth: 0,
     alignSelf: 'stretch',
     justifyContent: 'center',
-    borderBottomWidth: StyleSheet.hairlineWidth,
   },
   topRow: {
     flexDirection: 'row',

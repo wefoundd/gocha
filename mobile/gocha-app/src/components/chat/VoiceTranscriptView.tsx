@@ -26,13 +26,13 @@ export function VoiceTranscriptView({ transcript, outgoing }: Props) {
     return null;
   }
 
-  const muted = outgoing ? theme.colors.primaryForeground : theme.colors.mutedForeground;
-  const body = outgoing ? theme.colors.primaryForeground : theme.colors.cardForeground;
-  const small = { fontFamily: theme.typography.sans, fontSize: 12 };
+  const muted = outgoing ? theme.colors.onPrimary : theme.colors.textSecondary;
+  const body = outgoing ? theme.colors.onPrimary : theme.colors.text;
+  const small = [theme.text.small, { fontFamily: theme.typography.sans, fontWeight: '400' as const }];
 
   if (transcript.state === 'pending') {
     return (
-      <Text accessibilityLiveRegion="polite" style={[small, styles.line, { color: muted, opacity: 0.8 }]}>
+      <Text accessibilityLiveRegion="polite" style={[small, styles.line, { color: muted }]}>
         {t('chat.transcribing')}
       </Text>
     );
@@ -51,7 +51,7 @@ export function VoiceTranscriptView({ transcript, outgoing }: Props) {
       </Pressable>
       {open ? (
         <>
-          <Text selectable style={[styles.text, { color: body, fontFamily: theme.typography.sans }]}>
+          <Text selectable style={[theme.text.caption, { color: body, fontFamily: theme.typography.sans }]}>
             {showOriginal ? transcript.originalText : transcript.text}
           </Text>
           {transcript.isTranslated ? (
@@ -72,9 +72,5 @@ const styles = StyleSheet.create({
     marginTop: 4,
     gap: 4,
     maxWidth: 240,
-  },
-  text: {
-    fontSize: 14,
-    lineHeight: 19,
   },
 });

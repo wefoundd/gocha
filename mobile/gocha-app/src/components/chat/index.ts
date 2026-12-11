@@ -10,7 +10,7 @@ export {
   type ComposerAttachmentKind,
   type ComposerSendPayload,
 } from './ChatComposer';
-export { ActionSheet } from './ActionSheet';
+export { ActionSheet, type ActionSheetItem } from './ActionSheet';
 export { ChatFilterBar } from './ChatFilterBar';
 export { GlobalSearchResults } from './GlobalSearchResults';
 export { SwipeableRow } from './SwipeableRow';

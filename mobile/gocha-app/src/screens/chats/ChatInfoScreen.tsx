@@ -87,8 +87,8 @@ export function ChatInfoScreen() {
         style={{ flex: 1, backgroundColor: theme.colors.background }}
         contentContainerStyle={styles.content}>
         <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-          <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-          <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans, fontSize: 16 }}>
+          <Ionicons name="chevron-back" size={22} color={theme.colors.primaryText} />
+          <Text style={{ color: theme.colors.primaryText, fontFamily: theme.typography.sans, fontSize: 16 }}>
             Chat
           </Text>
         </Pressable>
@@ -122,8 +122,8 @@ export function ChatInfoScreen() {
       style={{ flex: 1, backgroundColor: theme.colors.background }}
       contentContainerStyle={styles.content}>
       <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans, fontSize: 16 }}>
+        <Ionicons name="chevron-back" size={22} color={theme.colors.primaryText} />
+        <Text style={{ color: theme.colors.primaryText, fontFamily: theme.typography.sans, fontSize: 16 }}>
           Chat
         </Text>
       </Pressable>

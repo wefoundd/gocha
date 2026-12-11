@@ -5,6 +5,7 @@ import styled from 'styled-components';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { useGochaTheme } from '../../theme';
+import { useIsRtl } from '../ui/internal';
 import { AnimatedHamburgerMenu } from './AnimatedHamburgerMenu';
 import type { DropdownMenuItem } from './DropdownMenu';
 
@@ -43,6 +44,9 @@ export function HeaderOverflowMenu({
   icon,
 }: Props) {
   const { theme } = useGochaTheme();
+  // Raw CSS does not mirror like React Native's left/right, so flip the side in RTL.
+  const isRtl = useIsRtl();
+  const side: 'left' | 'right' = isRtl ? (anchor === 'right' ? 'left' : 'right') : anchor;
   const anchorRef = useRef<HTMLDivElement>(null);
   const [triggerRect, setTriggerRect] = useState<TriggerRect | null>(null);
   const menuZ = theme.overlayMenu.zIndex;
@@ -83,7 +87,7 @@ export function HeaderOverflowMenu({
       onPress={onPress}
       accessibilityLabel={accessibilityLabel}
       strokeColor={strokeColor}
-        icon={icon}
+      icon={icon}
       size={size}
     />
   );
@@ -100,7 +104,7 @@ export function HeaderOverflowMenu({
               $z={menuZ - 1}
             />
             <MenuPanel
-              $anchor={anchor}
+              $anchor={side}
               $menuTop={menuTop}
               $maxHeight={theme.overlayMenu.panelMaxHeight}
               $minWidth={theme.overlayMenu.panelMinWidth}
