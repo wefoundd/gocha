@@ -29,6 +29,14 @@ const en: CardDictionary = {
   'card.rsvp.going': 'Going',
   'card.rsvp.maybe': 'Maybe',
   'card.rsvp.cant': "Can't go",
+  'card.action.joinRide': "I'm in",
+  'card.action.leaveRide': 'Leave',
+  'card.action.closeRide': 'Close ride',
+  'card.status.youreIn': "You're in",
+  'card.status.full': 'Full',
+  'card.ride.seatsLeft': '{count} of {total} seats left',
+  'card.ride.oneSeatLeft': '1 of {total} seats left',
+  'card.ride.noSeatsLeft': 'No seats left',
   'card.updateToRespond': 'Update Gocha to respond',
 };
 
@@ -53,6 +61,14 @@ const he: CardDictionary = {
   'card.rsvp.going': 'מגיע',
   'card.rsvp.maybe': 'אולי',
   'card.rsvp.cant': 'לא מגיע',
+  'card.action.joinRide': 'אני בפנים',
+  'card.action.leaveRide': 'יציאה',
+  'card.action.closeRide': 'סגור נסיעה',
+  'card.status.youreIn': 'אתה בפנים',
+  'card.status.full': 'מלא',
+  'card.ride.seatsLeft': 'נותרו {count} מתוך {total} מקומות',
+  'card.ride.oneSeatLeft': 'נותר מקום אחד מתוך {total}',
+  'card.ride.noSeatsLeft': 'אין מקומות פנויים',
   'card.updateToRespond': 'עדכן את Gocha כדי להגיב',
 };
 
@@ -77,6 +93,14 @@ const es: CardDictionary = {
   'card.rsvp.going': 'Voy',
   'card.rsvp.maybe': 'Quizás',
   'card.rsvp.cant': 'No puedo',
+  'card.action.joinRide': 'Me apunto',
+  'card.action.leaveRide': 'Salir',
+  'card.action.closeRide': 'Cerrar viaje',
+  'card.status.youreIn': 'Estás dentro',
+  'card.status.full': 'Completo',
+  'card.ride.seatsLeft': 'Quedan {count} de {total} plazas',
+  'card.ride.oneSeatLeft': 'Queda 1 de {total} plazas',
+  'card.ride.noSeatsLeft': 'No quedan plazas',
   'card.updateToRespond': 'Actualiza Gocha para responder',
 };
 
@@ -101,6 +125,14 @@ const fr: CardDictionary = {
   'card.rsvp.going': 'J’y vais',
   'card.rsvp.maybe': 'Peut-être',
   'card.rsvp.cant': 'Je ne peux pas',
+  'card.action.joinRide': 'Je viens',
+  'card.action.leaveRide': 'Quitter',
+  'card.action.closeRide': 'Clore le trajet',
+  'card.status.youreIn': 'Vous y êtes',
+  'card.status.full': 'Complet',
+  'card.ride.seatsLeft': '{count} places sur {total} restantes',
+  'card.ride.oneSeatLeft': '1 place sur {total} restante',
+  'card.ride.noSeatsLeft': 'Plus de places',
   'card.updateToRespond': 'Mettez Gocha à jour pour répondre',
 };
 
@@ -125,6 +157,14 @@ const ar: CardDictionary = {
   'card.rsvp.going': 'سأحضر',
   'card.rsvp.maybe': 'ربما',
   'card.rsvp.cant': 'لا أستطيع',
+  'card.action.joinRide': 'أنا معكم',
+  'card.action.leaveRide': 'انسحاب',
+  'card.action.closeRide': 'إغلاق الرحلة',
+  'card.status.youreIn': 'أنت مشارك',
+  'card.status.full': 'ممتلئة',
+  'card.ride.seatsLeft': 'متبقٍ {count} من {total} مقاعد',
+  'card.ride.oneSeatLeft': 'متبقٍ مقعد واحد من {total}',
+  'card.ride.noSeatsLeft': 'لا مقاعد متبقية',
   'card.updateToRespond': 'حدّث Gocha للرد',
 };
 
@@ -149,6 +189,14 @@ const ru: CardDictionary = {
   'card.rsvp.going': 'Иду',
   'card.rsvp.maybe': 'Может быть',
   'card.rsvp.cant': 'Не смогу',
+  'card.action.joinRide': 'Я еду',
+  'card.action.leaveRide': 'Выйти',
+  'card.action.closeRide': 'Закрыть поездку',
+  'card.status.youreIn': 'Вы едете',
+  'card.status.full': 'Мест нет',
+  'card.ride.seatsLeft': 'Свободно мест: {count} из {total}',
+  'card.ride.oneSeatLeft': 'Свободно мест: 1 из {total}',
+  'card.ride.noSeatsLeft': 'Свободных мест нет',
   'card.updateToRespond': 'Обновите Gocha, чтобы ответить',
 };
 
@@ -173,6 +221,14 @@ const de: CardDictionary = {
   'card.rsvp.going': 'Dabei',
   'card.rsvp.maybe': 'Vielleicht',
   'card.rsvp.cant': 'Kann nicht',
+  'card.action.joinRide': 'Ich bin dabei',
+  'card.action.leaveRide': 'Aussteigen',
+  'card.action.closeRide': 'Fahrt beenden',
+  'card.status.youreIn': 'Du bist dabei',
+  'card.status.full': 'Voll',
+  'card.ride.seatsLeft': '{count} von {total} Plätzen frei',
+  'card.ride.oneSeatLeft': '1 von {total} Plätzen frei',
+  'card.ride.noSeatsLeft': 'Keine Plätze frei',
   'card.updateToRespond': 'Aktualisiere Gocha, um zu antworten',
 };
 
@@ -197,6 +253,14 @@ const pt: CardDictionary = {
   'card.rsvp.going': 'Vou',
   'card.rsvp.maybe': 'Talvez',
   'card.rsvp.cant': 'Não posso',
+  'card.action.joinRide': 'Eu vou',
+  'card.action.leaveRide': 'Sair',
+  'card.action.closeRide': 'Encerrar carona',
+  'card.status.youreIn': 'Você vai',
+  'card.status.full': 'Lotado',
+  'card.ride.seatsLeft': '{count} de {total} lugares livres',
+  'card.ride.oneSeatLeft': '1 de {total} lugares livre',
+  'card.ride.noSeatsLeft': 'Sem lugares livres',
   'card.updateToRespond': 'Atualize o Gocha para responder',
 };
 

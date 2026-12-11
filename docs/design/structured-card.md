@@ -56,6 +56,8 @@ The server resolves every slot for the viewer; the app has no type rules. Presen
 | poll | closed | Closed badge, choices disabled, results stay (not compact) | same |
 | rsvp | open | rows when/where, Going/Maybe/Can't go, secondary "Close RSVP" | same without close |
 | rsvp | closed | Closed badge, choices disabled | same |
+| ride | open | title "origin → destination", rows date / time / riders ("A, B, C +2"), footnote "N of M seats left", secondary "Close ride" | not in: primary "I'm in" (none when full: Full badge); in: You're in badge, secondary "Leave" |
+| ride | closed | Closed badge, no action | same |
 
 The poster is not offered "Claim" on their own giveaway (the old `canClaim` flag still says true; the server still accepts it).
 
@@ -78,7 +80,13 @@ Every action goes through `GroupPostService::act`, which locks the message row, 
 | `unclaim` | a member who holds no claim | 422 `NOT_CLAIMER` |
 | `vote` | the poll / RSVP is closed | 422 `CLOSED` |
 | `close` | not the poster | 403 `FORBIDDEN` |
+| `join` | the ride is closed / has no seat left (a rider's own repeat is a no-op) | 409 `CLOSED` / `RIDE_FULL` |
+| `join` | the poster joins their own ride | 422 `OWN_RIDE` |
+| `leave` | not on the ride / the ride is closed | 409 `NOT_JOINED` / `CLOSED` |
+| `close` | a ride already closed | 409 `CLOSED` |
 | `taken`, `release` | not the poster | 403 `FORBIDDEN` |
+
+Ride seats (2-06): a join counts the `rider` responses under the message row lock, so two taps for the last seat give one seat and one `RIDE_FULL` (`tests/Feature/RidePostTest.php`).
 
 Offer status: the stored `status`; an offer saved without one (early builds) is `taken` when its claims >= `quantity` (or the poster closed it), else `available`. `post.offer.status` and the card use the same rule.
 
@@ -104,6 +112,6 @@ The app shows no optimistic state: the pressed control shows a spinner and the o
 
 ## 7. Files
 
-- Server: `app/Services/Chat/Cards/` (`Card`, `CardPresenter`, `StructuredCardFactory`, `Offer|Poll|RsvpCardPresenter`), wired in `MessagePayloadFactory::cardPayload`.
+- Server: `app/Services/Chat/Cards/` (`Card`, `CardPresenter`, `StructuredCardFactory`, `Offer|Poll|Rsvp|RideCardPresenter`), wired in `MessagePayloadFactory::cardPayload`.
 - App: `src/components/ui/StructuredCard.tsx` (drawing), `structuredCardModel.ts` (parsing, mode, labels; unit tested in `__tests__/structuredCard.test.ts`), `src/i18n/cardStrings.ts`.
 - Since 2-05 offer, poll and RSVP are drawn by `StructuredCard`. `components/chat/GroupPostCards.tsx` draws only a post with no `card` (cached from a server older than 2-02). Stale-tap rules: `tests/Feature/GroupPostStaleTapTest.php`.
