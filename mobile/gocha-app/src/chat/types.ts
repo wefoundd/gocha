@@ -13,6 +13,8 @@ export type MessageType =
   | 'offer'
   | 'poll'
   | 'rsvp'
+  /** A community ride (2-06). Drawn only from `card`; no old `post` drawing. */
+  | 'ride'
   /** A call-log entry the server writes when a call is over (1B-02). */
   | 'call';
 
@@ -74,10 +76,31 @@ export type RsvpPost = {
   canClose: boolean;
 };
 
+/** `post.ride` (2-06), resolved for this viewer. The card is drawn from `card`. */
+export type RidePost = {
+  origin: string;
+  destination: string;
+  /** `YYYY-MM-DD`. */
+  date: string;
+  /** `HH:mm`. */
+  time: string;
+  seats: number;
+  seatsTaken: number;
+  seatsLeft: number;
+  full: boolean;
+  closed: boolean;
+  riders: { userId: number; name: string }[];
+  myJoined: boolean;
+  canJoin: boolean;
+  canLeave: boolean;
+  canClose: boolean;
+};
+
 export type MessagePost = {
   offer?: OfferPost;
   poll?: PollPost;
   rsvp?: RsvpPost;
+  ride?: RidePost;
 };
 
 export type ChatMessage = {

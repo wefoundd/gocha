@@ -56,12 +56,43 @@ The server resolves every slot for the viewer; the app has no type rules. Presen
 | poll | closed | Closed badge, choices disabled, results stay (not compact) | same |
 | rsvp | open | rows when/where, Going/Maybe/Can't go, secondary "Close RSVP" | same without close |
 | rsvp | closed | Closed badge, choices disabled | same |
+| ride | open | title "origin → destination", rows date / time / riders ("A, B, C +2"), footnote "N of M seats left", secondary "Close ride" | not in: primary "I'm in" (none when full: Full badge); in: You're in badge, secondary "Leave" |
+| ride | closed | Closed badge, no action | same |
 
 The poster is not offered "Claim" on their own giveaway (the old `canClaim` flag still says true; the server still accepts it).
 
 ## 4. Actions
 
-The app sends `POST /api/conversations/{id}/messages/{message}/act` with `action` = the action's (or choice's) `id`/`action` and `choice`, unchanged. Every action goes through `GroupPostService::act`, which locks the message row, checks the actor and the current state, and refuses stale taps (`ALREADY_TAKEN` 409, `CLOSED` 422, `FORBIDDEN` 403). The card is a hint, never a permission. The answer, and `message.updated` to every member (`docs/design/realtime.md`), carry the new per-viewer card.
+The app sends `POST /api/conversations/{id}/messages/{message}/act`:
+
+- a button: `action` = its `id`, plus `choice` when the button has one;
+- a choice: `action` = its `action`, `choice` = its `id`, and `selected` = the opposite of the choice's `selected` (the state the viewer asked for).
+
+Every action goes through `GroupPostService::act`, which locks the message row, checks the actor and the current state. The card is a hint, never a permission. The answer, and `message.updated` to every member (`docs/design/realtime.md`), carry the new per-viewer card.
+
+**Stale taps (2-05).** A tap made from an out-of-date card is refused, or has no effect, never the reverse of what the card showed:
+
+| Action | Refused when | Answer |
+|---|---|---|
+| `claim` | the offer is taken or closed by the poster (the claimer's own repeat is a no-op) | 409 `ALREADY_TAKEN` |
+| `taken` | the offer is not `available` (claimed or already marked) | 409 `ALREADY_TAKEN` |
+| `release` | the offer is not `taken` (already released or unclaimed) | 409 `NOT_TAKEN` |
+| `unclaim` | a member who holds no claim | 422 `NOT_CLAIMER` |
+| `vote` | the poll / RSVP is closed | 422 `CLOSED` |
+| `close` | not the poster | 403 `FORBIDDEN` |
+| `join` | the ride is closed / has no seat left (a rider's own repeat is a no-op) | 409 `CLOSED` / `RIDE_FULL` |
+| `join` | the poster joins their own ride | 422 `OWN_RIDE` |
+| `leave` | not on the ride / the ride is closed | 409 `NOT_JOINED` / `CLOSED` |
+| `close` | a ride already closed | 409 `CLOSED` |
+| `taken`, `release` | not the poster | 403 `FORBIDDEN` |
+
+Ride seats (2-06): a join counts the `rider` responses under the message row lock, so two taps for the last seat give one seat and one `RIDE_FULL` (`tests/Feature/RidePostTest.php`).
+
+Offer status: the stored `status`; an offer saved without one (early builds) is `taken` when its claims >= `quantity` (or the poster closed it), else `available`. `post.offer.status` and the card use the same rule.
+
+Votes: with `selected: true` the choice ends up voted (already voted = no-op; single-choice polls and RSVPs move the vote); with `selected: false` it ends up not voted (not voted = no-op, other votes untouched). Without `selected` (shipped apps) a vote toggles, as before. A wrong-type `selected` is a 422.
+
+The app shows no optimistic state: the pressed control shows a spinner and the others are disabled until the answer arrives; on an error it rereads the chat so the card shows the server's state.
 
 ## 5. Adding a type
 
@@ -81,6 +112,6 @@ The app sends `POST /api/conversations/{id}/messages/{message}/act` with `action
 
 ## 7. Files
 
-- Server: `app/Services/Chat/Cards/` (`Card`, `CardPresenter`, `StructuredCardFactory`, `Offer|Poll|RsvpCardPresenter`), wired in `MessagePayloadFactory::cardPayload`.
+- Server: `app/Services/Chat/Cards/` (`Card`, `CardPresenter`, `StructuredCardFactory`, `Offer|Poll|Rsvp|RideCardPresenter`), wired in `MessagePayloadFactory::cardPayload`.
 - App: `src/components/ui/StructuredCard.tsx` (drawing), `structuredCardModel.ts` (parsing, mode, labels; unit tested in `__tests__/structuredCard.test.ts`), `src/i18n/cardStrings.ts`.
-- The offer, poll and RSVP bubbles still use `components/chat/GroupPostCards.tsx`; moving them onto `StructuredCard` is 2-05.
+- Since 2-05 offer, poll and RSVP are drawn by `StructuredCard`. `components/chat/GroupPostCards.tsx` draws only a post with no `card` (cached from a server older than 2-02). Stale-tap rules: `tests/Feature/GroupPostStaleTapTest.php`.

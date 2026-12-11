@@ -1,127 +1,92 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, Text, TextInput, View, StyleSheet } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useNavigation } from '@react-navigation/native';
-import Ionicons from '@expo/vector-icons/Ionicons';
 
-import { CtaButton } from '../../components/brand';
-import { SettingsToggleRow } from '../../components/app';
+import { SettingsGroup, SettingsPage } from '../../components/app';
+import { Button, ListRow, Switch, TextField } from '../../components/ui';
 import { useChat } from '../../chat/ChatContext';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
 
 export function ChatListsSettingsScreen() {
   const navigation = useNavigation();
   const { theme } = useGochaTheme();
+  const { t } = useLanguage();
   const { lists, preferences, setListsEnabled, createList, deleteList, muteList, unmuteList } =
     useChat();
   const [newName, setNewName] = useState('');
+  const { spacing } = theme;
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={26} color={theme.colors.primary} />
-      </Pressable>
-      <Text
-        style={{
-          color: theme.colors.cardForeground,
-          fontFamily: theme.typography.serif,
-          fontSize: 26,
-          marginBottom: 16,
-        }}>
-        Chat lists
-      </Text>
-
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.card,
-          },
-        ]}>
-        <SettingsToggleRow
+    <SettingsPage title={t('lists.title')} onBack={() => navigation.goBack()} keyboard>
+      <SettingsGroup>
+        <ListRow
           icon="list-outline"
-          label="Show list filters on Chats"
-          value={preferences.listsEnabled}
-          onValueChange={setListsEnabled}
+          title={t('lists.showFilters')}
+          divider={false}
+          right={
+            <Switch
+              value={preferences.listsEnabled}
+              onValueChange={setListsEnabled}
+              accessibilityLabel={t('lists.showFilters')}
+            />
+          }
+        />
+      </SettingsGroup>
+
+      {lists.length > 0 ? (
+        <SettingsGroup title={t('lists.section')}>
+          {lists.map((list, index) => (
+            <ListRow
+              key={list.id}
+              title={list.name}
+              subtitle={t('lists.chatCount').replace('{count}', String(list.chatIds.length))}
+              divider={index < lists.length - 1}
+              right={
+                <View style={[styles.actions, { gap: spacing.xs }]}>
+                  <Button
+                    label={list.muted ? t('lists.unmute') : t('lists.mute')}
+                    variant="ghost"
+                    size="small"
+                    onPress={() => (list.muted ? unmuteList(list.id) : muteList(list.id))}
+                  />
+                  <Button
+                    label={t('common.delete')}
+                    variant="ghost"
+                    size="small"
+                    accessibilityLabel={`${t('common.delete')} ${list.name}`}
+                    onPress={() => deleteList(list.id)}
+                  />
+                </View>
+              }
+            />
+          ))}
+        </SettingsGroup>
+      ) : null}
+
+      <View style={{ gap: spacing.md }}>
+        <TextField
+          label={t('lists.new')}
+          value={newName}
+          onChangeText={setNewName}
+          placeholder={t('lists.namePlaceholder')}
+        />
+        <Button
+          label={t('lists.create')}
+          icon="add"
+          fullWidth
+          onPress={() => {
+            if (newName.trim()) {
+              createList(newName.trim());
+              setNewName('');
+            }
+          }}
         />
       </View>
-
-      {lists.map((list) => (
-        <View
-          key={list.id}
-          style={[
-            styles.listCard,
-            {
-              backgroundColor: theme.colors.card,
-              borderColor: theme.colors.border,
-              borderRadius: theme.radii.card,
-            },
-          ]}>
-          <Text style={{ color: theme.colors.cardForeground, fontSize: 16, fontWeight: '600' }}>
-            {list.name}
-          </Text>
-          <Text style={{ color: theme.colors.mutedForeground, fontSize: 13 }}>
-            {list.chatIds.length} chats
-          </Text>
-          <View style={styles.row}>
-            <Pressable onPress={() => (list.muted ? unmuteList(list.id) : muteList(list.id))}>
-              <Text style={{ color: theme.colors.primary }}>
-                {list.muted ? 'Unmute list' : 'Mute list'}
-              </Text>
-            </Pressable>
-            <Pressable onPress={() => deleteList(list.id)}>
-              <Text style={{ color: theme.colors.destructive }}>Delete</Text>
-            </Pressable>
-          </View>
-        </View>
-      ))}
-
-      <TextInput
-        value={newName}
-        onChangeText={setNewName}
-        placeholder="New list name"
-        placeholderTextColor={theme.colors.mutedForeground}
-        style={[
-          styles.input,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.border,
-            color: theme.colors.cardForeground,
-            borderRadius: theme.radii.card,
-          },
-        ]}
-      />
-      <CtaButton
-        label="Create list"
-        onPress={() => {
-          if (newName.trim()) {
-            createList(newName.trim());
-            setNewName('');
-          }
-        }}
-      />
-    </ScrollView>
+    </SettingsPage>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { padding: 16, paddingBottom: 32 },
-  back: { marginBottom: 8 },
-  card: { borderWidth: 1, paddingHorizontal: 12, marginBottom: 16 },
-  listCard: {
-    borderWidth: 1,
-    padding: 14,
-    marginBottom: 12,
-    gap: 6,
-  },
-  row: { flexDirection: 'row', gap: 16, marginTop: 8 },
-  input: {
-    borderWidth: 1,
-    padding: 12,
-    marginBottom: 12,
-    marginTop: 8,
-  },
+  actions: { flexDirection: 'row', alignItems: 'center' },
 });

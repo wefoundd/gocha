@@ -42,7 +42,7 @@ function FallbackBody({ onRetry }: { onRetry: () => void }) {
       <EmptyState
         icon="alert-circle-outline"
         title={translate(language, 'bootstrap.title')}
-        message={translate(language, 'bootstrap.message')}
+        message={translate(language, 'bootstrap.body')}
         actionLabel={translate(language, 'bootstrap.reload')}
         onAction={onRetry}
       />

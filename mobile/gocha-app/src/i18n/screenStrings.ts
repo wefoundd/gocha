@@ -13,11 +13,8 @@
 import type { AppLanguageCode } from './languages';
 
 const en = {
-  'common.back': 'Back',
-  'common.close': 'Close',
   'common.loading': 'Loading',
   'common.tryAgain': 'Try again',
-  'common.selected': 'Selected',
   'common.gochaUser': 'Gocha user',
 
   'auth.logo': 'Gocha logo',
@@ -98,15 +95,13 @@ const en = {
   'consent.continue': 'Continue',
   'consent.saveFailed': 'Could not save your choice. Please try again.',
 
-  'bootstrap.title': 'Something went wrong',
-  'bootstrap.message': 'Reload to sign in again or restore your session.',
-  'bootstrap.reload': 'Reload',
 
   'discover.aroundMe': 'Around Me',
   'discover.businesses': 'Businesses',
 
   'aroundMe.intro': 'Discover local public groups with a location. Private groups stay invite-only.',
   'aroundMe.members': '{count} members',
+  'aroundMe.discoverable': 'Discoverable',
   'aroundMe.requestToJoin': 'Request to join',
   'aroundMe.requested': 'Requested',
   'aroundMe.joined': 'Joined',
@@ -219,11 +214,8 @@ export type ScreenStringKey = keyof typeof en;
 type ScreenDictionary = Partial<Record<ScreenStringKey, string>>;
 
 const he: ScreenDictionary = {
-  'common.back': 'חזרה',
-  'common.close': 'סגירה',
   'common.loading': 'טוען',
   'common.tryAgain': 'נסו שוב',
-  'common.selected': 'נבחר',
   'common.gochaUser': 'משתמש Gocha',
   'auth.logo': 'הלוגו של Gocha',
   'auth.createAccountTitle': 'יצירת חשבון',
@@ -291,13 +283,11 @@ const he: ScreenDictionary = {
   'consent.aiTitle': 'תכונות בינה מלאכותית',
   'consent.continue': 'המשך',
   'consent.saveFailed': 'לא ניתן לשמור את הבחירה. נסו שוב.',
-  'bootstrap.title': 'משהו השתבש',
-  'bootstrap.message': 'טענו מחדש כדי להתחבר שוב או לשחזר את ההפעלה.',
-  'bootstrap.reload': 'טעינה מחדש',
   'discover.aroundMe': 'סביבי',
   'discover.businesses': 'עסקים',
   'aroundMe.intro': 'גלו קבוצות ציבוריות מקומיות עם מיקום. קבוצות פרטיות נשארות בהזמנה בלבד.',
   'aroundMe.members': '{count} חברים',
+  'aroundMe.discoverable': 'ניתן לגילוי',
   'aroundMe.requestToJoin': 'בקשת הצטרפות',
   'aroundMe.requested': 'הבקשה נשלחה',
   'aroundMe.joined': 'הצטרפת',
@@ -399,11 +389,8 @@ const he: ScreenDictionary = {
 };
 
 const ar: ScreenDictionary = {
-  'common.back': 'رجوع',
-  'common.close': 'إغلاق',
   'common.loading': 'جارٍ التحميل',
   'common.tryAgain': 'حاول مرة أخرى',
-  'common.selected': 'محدد',
   'common.gochaUser': 'مستخدم Gocha',
   'auth.logo': 'شعار Gocha',
   'auth.createAccountTitle': 'أنشئ حسابك',
@@ -471,13 +458,11 @@ const ar: ScreenDictionary = {
   'consent.aiTitle': 'ميزات الذكاء الاصطناعي',
   'consent.continue': 'متابعة',
   'consent.saveFailed': 'تعذّر حفظ اختيارك. حاول مرة أخرى.',
-  'bootstrap.title': 'حدث خطأ ما',
-  'bootstrap.message': 'أعد التحميل لتسجيل الدخول مجددًا أو لاستعادة جلستك.',
-  'bootstrap.reload': 'إعادة التحميل',
   'discover.aroundMe': 'حولي',
   'discover.businesses': 'الأعمال',
   'aroundMe.intro': 'اكتشف المجموعات العامة المحلية التي لها موقع. المجموعات الخاصة تبقى بالدعوة فقط.',
   'aroundMe.members': '{count} عضو',
+  'aroundMe.discoverable': 'قابلة للاكتشاف',
   'aroundMe.requestToJoin': 'طلب الانضمام',
   'aroundMe.requested': 'تم الطلب',
   'aroundMe.joined': 'منضم',
@@ -579,11 +564,8 @@ const ar: ScreenDictionary = {
 };
 
 const es: ScreenDictionary = {
-  'common.back': 'Atrás',
-  'common.close': 'Cerrar',
   'common.loading': 'Cargando',
   'common.tryAgain': 'Reintentar',
-  'common.selected': 'Seleccionado',
   'common.gochaUser': 'Usuario de Gocha',
   'auth.logo': 'Logo de Gocha',
   'auth.createAccountTitle': 'Crea tu cuenta',
@@ -651,13 +633,11 @@ const es: ScreenDictionary = {
   'consent.aiTitle': 'Funciones de IA',
   'consent.continue': 'Continuar',
   'consent.saveFailed': 'No se pudo guardar tu elección. Inténtalo de nuevo.',
-  'bootstrap.title': 'Algo salió mal',
-  'bootstrap.message': 'Recarga para volver a entrar o recuperar tu sesión.',
-  'bootstrap.reload': 'Recargar',
   'discover.aroundMe': 'Cerca de mí',
   'discover.businesses': 'Negocios',
   'aroundMe.intro': 'Descubre grupos públicos locales con ubicación. Los grupos privados siguen siendo solo por invitación.',
   'aroundMe.members': '{count} miembros',
+  'aroundMe.discoverable': 'Visible',
   'aroundMe.requestToJoin': 'Solicitar unirse',
   'aroundMe.requested': 'Solicitado',
   'aroundMe.joined': 'Te uniste',
@@ -759,11 +739,8 @@ const es: ScreenDictionary = {
 };
 
 const fr: ScreenDictionary = {
-  'common.back': 'Retour',
-  'common.close': 'Fermer',
   'common.loading': 'Chargement',
   'common.tryAgain': 'Réessayer',
-  'common.selected': 'Sélectionné',
   'common.gochaUser': 'Utilisateur Gocha',
   'auth.logo': 'Logo Gocha',
   'auth.createAccountTitle': 'Créez votre compte',
@@ -831,13 +808,11 @@ const fr: ScreenDictionary = {
   'consent.aiTitle': 'Fonctions d’IA',
   'consent.continue': 'Continuer',
   'consent.saveFailed': 'Impossible d’enregistrer votre choix. Réessayez.',
-  'bootstrap.title': 'Un problème est survenu',
-  'bootstrap.message': 'Rechargez pour vous reconnecter ou restaurer votre session.',
-  'bootstrap.reload': 'Recharger',
   'discover.aroundMe': 'Autour de moi',
   'discover.businesses': 'Commerces',
   'aroundMe.intro': 'Découvrez les groupes publics locaux avec une adresse. Les groupes privés restent sur invitation.',
   'aroundMe.members': '{count} membres',
+  'aroundMe.discoverable': 'Visible',
   'aroundMe.requestToJoin': 'Demander à rejoindre',
   'aroundMe.requested': 'Demande envoyée',
   'aroundMe.joined': 'Membre',
@@ -939,11 +914,8 @@ const fr: ScreenDictionary = {
 };
 
 const ru: ScreenDictionary = {
-  'common.back': 'Назад',
-  'common.close': 'Закрыть',
   'common.loading': 'Загрузка',
   'common.tryAgain': 'Повторить',
-  'common.selected': 'Выбрано',
   'common.gochaUser': 'Пользователь Gocha',
   'auth.logo': 'Логотип Gocha',
   'auth.createAccountTitle': 'Создайте аккаунт',
@@ -1011,13 +983,11 @@ const ru: ScreenDictionary = {
   'consent.aiTitle': 'Функции ИИ',
   'consent.continue': 'Продолжить',
   'consent.saveFailed': 'Не удалось сохранить выбор. Попробуйте ещё раз.',
-  'bootstrap.title': 'Что-то пошло не так',
-  'bootstrap.message': 'Перезагрузите, чтобы войти снова или восстановить сеанс.',
-  'bootstrap.reload': 'Перезагрузить',
   'discover.aroundMe': 'Рядом',
   'discover.businesses': 'Бизнесы',
   'aroundMe.intro': 'Находите местные открытые группы с адресом. Закрытые группы доступны только по приглашению.',
   'aroundMe.members': 'Участников: {count}',
+  'aroundMe.discoverable': 'Открытая',
   'aroundMe.requestToJoin': 'Подать заявку',
   'aroundMe.requested': 'Заявка отправлена',
   'aroundMe.joined': 'Вы участник',
@@ -1119,11 +1089,8 @@ const ru: ScreenDictionary = {
 };
 
 const de: ScreenDictionary = {
-  'common.back': 'Zurück',
-  'common.close': 'Schließen',
   'common.loading': 'Wird geladen',
   'common.tryAgain': 'Erneut versuchen',
-  'common.selected': 'Ausgewählt',
   'common.gochaUser': 'Gocha-Nutzer',
   'auth.logo': 'Gocha-Logo',
   'auth.createAccountTitle': 'Konto erstellen',
@@ -1191,13 +1158,11 @@ const de: ScreenDictionary = {
   'consent.aiTitle': 'KI-Funktionen',
   'consent.continue': 'Weiter',
   'consent.saveFailed': 'Deine Auswahl konnte nicht gespeichert werden. Bitte versuche es erneut.',
-  'bootstrap.title': 'Etwas ist schiefgelaufen',
-  'bootstrap.message': 'Lade neu, um dich wieder anzumelden oder deine Sitzung wiederherzustellen.',
-  'bootstrap.reload': 'Neu laden',
   'discover.aroundMe': 'In der Nähe',
   'discover.businesses': 'Geschäfte',
   'aroundMe.intro': 'Entdecke öffentliche Gruppen mit Standort in deiner Nähe. Private Gruppen bleiben nur auf Einladung.',
   'aroundMe.members': '{count} Mitglieder',
+  'aroundMe.discoverable': 'Auffindbar',
   'aroundMe.requestToJoin': 'Beitritt anfragen',
   'aroundMe.requested': 'Angefragt',
   'aroundMe.joined': 'Beigetreten',
@@ -1299,11 +1264,8 @@ const de: ScreenDictionary = {
 };
 
 const pt: ScreenDictionary = {
-  'common.back': 'Voltar',
-  'common.close': 'Fechar',
   'common.loading': 'Carregando',
   'common.tryAgain': 'Tentar de novo',
-  'common.selected': 'Selecionado',
   'common.gochaUser': 'Usuário do Gocha',
   'auth.logo': 'Logo do Gocha',
   'auth.createAccountTitle': 'Crie sua conta',
@@ -1371,13 +1333,11 @@ const pt: ScreenDictionary = {
   'consent.aiTitle': 'Recursos de IA',
   'consent.continue': 'Continuar',
   'consent.saveFailed': 'Não foi possível salvar sua escolha. Tente de novo.',
-  'bootstrap.title': 'Algo deu errado',
-  'bootstrap.message': 'Recarregue para entrar de novo ou restaurar sua sessão.',
-  'bootstrap.reload': 'Recarregar',
   'discover.aroundMe': 'Perto de mim',
   'discover.businesses': 'Negócios',
   'aroundMe.intro': 'Descubra grupos públicos locais com endereço. Grupos privados continuam só por convite.',
   'aroundMe.members': '{count} membros',
+  'aroundMe.discoverable': 'Visível',
   'aroundMe.requestToJoin': 'Pedir para entrar',
   'aroundMe.requested': 'Pedido enviado',
   'aroundMe.joined': 'Participando',

@@ -1,3 +1,8 @@
+/**
+ * Legacy drawing of offer, poll and RSVP posts, kept only for a post with no
+ * `card` (cached from a server older than 2-02). Every other post is drawn by
+ * `ui/StructuredCard` (2-05).
+ */
 import { Image, Pressable, Text, View, StyleSheet } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 

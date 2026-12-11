@@ -1,5 +1,5 @@
-import { useCallback } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { useLanguage } from '../../i18n/LanguageContext';
@@ -7,20 +7,29 @@ import { cardString } from '../../i18n/cardStrings';
 import { useGochaTheme } from '../../theme';
 import { Button } from './Button';
 import {
+  actionRequest,
   cardMode,
+  choiceRequest,
   choiceShare,
+  requestKey,
   resolveCardLabel,
   rowIcon,
   rowLine,
   type CardAction,
+  type CardActRequest,
   type CardBadge,
   type StructuredCardData,
 } from './structuredCardModel';
 
 export type StructuredCardProps = {
   card: StructuredCardData;
-  /** Sends `act` with the action id and choice exactly as the server gave them. */
-  onAct?: (actionId: string, choice?: string) => void;
+  /**
+   * Sends `act` (see `actionRequest` / `choiceRequest`). While the returned
+   * promise is pending the pressed control shows a spinner and the others are
+   * disabled; the new card then comes from the server (the answer and
+   * `message.updated`). Nothing is changed optimistically.
+   */
+  onAct?: (request: CardActRequest) => Promise<unknown> | void;
   /** The card image failed to load (its signed link may have expired). */
   onMediaError?: (url: string) => void;
 };
@@ -42,9 +51,27 @@ export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProp
     [language],
   );
 
-  const press = (action: CardAction) => {
-    if (action.enabled) onAct?.(action.id, action.choice ?? undefined);
+  const [pending, setPending] = useState<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => () => {
+    mounted.current = false;
+  }, []);
+
+  const send = (request: CardActRequest) => {
+    if (!onAct || pending) return;
+    const key = requestKey(request);
+    setPending(key);
+    Promise.resolve(onAct(request))
+      .catch(() => undefined)
+      .finally(() => {
+        if (mounted.current) setPending((current) => (current === key ? null : current));
+      });
   };
+
+  const press = (action: CardAction) => {
+    if (action.enabled) send(actionRequest(action));
+  };
+  const busy = (action: CardAction) => pending === requestKey(actionRequest(action));
 
   const badge = (item: CardBadge | null) => {
     if (!item) return null;
@@ -118,7 +145,8 @@ export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProp
                 label={say(action.labelKey, action.label)}
                 variant="ghost"
                 size="small"
-                disabled={!action.enabled}
+                loading={busy(action)}
+                disabled={!action.enabled || pending !== null}
                 onPress={() => press(action)}
               />
             ) : null}
@@ -148,14 +176,16 @@ export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProp
       {rows}
       {card.choices.map((choice) => {
         const label = choice.labelKey ? say(choice.labelKey, choice.label) : choice.label;
+        const request = choiceRequest(choice);
+        const choiceBusy = pending === requestKey(request);
         return (
           <Pressable
             key={choice.id}
             accessibilityRole={card.choiceMode === 'multi' ? 'checkbox' : 'radio'}
-            accessibilityState={{ checked: choice.selected, disabled: !choice.enabled }}
+            accessibilityState={{ checked: choice.selected, disabled: !choice.enabled, busy: choiceBusy }}
             accessibilityLabel={`${label}, ${choice.count}`}
-            disabled={!choice.enabled}
-            onPress={() => onAct?.(choice.action, choice.id)}
+            disabled={!choice.enabled || pending !== null}
+            onPress={() => send(request)}
             style={[
               styles.choice,
               {
@@ -176,7 +206,11 @@ export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProp
               ]}
             />
             <Text style={[text.caption, styles.flex, { color: colors.text }]} numberOfLines={2}>{label}</Text>
-            <Text style={[text.caption, { color: colors.textSecondary }]}>{choice.count}</Text>
+            {choiceBusy ? (
+              <ActivityIndicator size="small" color={colors.textSecondary} />
+            ) : (
+              <Text style={[text.caption, { color: colors.textSecondary }]}>{choice.count}</Text>
+            )}
           </Pressable>
         );
       })}
@@ -187,7 +221,8 @@ export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProp
           variant={card.primaryAction.style === 'destructive' ? 'destructive' : 'primary'}
           size="small"
           fullWidth
-          disabled={!card.primaryAction.enabled}
+          loading={busy(card.primaryAction)}
+          disabled={!card.primaryAction.enabled || pending !== null}
           onPress={() => card.primaryAction && press(card.primaryAction)}
         />
       ) : null}
@@ -197,7 +232,8 @@ export function StructuredCard({ card, onAct, onMediaError }: StructuredCardProp
           variant={card.secondaryAction.style === 'destructive' ? 'destructive' : 'secondary'}
           size="small"
           fullWidth
-          disabled={!card.secondaryAction.enabled}
+          loading={busy(card.secondaryAction)}
+          disabled={!card.secondaryAction.enabled || pending !== null}
           onPress={() => card.secondaryAction && press(card.secondaryAction)}
         />
       ) : null}

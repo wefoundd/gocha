@@ -1,8 +1,13 @@
 import { DEFAULT_LANGUAGE, type AppLanguageCode } from './languages';
 import { isScreenStringKey, screenString, type ScreenStringKey } from './screenStrings';
+import { settingsString, type SettingsStringKey } from './settingsStrings';
 
-/** Every key `t()` accepts: this file's keys plus the screen keys in screenStrings.ts. */
-export type StringKey = CoreStringKey | ScreenStringKey;
+/**
+ * Every key `t()` accepts: this file's keys, the settings keys in
+ * settingsStrings.ts (2-03 batch A) and the screen keys in screenStrings.ts
+ * (2-03 batch B).
+ */
+export type StringKey = CoreStringKey | SettingsStringKey | ScreenStringKey;
 
 type CoreStringKey =
   | 'tabs.chats'
@@ -445,6 +450,36 @@ const he: Dictionary = {
 
 const es: Dictionary = {
   ...en,
+  'status.reply': 'Responder',
+  'status.message': 'Mensaje',
+  'status.replyPlaceholder': 'Mensaje',
+  'status.myStatus': 'Mi estado',
+  'status.add': 'Añadir estado',
+  'status.post': 'Publicar',
+  'status.text': 'Texto',
+  'status.photo': 'Foto',
+  'status.video': 'Vídeo',
+  'status.color': 'Color',
+  'status.textPlaceholder': 'Escribe un estado',
+  'status.captionPlaceholder': 'Añade un pie de foto',
+  'status.textRequired': 'Escribe algo primero.',
+  'status.postFailed': 'No se pudo publicar el estado.',
+  'status.loadFailed': 'No se pudo cargar el estado.',
+  'status.delete': 'Eliminar',
+  'status.deleteFailed': 'No se pudo eliminar el estado.',
+  'status.seenBy': 'Visto por',
+  'status.viewersFailed': 'No se pudieron cargar las vistas.',
+  'status.closeViewers': 'Cerrar',
+  'status.noViews': 'Aún sin vistas',
+  'status.viewer': 'Estado',
+  'status.confirmDeleteTitle': '¿Eliminar este estado?',
+  'status.confirmDeleteBody': 'Este estado se eliminará para todos.',
+  'status.edit': 'Editar estado',
+  'status.save': 'Guardar',
+  'status.empty': 'Aún no hay estados.',
+  'status.manageHint': 'Añade, edita o elimina tus estados de 24 horas.',
+  'status.updateFailed': 'No se pudo guardar el estado.',
+  'status.mediaRequired': 'Elige una foto o un vídeo.',
   'tabs.chats': 'Chats',
   'tabs.catchUp': 'Resumen',
   'tabs.discover': 'Descubrir',
@@ -555,6 +590,36 @@ const es: Dictionary = {
 
 const fr: Dictionary = {
   ...en,
+  'status.reply': 'Répondre',
+  'status.message': 'Message',
+  'status.replyPlaceholder': 'Message',
+  'status.myStatus': 'Mon statut',
+  'status.add': 'Ajouter un statut',
+  'status.post': 'Publier',
+  'status.text': 'Texte',
+  'status.photo': 'Photo',
+  'status.video': 'Vidéo',
+  'status.color': 'Couleur',
+  'status.textPlaceholder': 'Écrivez un statut',
+  'status.captionPlaceholder': 'Ajouter une légende',
+  'status.textRequired': 'Écrivez d\'abord quelque chose.',
+  'status.postFailed': 'Impossible de publier ce statut.',
+  'status.loadFailed': 'Impossible de charger le statut.',
+  'status.delete': 'Supprimer',
+  'status.deleteFailed': 'Impossible de supprimer ce statut.',
+  'status.seenBy': 'Vu par',
+  'status.viewersFailed': 'Impossible de charger les vues.',
+  'status.closeViewers': 'Fermer',
+  'status.noViews': 'Aucune vue pour le moment',
+  'status.viewer': 'Statut',
+  'status.confirmDeleteTitle': 'Supprimer ce statut ?',
+  'status.confirmDeleteBody': 'Ce statut sera supprimé pour tout le monde.',
+  'status.edit': 'Modifier le statut',
+  'status.save': 'Enregistrer',
+  'status.empty': 'Aucun statut pour le moment.',
+  'status.manageHint': 'Ajoutez, modifiez ou supprimez vos statuts de 24 heures.',
+  'status.updateFailed': 'Impossible d’enregistrer ce statut.',
+  'status.mediaRequired': 'Choisissez une photo ou une vidéo.',
   'tabs.chats': 'Discussions',
   'tabs.catchUp': 'Résumé',
   'tabs.discover': 'Découvrir',
@@ -665,6 +730,36 @@ const fr: Dictionary = {
 
 const ar: Dictionary = {
   ...en,
+  'status.reply': 'رد',
+  'status.message': 'رسالة',
+  'status.replyPlaceholder': 'رسالة',
+  'status.myStatus': 'حالتي',
+  'status.add': 'إضافة حالة',
+  'status.post': 'نشر',
+  'status.text': 'نص',
+  'status.photo': 'صورة',
+  'status.video': 'فيديو',
+  'status.color': 'لون',
+  'status.textPlaceholder': 'اكتب حالة',
+  'status.captionPlaceholder': 'أضف تعليقًا',
+  'status.textRequired': 'اكتب شيئًا أولًا.',
+  'status.postFailed': 'تعذّر نشر هذه الحالة.',
+  'status.loadFailed': 'تعذّر تحميل الحالة.',
+  'status.delete': 'حذف',
+  'status.deleteFailed': 'تعذّر حذف هذه الحالة.',
+  'status.seenBy': 'شاهدها',
+  'status.viewersFailed': 'تعذّر تحميل المشاهدات.',
+  'status.closeViewers': 'إغلاق',
+  'status.noViews': 'لا توجد مشاهدات بعد',
+  'status.viewer': 'الحالة',
+  'status.confirmDeleteTitle': 'حذف هذه الحالة؟',
+  'status.confirmDeleteBody': 'ستُحذف هذه الحالة لدى الجميع.',
+  'status.edit': 'تعديل الحالة',
+  'status.save': 'حفظ',
+  'status.empty': 'لا توجد حالات بعد.',
+  'status.manageHint': 'أضف حالاتك لمدة 24 ساعة أو عدّلها أو احذفها.',
+  'status.updateFailed': 'تعذّر حفظ هذه الحالة.',
+  'status.mediaRequired': 'اختر صورة أو فيديو.',
   'tabs.chats': 'الدردشات',
   'tabs.catchUp': 'الملخص',
   'tabs.discover': 'اكتشف',
@@ -775,6 +870,36 @@ const ar: Dictionary = {
 
 const ru: Dictionary = {
   ...en,
+  'status.reply': 'Ответить',
+  'status.message': 'Сообщение',
+  'status.replyPlaceholder': 'Сообщение',
+  'status.myStatus': 'Мой статус',
+  'status.add': 'Добавить статус',
+  'status.post': 'Опубликовать',
+  'status.text': 'Текст',
+  'status.photo': 'Фото',
+  'status.video': 'Видео',
+  'status.color': 'Цвет',
+  'status.textPlaceholder': 'Напишите статус',
+  'status.captionPlaceholder': 'Добавьте подпись',
+  'status.textRequired': 'Сначала напишите что-нибудь.',
+  'status.postFailed': 'Не удалось опубликовать статус.',
+  'status.loadFailed': 'Не удалось загрузить статус.',
+  'status.delete': 'Удалить',
+  'status.deleteFailed': 'Не удалось удалить статус.',
+  'status.seenBy': 'Просмотрели',
+  'status.viewersFailed': 'Не удалось загрузить просмотры.',
+  'status.closeViewers': 'Закрыть',
+  'status.noViews': 'Пока нет просмотров',
+  'status.viewer': 'Статус',
+  'status.confirmDeleteTitle': 'Удалить этот статус?',
+  'status.confirmDeleteBody': 'Статус будет удалён для всех.',
+  'status.edit': 'Изменить статус',
+  'status.save': 'Сохранить',
+  'status.empty': 'Статусов пока нет.',
+  'status.manageHint': 'Добавляйте, изменяйте и удаляйте статусы на 24 часа.',
+  'status.updateFailed': 'Не удалось сохранить статус.',
+  'status.mediaRequired': 'Выберите фото или видео.',
   'tabs.chats': 'Чаты',
   'tabs.catchUp': 'Сводка',
   'tabs.discover': 'Обзор',
@@ -885,6 +1010,36 @@ const ru: Dictionary = {
 
 const de: Dictionary = {
   ...en,
+  'status.reply': 'Antworten',
+  'status.message': 'Nachricht',
+  'status.replyPlaceholder': 'Nachricht',
+  'status.myStatus': 'Mein Status',
+  'status.add': 'Status hinzufügen',
+  'status.post': 'Posten',
+  'status.text': 'Text',
+  'status.photo': 'Foto',
+  'status.video': 'Video',
+  'status.color': 'Farbe',
+  'status.textPlaceholder': 'Status schreiben',
+  'status.captionPlaceholder': 'Bildunterschrift hinzufügen',
+  'status.textRequired': 'Schreib zuerst etwas.',
+  'status.postFailed': 'Status konnte nicht gepostet werden.',
+  'status.loadFailed': 'Status konnte nicht geladen werden.',
+  'status.delete': 'Löschen',
+  'status.deleteFailed': 'Status konnte nicht gelöscht werden.',
+  'status.seenBy': 'Gesehen von',
+  'status.viewersFailed': 'Aufrufe konnten nicht geladen werden.',
+  'status.closeViewers': 'Schließen',
+  'status.noViews': 'Noch keine Aufrufe',
+  'status.viewer': 'Status',
+  'status.confirmDeleteTitle': 'Diesen Status löschen?',
+  'status.confirmDeleteBody': 'Dieser Status wird für alle entfernt.',
+  'status.edit': 'Status bearbeiten',
+  'status.save': 'Speichern',
+  'status.empty': 'Noch keine Status-Updates.',
+  'status.manageHint': 'Füge deine 24-Stunden-Status hinzu, bearbeite oder lösche sie.',
+  'status.updateFailed': 'Status konnte nicht gespeichert werden.',
+  'status.mediaRequired': 'Wähle ein Foto oder Video.',
   'tabs.chats': 'Chats',
   'tabs.catchUp': 'Überblick',
   'tabs.discover': 'Entdecken',
@@ -995,6 +1150,36 @@ const de: Dictionary = {
 
 const pt: Dictionary = {
   ...en,
+  'status.reply': 'Responder',
+  'status.message': 'Mensagem',
+  'status.replyPlaceholder': 'Mensagem',
+  'status.myStatus': 'Meu status',
+  'status.add': 'Adicionar status',
+  'status.post': 'Publicar',
+  'status.text': 'Texto',
+  'status.photo': 'Foto',
+  'status.video': 'Vídeo',
+  'status.color': 'Cor',
+  'status.textPlaceholder': 'Escreva um status',
+  'status.captionPlaceholder': 'Adicione uma legenda',
+  'status.textRequired': 'Escreva algo primeiro.',
+  'status.postFailed': 'Não foi possível publicar o status.',
+  'status.loadFailed': 'Não foi possível carregar o status.',
+  'status.delete': 'Excluir',
+  'status.deleteFailed': 'Não foi possível excluir o status.',
+  'status.seenBy': 'Visto por',
+  'status.viewersFailed': 'Não foi possível carregar as visualizações.',
+  'status.closeViewers': 'Fechar',
+  'status.noViews': 'Nenhuma visualização ainda',
+  'status.viewer': 'Status',
+  'status.confirmDeleteTitle': 'Excluir este status?',
+  'status.confirmDeleteBody': 'Este status será removido para todos.',
+  'status.edit': 'Editar status',
+  'status.save': 'Salvar',
+  'status.empty': 'Nenhum status ainda.',
+  'status.manageHint': 'Adicione, edite ou exclua seus status de 24 horas.',
+  'status.updateFailed': 'Não foi possível salvar o status.',
+  'status.mediaRequired': 'Escolha uma foto ou um vídeo.',
   'tabs.chats': 'Chats',
   'tabs.catchUp': 'Resumo',
   'tabs.discover': 'Descobrir',
@@ -1115,11 +1300,16 @@ const DICTIONARIES: Partial<Record<AppLanguageCode, Dictionary>> = {
 };
 
 export function translate(language: string, key: StringKey): string {
+  const settings = settingsString(language, key);
+  if (settings !== null) {
+    return settings;
+  }
   if (isScreenStringKey(key)) {
     return screenString(language, key);
   }
+  const coreKey = key as CoreStringKey;
   const dict = DICTIONARIES[language as AppLanguageCode] ?? en;
-  return dict[key] ?? en[key] ?? key;
+  return dict[coreKey] ?? en[coreKey] ?? key;
 }
 
 export { DEFAULT_LANGUAGE };

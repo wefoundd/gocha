@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { Pressable, ScrollView, Text, View, StyleSheet } from 'react-native';
+import { ActivityIndicator, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 import { ApiError } from '../../api/client';
+import { SettingsGroup, SettingsPage } from '../../components/app';
+import { Banner, ListRow } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { LANGUAGE_OPTIONS, type AppLanguageCode } from '../../i18n/languages';
@@ -41,91 +43,39 @@ export function LanguageSettingsScreen() {
   }
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>
-          {t('settings.title')}
-        </Text>
-      </Pressable>
-
-      <Text style={[styles.title, { color: theme.colors.cardForeground, fontFamily: theme.typography.serif }]}>
-        {t('language.title')}
-      </Text>
-      <Text style={{ color: theme.colors.mutedForeground, marginBottom: 16, fontFamily: theme.typography.sans }}>
-        {t('language.subtitle')}
-      </Text>
-
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.card,
-          },
-        ]}>
+    <SettingsPage title={t('language.title')} intro={t('language.subtitle')} onBack={() => navigation.goBack()}>
+      {error || message ? (
+        <View style={{ marginBottom: theme.spacing.lg }}>
+          {error ? <Banner tone="error" message={error} /> : null}
+          {message ? <Banner tone="success" message={message} /> : null}
+        </View>
+      ) : null}
+      <SettingsGroup>
         {LANGUAGE_OPTIONS.map((option, index) => {
           const isSelected = option.code === selected;
           return (
-            <View key={option.code}>
-              {index > 0 ? <View style={[styles.divider, { backgroundColor: theme.colors.border }]} /> : null}
-              <Pressable
-                onPress={() => choose(option.code)}
-                accessibilityRole="button"
-                style={styles.row}>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans, fontSize: 16 }}>
-                    {option.nativeName}
-                  </Text>
-                  <Text style={{ color: theme.colors.mutedForeground, fontFamily: theme.typography.sans, fontSize: 13 }}>
-                    {option.name}
-                  </Text>
-                </View>
-                {isSelected ? (
-                  <Ionicons name="checkmark" size={20} color={theme.colors.primary} />
-                ) : null}
-              </Pressable>
-            </View>
+            <ListRow
+              key={option.code}
+              title={option.nativeName}
+              subtitle={option.name}
+              divider={index < LANGUAGE_OPTIONS.length - 1}
+              onPress={() => void choose(option.code)}
+              right={
+                saving === option.code ? (
+                  <ActivityIndicator size="small" color={theme.colors.primaryText} />
+                ) : isSelected ? (
+                  <Ionicons
+                    name="checkmark"
+                    size={theme.sizes.icon}
+                    color={theme.colors.primaryText}
+                    accessibilityLabel={t('common.selected')}
+                  />
+                ) : undefined
+              }
+            />
           );
         })}
-      </View>
-
-      {error ? <Text style={{ color: theme.colors.destructive, marginTop: 12 }}>{error}</Text> : null}
-      {message ? <Text style={{ color: theme.colors.primary, marginTop: 12 }}>{message}</Text> : null}
-    </ScrollView>
+      </SettingsGroup>
+    </SettingsPage>
   );
 }
-
-const styles = StyleSheet.create({
-  content: {
-    padding: 16,
-    paddingBottom: 32,
-  },
-  back: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginBottom: 16,
-  },
-  title: {
-    fontSize: 28,
-    marginBottom: 8,
-  },
-  card: {
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
-  divider: {
-    height: StyleSheet.hairlineWidth,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-  },
-});

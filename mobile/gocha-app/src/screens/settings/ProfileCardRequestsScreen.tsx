@@ -1,6 +1,5 @@
 import { useCallback, useState } from 'react';
-import { Pressable, ScrollView, Text, View, StyleSheet } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import { StyleSheet, View } from 'react-native';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
@@ -11,14 +10,16 @@ import {
   fetchProfileCardRequests,
   type ProfileCardAccessRecord,
 } from '../../api/client';
-import { LoadingShell } from '../../components/app';
-import { CtaButton } from '../../components/brand';
+import { LoadingShell, SettingsGroup, SettingsPage } from '../../components/app';
+import { Avatar, Banner, Button, EmptyState, ListRow } from '../../components/ui';
+import { useLanguage } from '../../i18n/LanguageContext';
 import type { SettingsStackParamList } from '../../navigation/types';
 import { useGochaTheme } from '../../theme';
 
 export function ProfileCardRequestsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<SettingsStackParamList>>();
   const { theme } = useGochaTheme();
+  const { t } = useLanguage();
   const [requests, setRequests] = useState<ProfileCardAccessRecord[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
@@ -27,10 +28,10 @@ export function ProfileCardRequestsScreen() {
     fetchProfileCardRequests()
       .then(setRequests)
       .catch((err) => {
-        setError(formatApiError(err, 'Could not load requests.'));
+        setError(formatApiError(err, t('requests.loadFailed')));
         setRequests([]);
       });
-  }, []);
+  }, [t]);
 
   useFocusEffect(
     useCallback(() => {
@@ -49,87 +50,81 @@ export function ProfileCardRequestsScreen() {
       }
       setRequests((prev) => (prev ?? []).filter((item) => item.id !== id));
     } catch (err) {
-      setError(formatApiError(err, 'Could not update that request.'));
+      setError(formatApiError(err, t('requests.updateFailed')));
     } finally {
       setBusyId(null);
     }
   }
 
   if (requests === null && !error) {
-    return <LoadingShell label="Loading requests" />;
+    return <LoadingShell label={t('requests.loading')} />;
   }
 
+  const { colors, spacing } = theme;
+  const list = requests ?? [];
+
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontSize: 16 }}>Back</Text>
-      </Pressable>
+    <SettingsPage
+      title={t('profileCards.requests')}
+      intro={t('requests.intro')}
+      onBack={() => navigation.goBack()}>
+      {error ? (
+        <View style={{ marginBottom: spacing.lg }}>
+          <Banner tone="error" message={error} />
+        </View>
+      ) : null}
 
-      <Text
-        style={{
-          color: theme.colors.cardForeground,
-          fontFamily: theme.typography.serif,
-          fontSize: 28,
-          marginBottom: 8,
-        }}>
-        Access requests
-      </Text>
-      <Text style={{ color: theme.colors.mutedForeground, marginBottom: 16 }}>
-        Approve who can load a private profile card.
-      </Text>
-
-      {error ? <Text style={{ color: theme.colors.destructive, marginBottom: 12 }}>{error}</Text> : null}
-
-      {(requests ?? []).length === 0 ? (
-        <Text style={{ color: theme.colors.mutedForeground }}>No pending requests.</Text>
+      {list.length === 0 ? (
+        <EmptyState icon="mail-open-outline" title={t('requests.empty')} />
       ) : (
-        (requests ?? []).map((item) => (
-          <View
-            key={item.id}
-            style={[
-              styles.card,
-              {
-                backgroundColor: theme.colors.card,
-                borderColor: theme.colors.border,
-                borderRadius: theme.radii.card,
-              },
-            ]}>
-            <Text style={{ color: theme.colors.cardForeground, fontWeight: '600', fontSize: 16 }}>
-              {item.viewer?.displayName ?? 'Someone'}
-            </Text>
-            <Text style={{ color: theme.colors.mutedForeground, marginTop: 4 }}>
-              wants access to {item.cardTitle ?? 'a profile'}
-            </Text>
-            <View style={styles.actions}>
-              <Pressable
-                disabled={busyId === item.id}
-                onPress={() => void decide(item.id, 'decline')}
-                style={styles.decline}>
-                <Text style={{ color: theme.colors.destructive }}>Decline</Text>
-              </Pressable>
-              <View style={{ flex: 1 }}>
-                <CtaButton
-                  compact
-                  label="Approve"
-                  loading={busyId === item.id}
-                  onPress={() => void decide(item.id, 'approve')}
+        <SettingsGroup>
+          {list.map((item, index) => {
+            const name = item.viewer?.displayName ?? t('requests.someone');
+            return (
+              <View
+                key={item.id}
+                style={
+                  index < list.length - 1
+                    ? { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border }
+                    : null
+                }>
+                <ListRow
+                  title={name}
+                  subtitle={t('requests.wantsAccess').replace(
+                    '{card}',
+                    item.cardTitle ?? t('requests.aProfile'),
+                  )}
+                  left={<Avatar name={name} decorative />}
+                  divider={false}
                 />
+                <View
+                  style={[
+                    styles.actions,
+                    { gap: spacing.sm, paddingHorizontal: spacing.lg, paddingBottom: spacing.md },
+                  ]}>
+                  <Button
+                    label={t('requests.decline')}
+                    variant="secondary"
+                    size="small"
+                    disabled={busyId === item.id}
+                    onPress={() => void decide(item.id, 'decline')}
+                  />
+                  <Button
+                    label={t('requests.approve')}
+                    size="small"
+                    loading={busyId === item.id}
+                    onPress={() => void decide(item.id, 'approve')}
+                  />
+                </View>
               </View>
-            </View>
-          </View>
-        ))
+            );
+          })}
+        </SettingsGroup>
       )}
-    </ScrollView>
+    </SettingsPage>
   );
 }
 
 const styles = StyleSheet.create({
-  content: { padding: 16, paddingBottom: 40 },
-  back: { flexDirection: 'row', alignItems: 'center', gap: 2, marginBottom: 12 },
-  card: { borderWidth: 1, padding: 14, marginBottom: 12 },
-  actions: { flexDirection: 'row', alignItems: 'center', gap: 12, marginTop: 12 },
-  decline: { paddingVertical: 10, paddingHorizontal: 8 },
+  actions: { flexDirection: 'row', justifyContent: 'flex-end' },
 });

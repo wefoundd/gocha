@@ -1198,6 +1198,7 @@ export type ConversationMessageRecord = {
     offer?: import('../chat/types').OfferPost;
     poll?: import('../chat/types').PollPost;
     rsvp?: import('../chat/types').RsvpPost;
+    ride?: import('../chat/types').RidePost;
   };
   /** Interactive types: the structured card (2-02). Read it with `parseStructuredCard`. */
   card?: unknown;
@@ -1523,14 +1524,16 @@ export async function deleteConversationMessage(
 export async function actOnConversationMessage(
   conversationId: number,
   messageId: string,
-  action: 'claim' | 'unclaim' | 'taken' | 'release' | 'vote' | 'close',
+  action: string,
   choice?: string,
+  /** Explicit vote state (2-05); omitted, the server toggles. */
+  selected?: boolean,
 ): Promise<ConversationMessageRecord> {
   const payload = await apiRequest<{ message: ConversationMessageRecord }>(
     `${API_PATHS.conversations}/${conversationId}/messages/${messageId}/act`,
     {
       method: 'POST',
-      body: JSON.stringify({ action, choice }),
+      body: JSON.stringify(selected === undefined ? { action, choice } : { action, choice, selected }),
     },
   );
   return payload.message;

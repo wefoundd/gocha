@@ -11,8 +11,14 @@ export type AvatarProps = {
   name: string;
   /** Photo URL. Falls back to initials when missing, SVG or broken. */
   uri?: string | null;
-  /** `small` 32, `medium` 40 (list rows), `large` 56 (profile headers). */
-  size?: AvatarSize;
+  /**
+   * `small` 32, `medium` 40 (list rows), `large` 56 (profile headers). A
+   * number only for the few places with a fixed layout (profile editor 96,
+   * status ring 36); prefer the named sizes.
+   */
+  size?: AvatarSize | number;
+  /** Letters to show instead of the ones taken from `name` (kept for older callers). */
+  initials?: string;
   /** Spoken label; defaults to `name`. Set `decorative` when a row already says the name. */
   accessibilityLabel?: string;
   /** Hide from screen readers (the name is read elsewhere, e.g. the row title). */
@@ -35,6 +41,7 @@ export function Avatar({
   name,
   uri,
   size = 'medium',
+  initials: initialsOverride,
   accessibilityLabel,
   decorative = false,
   testID,
@@ -42,8 +49,11 @@ export function Avatar({
   const { theme } = useGochaTheme();
   const { colors, sizes } = theme;
   const [failed, setFailed] = useState(false);
-  const initials = useMemo(() => initialsOf(name), [name]);
-  const diameter = { small: sizes.avatarSm, medium: sizes.avatarMd, large: sizes.avatarLg }[size];
+  const initials = useMemo(() => initialsOverride || initialsOf(name), [initialsOverride, name]);
+  const diameter =
+    typeof size === 'number'
+      ? size
+      : { small: sizes.avatarSm, medium: sizes.avatarMd, large: sizes.avatarLg }[size];
   const showImage = Boolean(uri) && !failed && !isSvgAvatarUrl(uri);
 
   const a11y = decorative

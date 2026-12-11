@@ -539,8 +539,10 @@ class ConversationController extends Controller
         $this->authorizeParticipant($user, $conversation);
 
         $validated = $request->validate([
-            'action' => ['required', 'string', Rule::in(['claim', 'unclaim', 'taken', 'release', 'vote', 'close'])],
+            'action' => ['required', 'string', Rule::in(['claim', 'unclaim', 'taken', 'release', 'vote', 'close', 'join', 'leave'])],
             'choice' => ['sometimes', 'nullable', 'string', 'max:40'],
+            // 2-05: the vote's intended state (true = voted, false = not). Shipped apps omit it and toggle.
+            'selected' => ['sometimes', 'nullable', 'boolean'],
         ]);
 
         $updated = $this->groupPosts->act($conversation, $message, $user, $validated);
@@ -660,6 +662,12 @@ class ConversationController extends Controller
             'options.*' => ['nullable'],
             'when' => ['sometimes', 'nullable', 'string', 'max:80'],
             'where' => ['sometimes', 'nullable', 'string', 'max:120'],
+            // Ride (2-06). Required for a ride in GroupPostService::rideMetadata.
+            'origin' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'destination' => ['sometimes', 'nullable', 'string', 'max:120'],
+            'date' => ['sometimes', 'nullable', 'date_format:Y-m-d', 'after_or_equal:yesterday'],
+            'time' => ['sometimes', 'nullable', 'date_format:H:i'],
+            'seats' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:'.GroupPostService::RIDE_MAX_SEATS],
             'image' => ['sometimes', 'file', 'image', 'max:8192'],
         ]);
 

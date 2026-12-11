@@ -21,6 +21,12 @@ class GroupPostService
 
     public const LOCATION_KINDS = ['pickup', 'meetup', 'ship'];
 
+    /** Seats a ride can offer (2-06). The poster is not counted. */
+    public const RIDE_MAX_SEATS = 8;
+
+    /** The `message_responses.choice` of a rider who said "I'm in". */
+    public const RIDE_CHOICE = 'rider';
+
     public function __construct(private readonly ChatMediaStorage $media) {}
 
     /**
@@ -38,7 +44,7 @@ class GroupPostService
         if (! $conversation->isGroup()) {
             throw new GroupPostException(
                 'GROUP_ONLY',
-                'Offers, polls, and RSVPs can be posted in groups.',
+                'Offers, polls, RSVPs and rides can be posted in groups.',
                 422,
             );
         }
@@ -47,6 +53,7 @@ class GroupPostService
             MessageType::OFFER => $this->offerMetadata($input, $sender, $image),
             MessageType::POLL => $this->pollMetadata($input),
             MessageType::RSVP => $this->rsvpMetadata($input),
+            MessageType::RIDE => $this->rideMetadata($input),
             default => throw ValidationException::withMessages([
                 'type' => ['That post type is not supported.'],
             ]),
@@ -56,6 +63,7 @@ class GroupPostService
             MessageType::OFFER => (string) $metadata['offer']['title'],
             MessageType::POLL => (string) $metadata['poll']['question'],
             MessageType::RSVP => (string) $metadata['rsvp']['title'],
+            MessageType::RIDE => $metadata['ride']['origin'].' → '.$metadata['ride']['destination'],
             default => '',
         };
 
@@ -94,7 +102,11 @@ class GroupPostService
     }
 
     /**
-     * @param  array{action: string, choice?: string|null}  $input
+     * `selected` (optional, 2-05) makes a vote explicit: true = make sure this
+     * choice is voted, false = make sure it is not. Without it a vote toggles,
+     * as shipped apps expect.
+     *
+     * @param  array{action: string, choice?: string|null, selected?: bool|null}  $input
      */
     public function act(Conversation $conversation, Message $message, User $actor, array $input): Message
     {
@@ -125,8 +137,15 @@ class GroupPostService
                 'unclaim' => $this->unclaim($locked, $actor),
                 'taken' => $this->markTaken($locked, $actor),
                 'release' => $this->release($locked, $actor),
-                'vote' => $this->vote($locked, $actor, (string) ($input['choice'] ?? '')),
+                'vote' => $this->vote(
+                    $locked,
+                    $actor,
+                    (string) ($input['choice'] ?? ''),
+                    isset($input['selected']) ? (bool) $input['selected'] : null,
+                ),
                 'close' => $this->close($locked, $actor),
+                'join' => $this->joinRide($locked, $actor),
+                'leave' => $this->leaveRide($locked, $actor),
                 default => throw ValidationException::withMessages([
                     'action' => ['That action is not supported.'],
                 ]),
@@ -158,6 +177,7 @@ class GroupPostService
             MessageType::OFFER => ['offer' => $this->offerPayload($message, $viewer)],
             MessageType::POLL => ['poll' => $this->pollPayload($message, $viewer)],
             MessageType::RSVP => ['rsvp' => $this->rsvpPayload($message, $viewer)],
+            MessageType::RIDE => ['ride' => $this->ridePayload($message, $viewer)],
             default => [],
         };
     }
@@ -278,12 +298,110 @@ class GroupPostService
         ];
     }
 
+    /**
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    private function rideMetadata(array $input): array
+    {
+        $errors = [];
+        $origin = trim((string) ($input['origin'] ?? ''));
+        $destination = trim((string) ($input['destination'] ?? ''));
+        $date = trim((string) ($input['date'] ?? ''));
+        $time = trim((string) ($input['time'] ?? ''));
+        $seats = $input['seats'] ?? null;
+
+        if ($origin === '') {
+            $errors['origin'] = ['Where does the ride leave from?'];
+        }
+        if ($destination === '') {
+            $errors['destination'] = ['Where is the ride going?'];
+        }
+        // Formats and ranges are checked by the controller; these are the required ones.
+        if ($date === '') {
+            $errors['date'] = ['Pick a date.'];
+        }
+        if ($time === '') {
+            $errors['time'] = ['Pick a time.'];
+        }
+        if (! is_numeric($seats) || (int) $seats < 1 || (int) $seats > self::RIDE_MAX_SEATS) {
+            $errors['seats'] = ['Seats must be between 1 and '.self::RIDE_MAX_SEATS.'.'];
+        }
+        if ($errors !== []) {
+            throw ValidationException::withMessages($errors);
+        }
+
+        return [
+            'ride' => [
+                'origin' => Str::limit($origin, 120, ''),
+                'destination' => Str::limit($destination, 120, ''),
+                'date' => $date,
+                'time' => $time,
+                'seats' => (int) $seats,
+                'closed' => false,
+            ],
+        ];
+    }
+
+    /**
+     * "I'm in". Runs under the post's row lock (see act), so the seat count
+     * read here cannot change before the new rider row is written: two people
+     * tapping for the last seat get one seat and one RIDE_FULL.
+     */
+    private function joinRide(Message $message, User $actor): void
+    {
+        $this->assertType($message, MessageType::RIDE);
+        $ride = $this->rideState($message);
+
+        if ((int) $message->sender_user_id === (int) $actor->id) {
+            throw new GroupPostException('OWN_RIDE', 'You posted this ride.', 422);
+        }
+
+        $riders = $message->responses->where('choice', self::RIDE_CHOICE);
+        // A second "I'm in" (another device, a double tap) changes nothing.
+        if ($riders->contains(fn (MessageResponse $row) => (int) $row->user_id === (int) $actor->id)) {
+            return;
+        }
+
+        if ($ride['closed']) {
+            throw new GroupPostException('CLOSED', 'This ride is closed.');
+        }
+        if ($riders->count() >= $ride['seats']) {
+            throw new GroupPostException('RIDE_FULL', 'This ride is full.');
+        }
+
+        MessageResponse::query()->create([
+            'message_id' => $message->id,
+            'user_id' => $actor->id,
+            'choice' => self::RIDE_CHOICE,
+        ]);
+    }
+
+    private function leaveRide(Message $message, User $actor): void
+    {
+        $this->assertType($message, MessageType::RIDE);
+
+        if ($this->rideState($message)['closed']) {
+            throw new GroupPostException('CLOSED', 'This ride is closed.');
+        }
+
+        $deleted = MessageResponse::query()
+            ->where('message_id', $message->id)
+            ->where('user_id', $actor->id)
+            ->where('choice', self::RIDE_CHOICE)
+            ->delete();
+
+        // A stale "Leave" (left a moment ago on another device) is refused.
+        if ($deleted === 0) {
+            throw new GroupPostException('NOT_JOINED', 'You are not on this ride.');
+        }
+    }
+
     private function claim(Message $message, User $actor): void
     {
         $this->assertType($message, MessageType::OFFER);
         $offer = $this->offerState($message);
-        // Defaults: an offer saved without these keys is an open one.
-        if (($offer['status'] ?? 'available') === 'taken' || ! empty($offer['closedByPoster'])) {
+        if ($this->offerStatus($message) === 'taken' || ! empty($offer['closedByPoster'])) {
             $existing = $message->responses->first(
                 fn (MessageResponse $row) => (int) $row->user_id === (int) $actor->id && $row->choice === 'claim',
             );
@@ -336,6 +454,10 @@ class GroupPostService
         if ((int) $message->sender_user_id !== (int) $actor->id) {
             throw new GroupPostException('FORBIDDEN', 'Only the poster can mark this taken.', 403);
         }
+        // A stale "Mark as taken" (claimed or marked a moment ago) is refused.
+        if ($this->offerStatus($message) !== 'available') {
+            throw new GroupPostException('ALREADY_TAKEN', 'This item is already taken.');
+        }
 
         $meta = is_array($message->metadata) ? $message->metadata : [];
         $offer = is_array($meta['offer'] ?? null) ? $meta['offer'] : [];
@@ -350,6 +472,10 @@ class GroupPostService
         $this->assertType($message, MessageType::OFFER);
         if ((int) $message->sender_user_id !== (int) $actor->id) {
             throw new GroupPostException('FORBIDDEN', 'Only the poster can release this item.', 403);
+        }
+        // A stale "Release" (released or unclaimed a moment ago) is refused.
+        if ($this->offerStatus($message) !== 'taken') {
+            throw new GroupPostException('NOT_TAKEN', 'This item is not taken.');
         }
 
         MessageResponse::query()
@@ -366,11 +492,11 @@ class GroupPostService
         $message->unsetRelation('responses');
     }
 
-    private function vote(Message $message, User $actor, string $choice): void
+    private function vote(Message $message, User $actor, string $choice, ?bool $selected): void
     {
         $choice = trim($choice);
         if ($message->type === MessageType::RSVP) {
-            $this->voteRsvp($message, $actor, $choice);
+            $this->voteRsvp($message, $actor, $choice, $selected);
 
             return;
         }
@@ -388,15 +514,7 @@ class GroupPostService
             ]);
         }
 
-        $existing = MessageResponse::query()
-            ->where('message_id', $message->id)
-            ->where('user_id', $actor->id)
-            ->where('choice', $choice)
-            ->first();
-
-        if ($existing) {
-            $existing->delete();
-
+        if (! $this->applyVote($message, $actor, $choice, $selected)) {
             return;
         }
 
@@ -414,7 +532,7 @@ class GroupPostService
         ]);
     }
 
-    private function voteRsvp(Message $message, User $actor, string $choice): void
+    private function voteRsvp(Message $message, User $actor, string $choice, ?bool $selected): void
     {
         $rsvp = $this->rsvpState($message);
         if ($rsvp['closed']) {
@@ -427,15 +545,7 @@ class GroupPostService
             ]);
         }
 
-        $existing = MessageResponse::query()
-            ->where('message_id', $message->id)
-            ->where('user_id', $actor->id)
-            ->where('choice', $choice)
-            ->first();
-
-        if ($existing) {
-            $existing->delete();
-
+        if (! $this->applyVote($message, $actor, $choice, $selected)) {
             return;
         }
 
@@ -449,6 +559,39 @@ class GroupPostService
             'user_id' => $actor->id,
             'choice' => $choice,
         ]);
+    }
+
+    /**
+     * The part of a vote that depends on the actor's current vote for this
+     * choice. Returns true when the caller should go on and add the vote.
+     *
+     * - `selected` null (shipped apps): toggle, so an existing vote is removed.
+     * - `selected` true: an existing vote stays (a stale tap is a no-op).
+     * - `selected` false: the vote is removed if there is one, never added.
+     */
+    private function applyVote(Message $message, User $actor, string $choice, ?bool $selected): bool
+    {
+        $existing = MessageResponse::query()
+            ->where('message_id', $message->id)
+            ->where('user_id', $actor->id)
+            ->where('choice', $choice)
+            ->first();
+
+        if ($selected === false) {
+            $existing?->delete();
+
+            return false;
+        }
+
+        if ($existing) {
+            if ($selected === null) {
+                $existing->delete();
+            }
+
+            return false;
+        }
+
+        return true;
     }
 
     private function close(Message $message, User $actor): void
@@ -466,6 +609,14 @@ class GroupPostService
             $rsvp = is_array($meta['rsvp'] ?? null) ? $meta['rsvp'] : [];
             $rsvp['closed'] = true;
             $meta['rsvp'] = $rsvp;
+        } elseif ($message->type === MessageType::RIDE) {
+            $ride = is_array($meta['ride'] ?? null) ? $meta['ride'] : [];
+            // A stale "Close ride" (closed a moment ago on another device) is refused.
+            if (! empty($ride['closed'])) {
+                throw new GroupPostException('CLOSED', 'This ride is already closed.');
+            }
+            $ride['closed'] = true;
+            $meta['ride'] = $ride;
         } else {
             throw new GroupPostException('NOT_INTERACTIVE', 'This post cannot be closed.', 422);
         }
@@ -496,6 +647,7 @@ class GroupPostService
         $claimer = $claims->first();
         $myClaimed = $claims->contains(fn (MessageResponse $row) => (int) $row->user_id === (int) $viewer->id);
         $imagePath = is_string($offer['imagePath'] ?? null) ? $offer['imagePath'] : null;
+        $status = $this->offerStatus($message);
 
         return [
             'title' => (string) ($offer['title'] ?? $message->body),
@@ -503,18 +655,18 @@ class GroupPostService
             'location' => (string) ($offer['location'] ?? ''),
             'locationKind' => (string) ($offer['locationKind'] ?? 'pickup'),
             'imageUrl' => $this->media->url($imagePath),
-            'status' => (string) ($offer['status'] ?? 'available'),
+            'status' => $status,
             'quantity' => max(1, (int) ($offer['quantity'] ?? 1)),
             'claimedCount' => $claims->count(),
             'claimedByUserId' => $claimer?->user_id,
             'claimedByName' => $claimer?->user?->chatDisplayName(),
             'myClaimed' => $myClaimed,
-            'canClaim' => ($offer['status'] ?? 'available') === 'available' && ! $myClaimed,
+            'canClaim' => $status === 'available' && ! $myClaimed,
             'canMarkTaken' => (int) $message->sender_user_id === (int) $viewer->id
-                && ($offer['status'] ?? 'available') === 'available',
+                && $status === 'available',
             'canRelease' => (int) $message->sender_user_id === (int) $viewer->id
-                && ($offer['status'] ?? 'available') === 'taken',
-            'canUnclaim' => $myClaimed && ($offer['status'] ?? 'available') === 'taken',
+                && $status === 'taken',
+            'canUnclaim' => $myClaimed && $status === 'taken',
         ];
     }
 
@@ -596,6 +748,79 @@ class GroupPostService
     /**
      * @return array<string, mixed>
      */
+    private function ridePayload(Message $message, User $viewer): array
+    {
+        $ride = $this->rideState($message);
+        $riders = $message->responses->where('choice', self::RIDE_CHOICE)->values();
+        $isPoster = (int) $message->sender_user_id === (int) $viewer->id;
+        $joined = $riders->contains(fn (MessageResponse $row) => (int) $row->user_id === (int) $viewer->id);
+        $taken = $riders->count();
+        $left = max(0, $ride['seats'] - $taken);
+        $closed = $ride['closed'];
+
+        return [
+            'origin' => $ride['origin'],
+            'destination' => $ride['destination'],
+            'date' => $ride['date'],
+            'time' => $ride['time'],
+            'seats' => $ride['seats'],
+            'seatsTaken' => $taken,
+            'seatsLeft' => $left,
+            'full' => $left === 0,
+            'closed' => $closed,
+            'riders' => $riders->map(fn (MessageResponse $row) => [
+                'userId' => (int) $row->user_id,
+                'name' => $row->user?->chatDisplayName() ?? 'Gocha user',
+            ])->all(),
+            'myJoined' => $joined,
+            'canJoin' => ! $isPoster && ! $joined && ! $closed && $left > 0,
+            'canLeave' => $joined && ! $closed,
+            'canClose' => $isPoster && ! $closed,
+        ];
+    }
+
+    /**
+     * @return array{origin: string, destination: string, date: string, time: string, seats: int, closed: bool}
+     */
+    private function rideState(Message $message): array
+    {
+        $meta = is_array($message->metadata) ? $message->metadata : [];
+        $ride = is_array($meta['ride'] ?? null) ? $meta['ride'] : [];
+
+        return [
+            'origin' => (string) ($ride['origin'] ?? ''),
+            'destination' => (string) ($ride['destination'] ?? ''),
+            'date' => (string) ($ride['date'] ?? ''),
+            'time' => (string) ($ride['time'] ?? ''),
+            'seats' => max(1, (int) ($ride['seats'] ?? 1)),
+            'closed' => (bool) ($ride['closed'] ?? false),
+        ];
+    }
+
+    /**
+     * `available` or `taken`. Offers saved without a `status` (early builds)
+     * count as taken once they have as many claims as their quantity, or the
+     * poster closed them.
+     */
+    private function offerStatus(Message $message): string
+    {
+        $offer = $this->offerState($message);
+        $status = $offer['status'] ?? null;
+        if ($status === 'available' || $status === 'taken') {
+            return $status;
+        }
+
+        $claims = $message->relationLoaded('responses')
+            ? $message->responses->where('choice', 'claim')->count()
+            : $message->responses()->where('choice', 'claim')->count();
+        $quantity = max(1, (int) ($offer['quantity'] ?? 1));
+
+        return (! empty($offer['closedByPoster']) || $claims >= $quantity) ? 'taken' : 'available';
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
     private function offerState(Message $message): array
     {
         $meta = is_array($message->metadata) ? $message->metadata : [];
@@ -656,6 +881,7 @@ class GroupPostService
             MessageType::OFFER => 'Offer',
             MessageType::POLL => 'Poll',
             MessageType::RSVP => 'RSVP',
+            MessageType::RIDE => 'Ride',
             default => 'Post',
         };
 

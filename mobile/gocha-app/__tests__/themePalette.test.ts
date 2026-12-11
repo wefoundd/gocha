@@ -39,6 +39,9 @@ const TEXT_PAIRS: Array<[Key, Key]> = [
   ['dangerText', 'dangerSoft'],
   ['success', 'successSoft'],
   ['warning', 'warningSoft'],
+  // Status viewer and composer: text and icons on the media stage.
+  ['onMedia', 'media'],
+  ['onMediaSecondary', 'media'],
 ];
 
 describe.each([

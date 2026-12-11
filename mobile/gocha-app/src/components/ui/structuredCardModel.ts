@@ -10,7 +10,7 @@ import type { IconName } from './internal';
 export const SUPPORTED_CARD_VERSION = 1;
 
 /** Card types this build can act on. Others get the read-only fallback. */
-export const KNOWN_CARD_TYPES: readonly string[] = ['offer', 'poll', 'rsvp'];
+export const KNOWN_CARD_TYPES: readonly string[] = ['offer', 'poll', 'rsvp', 'ride'];
 
 export type CardText = {
   /** i18n key the app resolves; null for user content. */
@@ -235,6 +235,32 @@ const ROW_ICONS: Record<string, IconName> = {
 /** Server icon names are platform-neutral; unknown ones get the info glyph. */
 export function rowIcon(name: string): IconName {
   return ROW_ICONS[name] ?? 'information-circle-outline';
+}
+
+/**
+ * What a tap sends to `POST .../act` (2-05). Buttons send their `id` and
+ * `choice` unchanged. A choice (poll option, RSVP answer) also sends
+ * `selected`, the state the viewer asked for: the opposite of what the card
+ * showed. The server then never does the reverse of the tap when the card was
+ * stale (a vote made on another device a moment ago).
+ */
+export type CardActRequest = {
+  action: string;
+  choice?: string;
+  selected?: boolean;
+};
+
+export function actionRequest(action: CardAction): CardActRequest {
+  return action.choice ? { action: action.id, choice: action.choice } : { action: action.id };
+}
+
+export function choiceRequest(choice: CardChoice): CardActRequest {
+  return { action: choice.action, choice: choice.id, selected: !choice.selected };
+}
+
+/** Identifies the pressed control while its request is in flight. */
+export function requestKey(request: CardActRequest): string {
+  return `${request.action}:${request.choice ?? ''}`;
 }
 
 /** Share of the leading choice, 0..1, for the result bar. */

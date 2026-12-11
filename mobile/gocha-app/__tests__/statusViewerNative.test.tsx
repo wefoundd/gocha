@@ -33,8 +33,9 @@ jest.mock('../src/components/app', () => ({
 }));
 jest.mock('../src/components/status/StatusVideo', () => ({ StatusVideo: () => null }));
 jest.mock('../src/theme', () => ({
-  useGochaTheme: () => ({ theme: { colors: { background: '#000' } } }),
+  useGochaTheme: () => ({ theme: jest.requireActual('../src/theme/tokens').darkTheme }),
 }));
+jest.mock('../src/components/ui/Banner', () => ({ Banner: () => null }));
 
 import React from 'react';
 import ReactTestRenderer from 'react-test-renderer';

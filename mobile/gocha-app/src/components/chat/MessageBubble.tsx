@@ -12,16 +12,16 @@ import { VoiceMessagePlayer } from './VoiceMessagePlayer';
 import { VoiceTranscriptView } from './VoiceTranscriptView';
 import { CallLogRow } from '../calls/CallLogRow';
 import { StructuredCard } from '../ui/StructuredCard';
+import type { CardActRequest } from '../ui/structuredCardModel';
 import { useGochaTheme } from '../../theme';
-
-type GroupPostAction = 'claim' | 'unclaim' | 'taken' | 'release' | 'vote' | 'close';
 
 type Props = {
   message: ChatMessage;
   replyPreview?: string;
   onLongPress?: () => void;
   showSender?: boolean;
-  onAct?: (action: GroupPostAction, choice?: string) => void;
+  /** A card button or choice was tapped; the promise settles when the server answered. */
+  onAct?: (request: CardActRequest) => Promise<unknown> | void;
   /** Sends again a photo, voice note or file whose upload failed. */
   onRetry?: () => void;
   /** A photo, video, voice note or offer image failed to load (its signed link may have expired). */
@@ -165,24 +165,24 @@ function ChatBubble({ message, replyPreview, onLongPress, showSender, onAct, onR
         );
       case 'emoji':
         return <Text style={{ fontSize: 40 }}>{message.text}</Text>;
-      case 'offer':
-        return <OfferCard message={message} onAct={onAct} onMediaError={onMediaError} />;
-      case 'poll':
-        return <PollCard message={message} onAct={onAct} />;
-      case 'rsvp':
-        return <RsvpCard message={message} onAct={onAct} />;
       default:
-        // A post type this build has no bubble for (a newer server's type):
-        // the structured card draws it, or its read-only fallback.
+        // Every post with a server card (offer, poll, RSVP, and types this
+        // build does not know, which get the read-only fallback) is drawn by
+        // the structured card (2-05).
         if (message.card) {
-          return (
-            <StructuredCard
-              card={message.card}
-              // The server validates the action; this build's union is only the shipped ones.
-              onAct={(actionId, choice) => onAct?.(actionId as GroupPostAction, choice)}
-              onMediaError={onMediaError}
-            />
-          );
+          return <StructuredCard card={message.card} onAct={onAct} onMediaError={onMediaError} />;
+        }
+        // A post with no card: cached from a server older than 2-02.
+        if (message.type === 'offer' || message.type === 'poll' || message.type === 'rsvp') {
+          const legacyAct = (action: string, choice?: string) => {
+            void onAct?.({ action, choice });
+          };
+          if (message.type === 'offer') {
+            return <OfferCard message={message} onAct={legacyAct} onMediaError={onMediaError} />;
+          }
+          return message.type === 'poll'
+            ? <PollCard message={message} onAct={legacyAct} />
+            : <RsvpCard message={message} onAct={legacyAct} />;
         }
         return (
           <Text

@@ -617,9 +617,11 @@ export function ChatDetailScreen() {
               message={item}
               replyPreview={replySource?.text ?? replySource?.stickerKey}
               showSender={Boolean(chat?.isGroup)}
-              onAct={(action, choice) => {
-                void chatApi.actOnMessage(chatId, item.id, action, choice).catch(() => undefined);
-              }}
+              onAct={(request) =>
+                chatApi
+                  .actOnMessage(chatId, item.id, request.action, request.choice, request.selected)
+                  .catch(() => undefined)
+              }
               onRetry={() => chatApi.retryMessage(chatId, item.id)}
               onMediaError={(mediaUrl) => chatApi.refreshExpiredMedia(chatId, mediaUrl)}
               onLongPress={() => setMessageMenu(item)}

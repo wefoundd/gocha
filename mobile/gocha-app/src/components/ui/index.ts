@@ -40,6 +40,6 @@ export type { EmptyStateProps } from './EmptyState';
 export { SegmentedControl } from './SegmentedControl';
 export type { SegmentedControlProps, SegmentedOption } from './SegmentedControl';
 export { Skeleton, SkeletonRow } from './Skeleton';
-export type { SkeletonProps } from './Skeleton';
 export { Switch } from './Switch';
 export type { SwitchProps } from './Switch';
+export type { SkeletonProps } from './Skeleton';

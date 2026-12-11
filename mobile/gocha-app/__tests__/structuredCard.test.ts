@@ -1,5 +1,8 @@
 import {
+  actionRequest,
   cardMode,
+  choiceRequest,
+  requestKey,
   choiceShare,
   parseStructuredCard,
   resolveCardLabel,
@@ -7,7 +10,7 @@ import {
   rowLine,
 } from '../src/components/ui/structuredCardModel';
 import { cardString } from '../src/i18n/cardStrings';
-import { mapMessageRecord, sameMessageList } from '../src/chat/messageMapping';
+import { mapMessageRecord, previewForMessage, sameMessageList } from '../src/chat/messageMapping';
 import type { ConversationMessageRecord } from '../src/api/client';
 
 const offerCard = {
@@ -100,10 +103,15 @@ describe('cardMode', () => {
 
   it('falls back for an unknown type or a newer contract version', () => {
     const card = parseStructuredCard(offerCard)!;
-    expect(cardMode({ ...card, type: 'ride' })).toBe('fallback');
+    expect(cardMode({ ...card, type: 'order' })).toBe('fallback');
     expect(cardMode({ ...card, version: 2 })).toBe('fallback');
-    expect(cardMode({ ...card, type: 'ride', compact: true })).toBe('fallback');
-    expect(cardMode({ ...card, type: 'ride' }, 1, ['offer', 'ride'])).toBe('full');
+    expect(cardMode({ ...card, type: 'order', compact: true })).toBe('fallback');
+    expect(cardMode({ ...card, type: 'order' }, 1, ['offer', 'order'])).toBe('full');
+  });
+
+  it('draws a ride (2-06) as a known type', () => {
+    const card = parseStructuredCard(offerCard)!;
+    expect(cardMode({ ...card, type: 'ride' })).toBe('full');
   });
 });
 
@@ -120,6 +128,15 @@ describe('labels', () => {
   it('falls back to the server English for unknown keys or no key', () => {
     expect(resolveCardLabel('card.ride.join', "I'm in", {}, lookup('fr'))).toBe("I'm in");
     expect(resolveCardLabel(null, 'Saturday', {}, lookup('fr'))).toBe('Saturday');
+  });
+
+  it('translates the ride seats line with its params', () => {
+    expect(resolveCardLabel('card.ride.seatsLeft', '2 of 4 seats left', { count: 2, total: 4 }, lookup('de'))).toBe(
+      '2 von 4 Plätzen frei',
+    );
+    expect(resolveCardLabel('card.ride.oneSeatLeft', '1 of 4 seats left', { count: 1, total: 4 }, lookup('en'))).toBe(
+      '1 of 4 seats left',
+    );
   });
 
   it('uses English for a language without card words', () => {
@@ -165,9 +182,16 @@ describe('message mapping', () => {
   });
 
   it('keeps the card of a type this build does not know, mapped to text', () => {
-    const message = mapMessageRecord(record({ type: 'ride', card: { ...offerCard, type: 'ride' } }));
+    const message = mapMessageRecord(record({ type: 'order', card: { ...offerCard, type: 'order' } }));
     expect(message.type).toBe('text');
+    expect(message.card?.type).toBe('order');
+  });
+
+  it('maps a ride (2-06) with its card and a list preview', () => {
+    const message = mapMessageRecord(record({ type: 'ride', text: 'Woodmere → JFK', card: { ...offerCard, type: 'ride' } }));
+    expect(message.type).toBe('ride');
     expect(message.card?.type).toBe('ride');
+    expect(previewForMessage(message)).toBe('Ride: Woodmere → JFK');
   });
 
   it('sees a card-only change as a change', () => {
@@ -175,5 +199,41 @@ describe('message mapping', () => {
     const after = mapMessageRecord(record({ card: { ...offerCard, compact: true } }));
     expect(sameMessageList([before], [before])).toBe(true);
     expect(sameMessageList([before], [after])).toBe(false);
+  });
+});
+
+describe('card taps (2-05)', () => {
+  const pollCard = parseStructuredCard({
+    ...offerCard,
+    type: 'poll',
+    primaryAction: null,
+    secondaryAction: { id: 'close', choice: null, labelKey: 'card.action.closePoll', label: 'Close poll', enabled: true, style: 'secondary' },
+    choices: [
+      { id: 'o1', action: 'vote', labelKey: null, label: 'Sat', count: 2, selected: true, enabled: true },
+      { id: 'o2', action: 'vote', labelKey: null, label: 'Sun', count: 0, selected: false, enabled: true },
+    ],
+  })!;
+
+  it('sends a button id unchanged, with its choice only when it has one', () => {
+    const card = parseStructuredCard(offerCard)!;
+    expect(actionRequest(card.primaryAction!)).toEqual({ action: 'claim' });
+    expect(actionRequest(pollCard.secondaryAction!)).toEqual({ action: 'close' });
+    expect(actionRequest({ ...card.primaryAction!, id: 'vote', choice: 'going' })).toEqual({ action: 'vote', choice: 'going' });
+  });
+
+  it('asks for the opposite of what the choice showed, so a stale tap cannot flip it back', () => {
+    expect(choiceRequest(pollCard.choices[0])).toEqual({ action: 'vote', choice: 'o1', selected: false });
+    expect(choiceRequest(pollCard.choices[1])).toEqual({ action: 'vote', choice: 'o2', selected: true });
+  });
+
+  it('uses the action the server named for a choice', () => {
+    const choice = { ...pollCard.choices[1], action: 'join' };
+    expect(choiceRequest(choice).action).toBe('join');
+  });
+
+  it('keys the pending control by action and choice', () => {
+    expect(requestKey({ action: 'claim' })).toBe('claim:');
+    expect(requestKey(choiceRequest(pollCard.choices[0]))).toBe('vote:o1');
+    expect(requestKey(choiceRequest(pollCard.choices[0]))).not.toBe(requestKey(choiceRequest(pollCard.choices[1])));
   });
 });

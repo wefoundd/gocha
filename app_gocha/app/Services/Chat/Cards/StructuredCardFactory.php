@@ -18,8 +18,9 @@ class StructuredCardFactory
         OfferCardPresenter $offer,
         PollCardPresenter $poll,
         RsvpCardPresenter $rsvp,
+        RideCardPresenter $ride,
     ) {
-        foreach ([$offer, $poll, $rsvp] as $presenter) {
+        foreach ([$offer, $poll, $rsvp, $ride] as $presenter) {
             $this->presenters[$presenter->type()] = $presenter;
         }
     }

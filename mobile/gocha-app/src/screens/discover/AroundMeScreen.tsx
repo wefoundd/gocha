@@ -186,6 +186,20 @@ export function AroundMeScreen() {
                   .join(' · ')}
               </Text>
             </View>
+            <View
+              style={[
+                styles.tag,
+                {
+                  backgroundColor: colors.primarySoft,
+                  borderRadius: radii.pill,
+                  paddingHorizontal: spacing.sm,
+                  paddingVertical: spacing.xs,
+                },
+              ]}>
+              <Text style={[theme.text.small, font, { color: colors.primaryText }]}>
+                {t('aroundMe.discoverable')}
+              </Text>
+            </View>
           </View>
           {group.description ? (
             <Text style={[theme.text.body, font, { color: colors.textSecondary }]}>
@@ -244,5 +258,6 @@ const styles = StyleSheet.create({
   content: { flexGrow: 1 },
   card: { borderWidth: StyleSheet.hairlineWidth },
   row: { flexDirection: 'row', alignItems: 'center' },
+  tag: { alignSelf: 'flex-start' },
   flex: { flex: 1 },
 });

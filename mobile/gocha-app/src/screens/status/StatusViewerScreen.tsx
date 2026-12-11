@@ -16,12 +16,14 @@ import {
 } from '../../api/client';
 import { formatApiError } from '../../api/formatApiError';
 import { ConfirmDialog, ProfileAvatar, UniversalLoader } from '../../components/app';
+import { Banner } from '../../components/ui/Banner';
 import { ActionSheet } from '../../components/chat/ActionSheet';
 import { blockUser, reportContent, type ReportReason } from '../../api/client';
 import { StatusVideo } from '../../components/status/StatusVideo';
 import { useChat } from '../../chat/ChatContext';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../i18n/LanguageContext';
+import type { StringKey } from '../../i18n/strings';
 import type { AppStackParamList } from '../../navigation/types';
 import {
   isStatusSwipeUp,
@@ -40,6 +42,16 @@ import { useGochaTheme } from '../../theme';
 import { isWebClient } from '../../utils/isWebClient';
 
 type Route = RouteProp<AppStackParamList, 'StatusViewer'>;
+
+const REPORT_REASONS: ReadonlyArray<readonly [ReportReason, StringKey]> = [
+  ['spam', 'report.spam'],
+  ['harassment', 'report.harassment'],
+  ['hate', 'report.hate'],
+  ['sexual', 'report.sexual'],
+  ['violence', 'report.violence'],
+  ['scam', 'report.scam'],
+  ['other', 'report.other'],
+];
 
 export function StatusViewerScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<AppStackParamList>>();
@@ -349,13 +361,22 @@ export function StatusViewerScreen() {
     }
   }
 
-  const background = item?.type === 'text' ? item.backgroundColor : '#000';
+  const { colors, spacing, sizes, radii } = theme;
+  const background = item?.type === 'text' ? item.backgroundColor : colors.media;
+  const font = { fontFamily: theme.typography.sans };
+  const onMedia = { color: colors.onMedia, ...font };
+  const label = [theme.text.caption, onMedia];
+  const slop = (sizes.touch - sizes.iconLg) / 2;
 
   return (
-    <View style={[styles.root, { backgroundColor: background || theme.colors.background, paddingTop: insets.top + 8 }]}>
-      <View style={styles.progressRow}>
+    <View
+      style={[
+        styles.root,
+        { backgroundColor: background || colors.background, paddingTop: insets.top + spacing.sm },
+      ]}>
+      <View style={[styles.row, { gap: spacing.xs, paddingHorizontal: spacing.md }]}>
         {items.map((entry, entryIndex) => (
-          <View key={entry.id} style={[styles.track, { backgroundColor: 'rgba(255,255,255,0.28)' }]}>
+          <View key={entry.id} style={[styles.track, { backgroundColor: colors.mediaTrack }]}>
             <View
               style={[
                 styles.fill,
@@ -366,7 +387,7 @@ export function StatusViewerScreen() {
                       : entryIndex === index
                         ? `${Math.round(progress * 100)}%`
                         : '0%',
-                  backgroundColor: '#fff',
+                  backgroundColor: colors.onMedia,
                 },
               ]}
             />
@@ -374,14 +395,14 @@ export function StatusViewerScreen() {
         ))}
       </View>
 
-      <View style={styles.topBar}>
+      <View style={[styles.row, { gap: spacing.sm, paddingHorizontal: spacing.md, paddingVertical: spacing.sm }]}>
         <ProfileAvatar
           avatarUrl={avatarUrl}
           displayName={displayName}
           userId={authorUserId}
-          size={36}
+          size={sizes.avatarSm + spacing.xs}
         />
-        <Text style={styles.name} numberOfLines={1}>
+        <Text style={[theme.text.label, onMedia, styles.flex]} numberOfLines={1}>
           {isOwn ? t('status.myStatus') : displayName}
         </Text>
         {!isOwn && item ? (
@@ -390,18 +411,26 @@ export function StatusViewerScreen() {
               setPaused(true);
               setReportOpen(true);
             }}
-            hitSlop={12}
+            hitSlop={slop}
             accessibilityRole="button"
-            accessibilityLabel="Report status">
-            <Ionicons name="flag-outline" size={22} color="#fff" />
+            accessibilityLabel={t('report.statusLabel')}>
+            <Ionicons name="flag-outline" size={sizes.iconLg} color={colors.onMedia} />
           </Pressable>
         ) : null}
-        <Pressable onPress={close} hitSlop={12} accessibilityRole="button">
-          <Ionicons name="close" size={26} color="#fff" />
+        <Pressable
+          onPress={close}
+          hitSlop={slop}
+          accessibilityRole="button"
+          accessibilityLabel={t('common.close')}>
+          <Ionicons name="close" size={sizes.iconLg} color={colors.onMedia} />
         </Pressable>
       </View>
 
-      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {error ? (
+        <View style={{ paddingHorizontal: spacing.lg, marginBottom: spacing.sm }}>
+          <Banner tone="error" message={error} />
+        </View>
+      ) : null}
 
       {loading && !item ? (
         <View style={styles.stage}>
@@ -409,12 +438,14 @@ export function StatusViewerScreen() {
         </View>
       ) : (
         <Pressable
-          style={styles.stage}
+          style={[styles.stage, { paddingHorizontal: spacing.xl }]}
           onPressIn={handlePressIn}
           onPressOut={handlePressOut}
           accessibilityRole="button"
           accessibilityLabel={t('status.viewer')}>
-          {item?.type === 'text' ? <Text style={styles.textStatus}>{item.text}</Text> : null}
+          {item?.type === 'text' ? (
+            <Text style={[theme.text.largeTitle, onMedia, styles.centerText]}>{item.text}</Text>
+          ) : null}
           {item?.type === 'image' && item.mediaUrl ? (
             <Image source={{ uri: item.mediaUrl }} style={styles.media} resizeMode="contain" />
           ) : null}
@@ -427,80 +458,118 @@ export function StatusViewerScreen() {
             />
           ) : null}
           {item?.type !== 'text' && item?.text ? (
-            <View style={styles.captionBar}>
-              <Text style={styles.caption}>{item.text}</Text>
+            <View
+              style={[
+                styles.captionBar,
+                {
+                  bottom: spacing.md,
+                  padding: spacing.sm,
+                  marginHorizontal: spacing.lg,
+                  borderRadius: radii.control,
+                  backgroundColor: colors.mediaScrim,
+                },
+              ]}>
+              <Text style={[theme.text.body, onMedia, styles.centerText]}>{item.text}</Text>
             </View>
           ) : null}
         </Pressable>
       )}
 
       {isOwn && item ? (
-        <View style={[styles.ownBar, { paddingBottom: insets.bottom + 12 }]}>
-          <Pressable onPress={() => void handleViewers()} style={styles.ownAction}>
-            <Ionicons name="eye-outline" size={18} color="#fff" />
-            <Text style={styles.ownLabel}>
-              {t('status.seenBy')} {item.viewCount ?? 0}
-            </Text>
-          </Pressable>
-          <Pressable
-            onPress={() => navigation.navigate('StatusComposer', { itemId: item.id, afterSave: 'viewer' })}
-            style={styles.ownAction}>
-            <Ionicons name="create-outline" size={18} color="#fff" />
-            <Text style={styles.ownLabel}>{t('status.edit')}</Text>
-          </Pressable>
-          <Pressable onPress={() => navigation.navigate('StatusComposer', {})} style={styles.ownAction}>
-            <Ionicons name="add" size={18} color="#fff" />
-            <Text style={styles.ownLabel}>{t('status.add')}</Text>
-          </Pressable>
-          <Pressable onPress={() => setConfirmDelete(true)} style={styles.ownAction}>
-            <Ionicons name="trash-outline" size={18} color="#fff" />
-            <Text style={styles.ownLabel}>{t('status.delete')}</Text>
-          </Pressable>
+        <View style={[styles.ownBar, { paddingTop: spacing.sm, paddingBottom: insets.bottom + spacing.md }]}>
+          <OwnAction icon="eye-outline" onPress={() => void handleViewers()}>
+            {`${t('status.seenBy')} ${item.viewCount ?? 0}`}
+          </OwnAction>
+          <OwnAction
+            icon="create-outline"
+            onPress={() => navigation.navigate('StatusComposer', { itemId: item.id, afterSave: 'viewer' })}>
+            {t('status.edit')}
+          </OwnAction>
+          <OwnAction icon="add" onPress={() => navigation.navigate('StatusComposer', {})}>
+            {t('status.add')}
+          </OwnAction>
+          <OwnAction icon="trash-outline" onPress={() => setConfirmDelete(true)}>
+            {t('status.delete')}
+          </OwnAction>
         </View>
       ) : replyOpen && !isOwn ? (
-        <View style={[styles.replyBar, { paddingBottom: insets.bottom + 12 }]}>
+        <View
+          style={[
+            styles.row,
+            {
+              gap: spacing.sm,
+              paddingHorizontal: spacing.md,
+              paddingTop: spacing.sm,
+              paddingBottom: insets.bottom + spacing.md,
+            },
+          ]}>
           <Pressable
             onPress={() => void openDirectMessage()}
-            style={styles.messageChip}
+            style={[styles.row, { gap: spacing.xs, minHeight: sizes.touch }]}
             accessibilityRole="button">
-            <Ionicons name="chatbubble-outline" size={16} color="#fff" />
-            <Text style={styles.ownLabel}>{t('status.message')}</Text>
+            <Ionicons name="chatbubble-outline" size={sizes.icon} color={colors.onMedia} />
+            <Text style={label}>{t('status.message')}</Text>
           </Pressable>
           <TextInput
             value={reply}
             onChangeText={setReply}
             placeholder={t('status.replyPlaceholder')}
-            placeholderTextColor="rgba(255,255,255,0.6)"
-            style={styles.replyInput}
+            placeholderTextColor={colors.onMediaSecondary}
+            style={[
+              theme.text.body,
+              onMedia,
+              styles.flex,
+              {
+                minHeight: sizes.controlSm,
+                borderWidth: StyleSheet.hairlineWidth,
+                borderColor: colors.onMediaSecondary,
+                borderRadius: radii.pill,
+                paddingHorizontal: spacing.md,
+                paddingVertical: spacing.sm,
+              },
+            ]}
             onFocus={() => setPaused(true)}
           />
           <Pressable
             onPress={() => void openDirectMessage(reply)}
             disabled={replyBusy}
+            hitSlop={slop}
             accessibilityRole="button"
             accessibilityLabel={t('status.reply')}>
-            <Ionicons name="send" size={20} color="#fff" />
+            <Ionicons name="send" size={sizes.icon} color={colors.onMedia} />
           </Pressable>
         </View>
       ) : (
-        <View style={{ height: insets.bottom + 16 }} />
+        <View style={{ height: insets.bottom + spacing.lg }} />
       )}
 
       {viewers ? (
-        <View style={[styles.viewersSheet, { paddingBottom: insets.bottom + 16 }]}>
+        <View
+          style={[
+            styles.viewersSheet,
+            {
+              backgroundColor: colors.mediaScrim,
+              padding: spacing.lg,
+              paddingBottom: insets.bottom + spacing.lg,
+              borderTopLeftRadius: radii.sheet,
+              borderTopRightRadius: radii.sheet,
+            },
+          ]}>
           <Pressable
             onPress={() => {
               setViewers(null);
               setPaused(false);
-            }}>
-            <Text style={styles.ownLabel}>{t('status.closeViewers')}</Text>
+            }}
+            accessibilityRole="button"
+            style={{ minHeight: sizes.touch, justifyContent: 'center' }}>
+            <Text style={[theme.text.label, onMedia]}>{t('status.closeViewers')}</Text>
           </Pressable>
-          <ScrollView style={{ maxHeight: 220, marginTop: 12 }}>
+          <ScrollView style={{ maxHeight: 220, marginTop: spacing.sm }}>
             {viewers.length === 0 ? (
-              <Text style={styles.ownLabel}>{t('status.noViews')}</Text>
+              <Text style={label}>{t('status.noViews')}</Text>
             ) : (
               viewers.map((viewer) => (
-                <Text key={viewer.userId} style={[styles.ownLabel, { marginBottom: 8 }]}>
+                <Text key={viewer.userId} style={[theme.text.body, onMedia, { marginBottom: spacing.sm }]}>
                   {viewer.displayName}
                 </Text>
               ))
@@ -512,25 +581,15 @@ export function StatusViewerScreen() {
       {reportOpen ? (
         <ActionSheet
           visible
-          title="Why are you reporting this status?"
-          items={(
-            [
-              ['spam', 'Spam'],
-              ['harassment', 'Harassment or bullying'],
-              ['hate', 'Hate speech'],
-              ['sexual', 'Sexual content'],
-              ['violence', 'Violence or threats'],
-              ['scam', 'Scam or fraud'],
-              ['other', 'Something else'],
-            ] as const
-          ).map(([reason, label]) => ({
+          title={t('report.title')}
+          items={REPORT_REASONS.map(([reason, reasonLabel]) => ({
             id: `report-${reason}`,
-            label,
+            label: t(reasonLabel),
             onPress: () => {
               const statusItemId = Number(item?.id);
-              reportContent({ reason: reason as ReportReason, statusItemId })
+              reportContent({ reason, statusItemId })
                 .then((message) => setReportNotice(message))
-                .catch(() => setReportNotice('Could not send your report. Please try again.'));
+                .catch(() => setReportNotice(t('report.failed')));
             },
           }))}
           onClose={() => {
@@ -542,9 +601,9 @@ export function StatusViewerScreen() {
 
       <ConfirmDialog
         visible={reportNotice !== null}
-        title="Report"
-        message={`${reportNotice ?? ''} You can also block this person.`}
-        confirmLabel="Block"
+        title={t('report.dialogTitle')}
+        message={`${reportNotice ?? ''} ${t('report.canBlock')}`}
+        confirmLabel={t('report.block')}
         destructive
         onConfirm={() => {
           setReportNotice(null);
@@ -568,14 +627,41 @@ export function StatusViewerScreen() {
   );
 }
 
+/** Icon over a caption on the owner's bar under their status. */
+function OwnAction({
+  icon,
+  onPress,
+  children,
+}: {
+  icon: 'eye-outline' | 'create-outline' | 'add' | 'trash-outline';
+  onPress: () => void;
+  children: string;
+}) {
+  const { theme } = useGochaTheme();
+  const { colors, spacing, sizes } = theme;
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      style={[styles.ownAction, { gap: spacing.xs, minWidth: sizes.touch, minHeight: sizes.touch }]}>
+      <Ionicons name={icon} size={sizes.icon} color={colors.onMedia} />
+      <Text style={[theme.text.caption, { color: colors.onMedia, fontFamily: theme.typography.sans }]}>
+        {children}
+      </Text>
+    </Pressable>
+  );
+}
+
 const styles = StyleSheet.create({
   root: {
     flex: 1,
   },
-  progressRow: {
+  row: {
     flexDirection: 'row',
-    gap: 4,
-    paddingHorizontal: 12,
+    alignItems: 'center',
+  },
+  flex: {
+    flex: 1,
   },
   track: {
     flex: 1,
@@ -586,37 +672,14 @@ const styles = StyleSheet.create({
   fill: {
     height: 3,
   },
-  topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-  },
-  name: {
-    flex: 1,
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  error: {
-    color: '#fecaca',
-    paddingHorizontal: 16,
-    marginBottom: 8,
-  },
   stage: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 20,
     userSelect: 'none',
   } as object,
-  textStatus: {
-    color: '#fff',
-    fontSize: 28,
-    lineHeight: 36,
+  centerText: {
     textAlign: 'center',
-    fontWeight: '600',
   },
   media: {
     width: '100%',
@@ -624,57 +687,21 @@ const styles = StyleSheet.create({
   },
   captionBar: {
     position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 12,
-    paddingHorizontal: 16,
-  },
-  caption: {
-    color: '#fff',
-    fontSize: 16,
-    textAlign: 'center',
+    start: 0,
+    end: 0,
   },
   ownBar: {
     flexDirection: 'row',
     justifyContent: 'space-around',
-    paddingTop: 8,
   },
   ownAction: {
     alignItems: 'center',
-    gap: 4,
-  },
-  ownLabel: {
-    color: '#fff',
-    fontSize: 13,
-  },
-  replyBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 12,
-    paddingTop: 8,
-  },
-  replyInput: {
-    flex: 1,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.35)',
-    borderRadius: 20,
-    color: '#fff',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    fontSize: 15,
-  },
-  messageChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
+    justifyContent: 'center',
   },
   viewersSheet: {
     position: 'absolute',
-    left: 0,
-    right: 0,
+    start: 0,
+    end: 0,
     bottom: 0,
-    backgroundColor: 'rgba(0,0,0,0.86)',
-    padding: 16,
   },
 });

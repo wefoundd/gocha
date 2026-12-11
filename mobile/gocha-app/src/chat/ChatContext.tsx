@@ -230,11 +230,16 @@ type ChatContextValue = {
     media?: { fileName?: string; mediaUrl?: string; mimeType?: string; text?: string },
   ) => void;
   sendGroupPost: (chatId: string, input: GroupPostInput) => Promise<void>;
+  /**
+   * A group-post action (claim, vote, ...). `action` is the card's action id;
+   * the server validates it. `selected` makes a vote explicit (2-05).
+   */
   actOnMessage: (
     chatId: string,
     messageId: string,
-    action: 'claim' | 'unclaim' | 'taken' | 'release' | 'vote' | 'close',
+    action: string,
     choice?: string,
+    selected?: boolean,
   ) => Promise<void>;
   getChatDraft: (chatId: string) => string;
   getChatDraftUpdatedAt: (chatId: string) => number | null;
@@ -1934,19 +1939,28 @@ export function ChatProvider({ children }: { children: ReactNode }) {
     async (
       chatId: string,
       messageId: string,
-      action: 'claim' | 'unclaim' | 'taken' | 'release' | 'vote' | 'close',
+      action: string,
       choice?: string,
+      selected?: boolean,
     ) => {
       if (!/^\d+$/.test(chatId)) {
         return;
       }
-      const saved = await actOnGroupPost(chatId, messageId, action, choice, user?.id);
+      let saved: ChatMessage;
+      try {
+        saved = await actOnGroupPost(chatId, messageId, action, choice, user?.id, selected);
+      } catch (error) {
+        // Refused (a stale card: taken, closed) or failed: reread the chat so
+        // the card shows the server's state, then let the caller know.
+        void sync.syncChat(chatId, { force: true });
+        throw error;
+      }
       if (store.get(chatId).some((message) => message.id === saved.id)) {
         store.upsert(chatId, [saved]);
       }
       syncChatFromMessages(chatId, store.get(chatId));
     },
-    [store, syncChatFromMessages, user?.id],
+    [store, sync, syncChatFromMessages, user?.id],
   );
 
   const sendMediaMessage = useCallback(
