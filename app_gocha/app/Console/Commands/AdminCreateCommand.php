@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Admin\AdminAccountManager;
 use App\Admin\AdminAudit;
 use App\Admin\AdminPermission;
 use App\Models\AdminAccount;
@@ -17,7 +18,7 @@ class AdminCreateCommand extends Command
 
     protected $description = 'Create a web admin sign-in (/admin) for an existing user, or reset its password and role. Asks for the password.';
 
-    public function handle(AdminAudit $audit): int
+    public function handle(AdminAudit $audit, AdminAccountManager $manager): int
     {
         $email = Str::lower(trim((string) $this->argument('email')));
         $role = Str::lower(trim((string) $this->option('role')));
@@ -59,22 +60,7 @@ class AdminCreateCommand extends Command
             return self::FAILURE;
         }
 
-        $before = $account ? ['role' => $account->role, 'disabled' => $account->disabled_at !== null] : null;
-
-        $account ??= new AdminAccount(['user_id' => $user->id]);
-        $created = ! $account->exists;
-
-        $account->forceFill([
-            'email' => $email,
-            'role' => $role,
-            'password' => $password,
-            'password_changed_at' => now(),
-            'failed_attempts' => 0,
-            'locked_until' => null,
-            'disabled_at' => null,
-            // Signs out every session that used the old password or role.
-            'auth_version' => ($account->auth_version ?? 0) + 1,
-        ])->save();
+        ['account' => $account, 'created' => $created, 'before' => $before] = $manager->save($user, $email, $role, $password);
 
         $audit->record(
             $created ? 'cli.admin_created' : 'cli.admin_updated',

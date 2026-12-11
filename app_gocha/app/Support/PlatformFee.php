@@ -24,4 +24,10 @@ final class PlatformFee
 
         return max(0, min($fee, $totalMinor - 1));
     }
+
+    /** "1.00%" from basis points, for the admin pages. */
+    public static function percent(int $feeBps): string
+    {
+        return number_format($feeBps / 100, 2).'%';
+    }
 }

@@ -7,6 +7,7 @@ use App\Models\BusinessDraftUpload;
 use App\Models\BusinessListing;
 use App\Models\CatalogItem;
 use App\Models\User;
+use App\Services\Business\BusinessListingService;
 use App\Services\Business\CatalogService;
 use App\Services\Media\PrivateMedia;
 use App\Support\BusinessContact;
@@ -148,12 +149,14 @@ class BusinessDraftApplier
     private function applyProfile(BusinessListing $listing, array &$result, array $fields, array $edits, ?string $placeId): BusinessListing
     {
         $locked = BusinessListing::query()->whereKey($listing->id)->lockForUpdate()->firstOrFail();
-        // Same rule as the listing edit: a listing under review or live is not edited in place.
-        if (in_array($locked->status, [BusinessListingStatus::PENDING_REVIEW, BusinessListingStatus::APPROVED], true)) {
+        // Same rule as the listing edit: a listing under review, live or suspended is not edited in place.
+        if (in_array($locked->status, BusinessListingStatus::lockedForOwner(), true)) {
             throw ValidationException::withMessages([
-                'listing' => [$locked->status === BusinessListingStatus::APPROVED
-                    ? 'Approved listings are already live. Unpublish first to edit.'
-                    : 'This listing cannot be edited while it is under review.'],
+                'listing' => [match ($locked->status) {
+                    BusinessListingStatus::APPROVED => 'Approved listings are already live. Unpublish first to edit.',
+                    BusinessListingStatus::SUSPENDED => BusinessListingService::SUSPENDED_MESSAGE,
+                    default => 'This listing cannot be edited while it is under review.',
+                }],
             ]);
         }
 

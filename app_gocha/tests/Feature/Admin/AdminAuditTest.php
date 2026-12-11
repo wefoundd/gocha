@@ -53,7 +53,7 @@ class AdminAuditTest extends TestCase
     public function test_every_changing_admin_request_leaves_a_row(): void
     {
         // A page that forgot to call AdminAudit::record().
-        Route::middleware(['admin.web', 'admin.panel', 'admin.can:users.handle'])
+        Route::middleware(['admin.web', 'admin.panel', 'admin.can:users.view'])
             ->post('admin/_test/users/{user}/forgetful', fn (User $user) => 'changed '.$user->id)
             ->name('admin.test.forgetful');
         Route::getRoutes()->refreshNameLookups();

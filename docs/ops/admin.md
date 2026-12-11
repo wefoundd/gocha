@@ -178,3 +178,41 @@ Notes:
 | "Codes never work" | Check the server time (`timedatectl`) and the phone's time |
 | Signed out on the account page | 3 wrong current passwords or codes in one session sign it out (audit `account.reauth_locked`). Sign in again |
 | Setup key changed after signing in again | Expected: each password step makes a new key until a code confirms one. Use the key on the current page |
+
+## 8. Pages (3-17)
+
+Design: `docs/design/admin.md` section 10.
+
+- The deploy runs migration `2026_12_23_000001_add_admin_moderation_fields` (nullable
+  columns on `business_listings`, `users`, `content_reports`) and
+  `2026_12_23_000002_add_password_change_required_to_admin_accounts` (one boolean on
+  `admin_accounts`, default false). Nothing else to set up.
+- **Before rolling back `2026_12_23_000001`**: its columns go, but the status values it
+  introduced stay in the string columns. First unsuspend every suspended listing
+  (Businesses, filter `suspended`, Unsuspend; or set `status = 'approved'` and clear
+  `suspended_at`, `suspended_by_user_id`, `suspension_reason` in one statement), and move
+  every `dismissed` report to a status the old code knows (`resolved`; note it in the audit
+  log by hand). Otherwise the old code shows suspended listings as an unknown state the
+  owner cannot leave, and `dismissed` reports fall out of every filter. Enable disabled
+  users first too if their lock-out must survive in another form: the rollback drops
+  `users.disabled_at`, which lets them sign in again.
+- Optional: `ADMIN_DOCUMENT_URL_MINUTES` (default 5), how long the signed link to a
+  verification document works. It also needs an admin session, so a copied link is useless
+  outside the admin.
+- **Fees** and **Payouts** read the 3-14 payment tables; nothing to configure. With
+  payments switched off they show the default fee and empty payout tables.
+- After the deploy, in a browser: open Businesses, Verifications (open one document),
+  Reports, Users (look yourself up), Orders and Admins, then find the rows in the audit log
+  (`verifications.document_viewed` for the document).
+
+| Problem | Do |
+|---|---|
+| A business must disappear now | Businesses → open it → Suspend with a reason. Its open orders stay with the owner |
+| A user must be locked out now | Users → look up → Disable with a reason (admin role). Their tokens are revoked at once, their realtime events stop, they leave any call, and a web admin sign-in they have is turned off (audited `admins.disabled`) |
+| A disabled user's admin sign-in must come back | Enable the user (Users), then turn the sign-in on (Admins). Enabling the user alone leaves it off. Nobody can enable their own user |
+| Disable is refused for the review account | On purpose: the Google Play / App Store review sign-in must keep working |
+| An admin lost their phone | Admins → Reset two-step (after confirming who they are; it asks for your own password), or `gocha:admin-reset-2fa` |
+| Creating an admin or resetting two-step says "Your password is not right" | Both ask for your own password again. 3 wrong entries in a session sign it out (`account.reauth_locked`), and 5 tries a minute are allowed (`admin-reauth`) |
+| A new admin only sees their account page | Expected: a sign-in made on the Admins page must choose its own password at the first sign-in. Sign-ins made with `gocha:admin-create` are not forced |
+| The app's fee screen or a script used `PUT /api/admin/payments/fee` | Removed in the 3-17 review (no 2FA, no audit). Change the fee on the Fees page |
+| A document link says 403 | It is older than 5 minutes: reload the verification page |
