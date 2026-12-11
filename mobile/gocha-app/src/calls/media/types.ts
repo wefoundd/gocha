@@ -43,13 +43,23 @@ export type MediaEvent =
   /** Who is in the room and their video; `remotes` is everyone else, loudest speaker first. */
   | { type: 'video'; local: CallVideoRef | null; remote: CallVideoRef | null; remotes: RemoteMedia[] }
   /** Group calls: incoming video was paused (true) or resumed for a weak connection. */
-  | { type: 'audioOnly'; on: boolean };
+  | { type: 'audioOnly'; on: boolean }
+  /**
+   * Encrypted calls only: whether everything in the room is end-to-end encrypted now
+   * (false while someone else publishes a track that is not).
+   */
+  | { type: 'encryption'; active: boolean }
+  /**
+   * Encryption stopped working on this device after the join (the worker died, or a
+   * local track came out unencrypted). The room is already disconnected.
+   */
+  | { type: 'e2eeFailed' };
 
 export type MediaConnectOptions = {
   url: string;
   token: string;
   kind: CallKind;
-  /** End-to-end media key (1B-07). Null today. */
+  /** End-to-end media key (1B-07). Null: the call is not end-to-end encrypted. */
   e2ee: CallE2ee | null;
   microphone: boolean;
   camera: boolean;
@@ -76,9 +86,20 @@ export interface CallMedia {
   readonly supportsSpeaker: boolean;
 }
 
-/** Thrown when the server asks for end-to-end media encryption this build cannot do. */
+/** Thrown when the server asks for end-to-end media encryption in a form this build does not know. */
 export class E2eeUnsupportedError extends Error {
   constructor() {
     super('E2EE_UNSUPPORTED');
+  }
+}
+
+/**
+ * Thrown when encryption could not be set up on this device (no browser support,
+ * the worker did not start, the key was refused). The room was not joined, or was
+ * left before anything was published.
+ */
+export class E2eeSetupError extends Error {
+  constructor() {
+    super('E2EE_SETUP_FAILED');
   }
 }

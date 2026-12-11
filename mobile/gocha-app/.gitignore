@@ -79,3 +79,4 @@ web/dist/
 !.yarn/versions
 mobile/gocha-app/.vite/
 .vite/
+web/call-proof/dist/

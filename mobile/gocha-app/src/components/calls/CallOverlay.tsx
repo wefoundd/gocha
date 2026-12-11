@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { useCalls } from '../../calls/CallProvider';
@@ -28,6 +29,7 @@ const OUTCOME_TEXT: Record<CallOutcome, StringKey> = {
   unavailable: 'calls.outcomeUnavailable',
   failed: 'calls.outcomeFailed',
   updateRequired: 'calls.outcomeUpdateRequired',
+  encryptionFailed: 'calls.outcomeEncryptionFailed',
   left: 'calls.outcomeLeft',
   tooLarge: 'calls.outcomeTooLarge',
 };
@@ -59,7 +61,7 @@ export function CallOverlay() {
   const insets = useSafeAreaInsets();
   const { getChat } = useChat();
   const { user } = useAuth();
-  const { session, controls, quality, video, notice, supportsSpeaker, remotes, audioOnly } = calls.state;
+  const { session, controls, quality, video, notice, supportsSpeaker, remotes, audioOnly, encrypted } = calls.state;
   const seconds = useCallClock(session);
   const [peopleOpen, setPeopleOpen] = useState(false);
   const sessionKey = session?.key;
@@ -157,6 +159,16 @@ export function CallOverlay() {
           style={[theme.text.label, { color: subColor, fontFamily: theme.typography.sans, fontWeight: '400' }]}>
           {status}
         </Text>
+        {/* Only while every track in the room is end-to-end encrypted. The word says no more
+            than that: the server holds the call's key (docs/design/calls.md section 4). */}
+        {inCall && encrypted ? (
+          <View style={[styles.encrypted, { gap: theme.spacing.xs }]} accessible accessibilityLabel={t('calls.encrypted')}>
+            <Ionicons name="lock-closed" size={12} color={subColor} />
+            <Text style={[theme.text.caption, { color: subColor, fontFamily: theme.typography.sans }]}>
+              {t('calls.encrypted')}
+            </Text>
+          </View>
+        ) : null}
         {!ended && notice?.kind === 'micUnavailable' ? (
           <View
             style={[
@@ -349,6 +361,7 @@ const styles = StyleSheet.create({
   root: { zIndex: 1000, elevation: 1000 },
   header: { alignItems: 'center' },
   pill: {},
+  encrypted: { flexDirection: 'row', alignItems: 'center' },
   selfView: {
     position: 'absolute',
     width: 96,

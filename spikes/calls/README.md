@@ -44,3 +44,27 @@ adb logcat -s ReactNativeJS | grep SPIKE              # what the Android side de
 ```
 
 iOS simulator: `cd <work dir>/ios && pod install`, build the `CallsSpike` scheme for a simulator, install it with `xcrun simctl`, grant camera and microphone with `xcrun simctl privacy`, and read the numbers on the screen. The simulator has no camera and sent no audio, so it only proves receiving.
+
+## App call proof (1B-07)
+
+Unlike the rest of this folder, this drives the **app's real call code** (`CallEngine`, `callApi`, `loadCallMedia`, the e2ee worker) against the real API. `mobile/gocha-app/web/call-proof/` is a small page without screens, built with the app's own Vite config; it is not part of `npm run build:web`. `web/app-e2ee-proof.mjs` opens it in headless Chromium with a fake camera and microphone and reads what WebRTC decoded.
+
+1. A local LiveKit server with your own key and a 32+ character secret (see "Local server" above).
+2. `app_gocha/.env` for a **local** database (SQLite is enough), never committed: `GOCHA_CALLS_ENABLED=true`, `GOCHA_CALLS_PROVIDER=livekit`, `LIVEKIT_URL`, `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, and `GOCHA_CALLS_E2EE=true`. Then `php artisan migrate` and `php artisan serve --port 8000`.
+3. The page:
+
+```bash
+cd mobile/gocha-app
+npx vite build --config web/call-proof/vite.config.ts
+PROOF_API=http://127.0.0.1:8000 npx vite preview --config web/call-proof/vite.config.ts --host 127.0.0.1   # port 4317
+```
+
+4. The run:
+
+```bash
+cd spikes/calls/web && npm install && npx playwright install chromium
+node app-e2ee-proof.mjs                 # GOCHA_CALLS_E2EE=true: 1:1, 3-person group, wrong key, server rules
+EXPECT_E2EE=0 node app-e2ee-proof.mjs   # after setting GOCHA_CALLS_E2EE=false: the same calls, plain
+```
+
+`proof-seed.php` creates three users with device tokens and reads the `calls` table; it refuses to run unless `APP_ENV=local`. The wrong-key case swaps the key in the page after the server sent it, so both sides encrypt with different keys.
