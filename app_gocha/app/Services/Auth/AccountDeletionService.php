@@ -2,6 +2,7 @@
 
 namespace App\Services\Auth;
 
+use App\Models\BusinessDraftUpload;
 use App\Models\BusinessListing;
 use App\Models\CatchUpBrief;
 use App\Models\CommunityGroup;
@@ -154,6 +155,12 @@ class AccountDeletionService
                 $paths[] = $path;
             });
 
+        // AI draft uploads (3-05), private disk; deleted in deleteFiles().
+        BusinessDraftUpload::query()->whereIn('business_listing_id', $listingIds)->pluck('path')
+            ->each(function ($path) use (&$paths) {
+                $paths[] = $path;
+            });
+
         foreach (app(CatalogService::class)->photoPathsFor($listingIds) as $path) {
             $paths[] = $path;
         }
@@ -179,6 +186,7 @@ class AccountDeletionService
             // Verification documents are on the private disk (1A-16), or still on
             // the public disk if the migration has not run; delete() clears both.
             app(PrivateMedia::class)->delete(array_filter($files, [PrivateMedia::class, 'isVerificationPath']));
+            app(PrivateMedia::class)->disk()->delete(array_values(array_filter($files, [BusinessDraftUpload::class, 'isUploadPath'])));
             app(ChatMediaStorage::class)->deleteUserMedia((int) $user->id);
         } catch (Throwable $e) {
             // The account is already gone; leftover files must not fail the request.

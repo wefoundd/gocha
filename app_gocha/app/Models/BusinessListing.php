@@ -19,6 +19,9 @@ class BusinessListing extends Model
         'category',
         'description',
         'address',
+        'phone',
+        'email',
+        'opening_hours',
         'no_physical_address',
         'website',
         'cover_photo_path',
@@ -41,6 +44,7 @@ class BusinessListing extends Model
         'submitted_at' => 'datetime',
         'reviewed_at' => 'datetime',
         'chat_enabled' => 'boolean',
+        'opening_hours' => 'array',
     ];
 
     public function owner(): BelongsTo
@@ -124,6 +128,10 @@ class BusinessListing extends Model
             'description' => $this->description,
             'address' => $this->address,
             'noPhysicalAddress' => $this->no_physical_address,
+            // 3-05: set by the owner (listing edit or an approved AI draft).
+            'phone' => $this->phone,
+            'email' => $this->email,
+            'openingHours' => is_array($this->opening_hours) ? $this->opening_hours : [],
             'website' => $this->website,
             'coverPhotoUrl' => $this->coverPhotoUrl(),
             'logoPhotoUrl' => $this->logoPhotoUrl(),

@@ -277,6 +277,59 @@ return [
         'keep_reads' => 5,
     ],
 
+    'business_extraction' => [
+        // 3-05 (docs/design/business-extraction.md). Off unless turned on: it sends
+        // website text and the owner's menu files to OpenAI. Runs on the
+        // `business-extraction` queue, served by the gocha-website-reader worker.
+        'enabled' => (bool) env('GOCHA_BUSINESS_EXTRACTION_ENABLED', false),
+        // Models (https://developers.openai.com/api/docs/models, read 2026-12-11).
+        // Both accept text and image input, support Structured Outputs (json_schema)
+        // and the Chat Completions endpoint. Website text: gpt-6-luna, the low-cost
+        // tier for high-volume text work. Menu photos and PDF pages: gpt-6.1-terra,
+        // the tier described for visual reasoning; small prices on a photographed
+        // menu are where a cheap model misreads.
+        'text_model' => env('GOCHA_BUSINESS_EXTRACTION_TEXT_MODEL', 'gpt-6-luna'),
+        'vision_model' => env('GOCHA_BUSINESS_EXTRACTION_VISION_MODEL', 'gpt-6.1-terra'),
+        // Sent as reasoning_effort; empty = not sent (for a model that does not take it).
+        'reasoning_effort' => env('GOCHA_BUSINESS_EXTRACTION_REASONING_EFFORT', 'low'),
+        // Image detail for menu photos: small print needs high.
+        'image_detail' => 'high',
+        // One HTTP attempt per call. The job (85 s) must end inside the queue's
+        // retry_after (90 s); each job makes at most one call.
+        'timeout' => 70,
+        'max_output_tokens' => 12000,
+        // Own hourly budget of OpenAI calls (at most two per extraction); never opens
+        // the shared circuit, so it cannot starve Catch Up or translation.
+        'hourly_budget' => (int) env('GOCHA_BUSINESS_EXTRACTION_HOURLY_BUDGET', 60),
+        // New extractions. Counted atomically like the website reader's limits.
+        'per_business_per_hour' => (int) env('GOCHA_BUSINESS_EXTRACTION_PER_BUSINESS_PER_HOUR', 3),
+        'per_business_per_day' => (int) env('GOCHA_BUSINESS_EXTRACTION_PER_BUSINESS_PER_DAY', 10),
+        'per_user_per_hour' => (int) env('GOCHA_BUSINESS_EXTRACTION_PER_USER_PER_HOUR', 6),
+        'global_per_hour' => (int) env('GOCHA_BUSINESS_EXTRACTION_GLOBAL_PER_HOUR', 30),
+        // Website text sent to the model, in characters (all pages together, JSON-LD included).
+        'max_input_chars' => 60000,
+        // Owner uploads (menu or price-list photos and PDFs), on the private disk.
+        'upload_max_kb' => 10240,
+        'max_uploads_per_business' => 10,
+        'max_pdf_pages' => 10,
+        'max_image_pixels' => 40_000_000,
+        // One extraction: files and pages (an image is one page) and bytes sent.
+        'max_files_per_run' => 8,
+        'max_pages_per_run' => 20,
+        'max_bytes_per_run' => 20 * 1024 * 1024,
+        // Output caps, applied by code after the model answers.
+        'max_items' => 150,
+        'description_max' => 2000,
+        'address_max' => 255,
+        'phone_max' => 32,
+        'email_max' => 254,
+        'max_hours_entries' => 21,
+        // A draft still queued or running after this long is reported as failed.
+        'stale_after_seconds' => 900,
+        // Older drafts of a business are deleted when a new one starts.
+        'keep_drafts' => 5,
+    ],
+
     'gocha_ai' => [
         'max_history' => 20,
         'max_tokens' => 600,

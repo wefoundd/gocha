@@ -3,8 +3,10 @@
 namespace App\Services\Business;
 
 use App\Models\BusinessListing;
+use App\Services\Business\Extraction\BusinessDraftService;
 use App\Models\User;
 use App\Support\BusinessListingStatus;
+use App\Support\OpeningHours;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -54,7 +56,17 @@ class BusinessListingService
             'website' => $data['website'] ?? $listing->website,
             'google_business_url' => $data['google_business_url'] ?? $listing->google_business_url,
             'google_place_id' => $data['google_place_id'] ?? $listing->google_place_id,
-        ])->save();
+        ]);
+        // 3-05 contact fields: only when sent, and null clears them.
+        foreach (['phone', 'email', 'opening_hours'] as $field) {
+            if (array_key_exists($field, $data)) {
+                $value = $data[$field];
+                $listing->{$field} = $field === 'opening_hours'
+                    ? (is_array($value) && $value !== [] ? OpeningHours::clean($value, (int) config('gocha.business_extraction.max_hours_entries', 21)) : null)
+                    : (is_string($value) && trim($value) !== '' ? trim($value) : null);
+            }
+        }
+        $listing->save();
 
         return $listing->fresh();
     }
@@ -116,6 +128,8 @@ class BusinessListingService
     {
         // Catalog rows go with the database cascade; their photos do not.
         app(CatalogService::class)->deletePhotosFor($listing);
+        // AI draft uploads are on the private disk (3-05); their rows cascade too.
+        app(BusinessDraftService::class)->deleteUploadFilesFor([$listing->id]);
 
         foreach (['cover_photo_path', 'logo_photo_path'] as $column) {
             if ($listing->{$column}) {
