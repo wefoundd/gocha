@@ -14,10 +14,14 @@ import { CallLogRow } from '../calls/CallLogRow';
 import { StructuredCard } from '../ui/StructuredCard';
 import type { CardActRequest } from '../ui/structuredCardModel';
 import { localizeCardRows } from '../../chat/cardLocale';
+import { COMMERCE_CARD_TYPES } from '../../commerce/commerceCard';
+import { CommerceCard } from '../commerce/CommerceCard';
 import { useGochaTheme } from '../../theme';
 
 type Props = {
   message: ChatMessage;
+  /** The chat it is in: order and reservation cards (3-11) read it again after a button. */
+  chatId?: string;
   replyPreview?: string;
   /** Who wrote the quoted message ("You" or a name). */
   replySender?: string;
@@ -44,6 +48,7 @@ export function MessageBubble(props: Props) {
 
 function ChatBubble({
   message,
+  chatId,
   replyPreview,
   replySender,
   onLongPress,
@@ -180,6 +185,10 @@ function ChatBubble({
         // Every post with a server card (offer, poll, RSVP, and types this
         // build does not know, which get the read-only fallback) is drawn by
         // the structured card (2-05).
+        if (card && chatId && card.subject && COMMERCE_CARD_TYPES.includes(card.type)) {
+          // Order and reservation cards (3-11): buttons go to the order API.
+          return <CommerceCard chatId={chatId} card={card} />;
+        }
         if (card) {
           return <StructuredCard card={card} onAct={onAct} onMediaError={onMediaError} />;
         }

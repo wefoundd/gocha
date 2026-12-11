@@ -33,7 +33,7 @@ class MessageTranslationService
             return $original;
         }
 
-        if (MessageType::isInteractive((string) $message->type)) {
+        if (MessageType::isInteractive((string) $message->type) || MessageType::isCommerce((string) $message->type)) {
             return $original;
         }
 

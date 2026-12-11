@@ -10,7 +10,7 @@ import type { IconName } from './internal';
 export const SUPPORTED_CARD_VERSION = 1;
 
 /** Card types this build can act on. Others get the read-only fallback. */
-export const KNOWN_CARD_TYPES: readonly string[] = ['offer', 'poll', 'rsvp', 'ride'];
+export const KNOWN_CARD_TYPES: readonly string[] = ['offer', 'poll', 'rsvp', 'ride', 'order', 'reservation'];
 
 export type CardText = {
   /** i18n key the app resolves; null for user content. */
@@ -68,6 +68,13 @@ export type StructuredCardData = {
   statusBadge: CardBadge | null;
   footnote: CardText | null;
   compact: boolean;
+  /** 3-11: more buttons after the two main ones, drawn as secondary buttons. */
+  extraActions: CardAction[];
+  /**
+   * 3-11: what an order or reservation card is about (read by
+   * `commerce/commerceCard.ts`). Null for group posts, whose buttons go to `act`.
+   */
+  subject: Record<string, unknown> | null;
 };
 
 /** `full` = interactive card, `compact` = one-line done state, `fallback` = read-only + "Update Gocha". */
@@ -180,6 +187,10 @@ export function parseStructuredCard(raw: unknown): StructuredCardData | null {
     statusBadge: badge(raw.statusBadge),
     footnote: text(raw.footnote),
     compact: raw.compact === true,
+    extraActions: Array.isArray(raw.extraActions)
+      ? raw.extraActions.map(action).filter((item): item is CardAction => item !== null).slice(0, 3)
+      : [],
+    subject: isObject(raw.subject) ? raw.subject : null,
   };
 }
 

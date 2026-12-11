@@ -12,6 +12,14 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Message extends Model
 {
+    /** What an order or reservation card (3-11) is drawn from; eager-load it for lists. */
+    public const COMMERCE_RELATIONS = [
+        'commerceOrder.lines',
+        'commerceOrder.business',
+        'commerceReservation.order',
+        'commerceReservation.business',
+    ];
+
     protected $fillable = [
         'conversation_id',
         'sender_user_id',
@@ -93,6 +101,18 @@ class Message extends Model
     public function transcript(): HasOne
     {
         return $this->hasOne(MessageTranscript::class);
+    }
+
+    /** The order an `order` card shows (3-11). */
+    public function commerceOrder(): HasOne
+    {
+        return $this->hasOne(Order::class, 'message_id');
+    }
+
+    /** The reservation a `reservation` card shows (3-11). */
+    public function commerceReservation(): HasOne
+    {
+        return $this->hasOne(Reservation::class, 'message_id');
     }
 
     public function hides(): HasMany

@@ -45,6 +45,8 @@ function mapMessageType(type: string, hasCall: boolean): ChatMessage['type'] {
     type === 'poll' ||
     type === 'rsvp' ||
     type === 'ride' ||
+    type === 'order' ||
+    type === 'reservation' ||
     type === 'image' ||
     type === 'video' ||
     type === 'voice' ||
@@ -112,6 +114,11 @@ export function previewForMessage(message: ChatMessage): string {
       return message.post?.rsvp?.title ? `RSVP: ${message.post.rsvp.title}` : 'RSVP';
     case 'ride':
       return message.text?.trim() ? `Ride: ${message.text.trim()}` : 'Ride';
+    // 3-11: the server's words ("Order: 2 items · $24.50", "Reservation: Fri 7:30 PM").
+    case 'order':
+      return message.text?.trim() ? `Order: ${message.text.trim()}` : 'Order';
+    case 'reservation':
+      return message.text?.trim() ? `Reservation: ${message.text.trim()}` : 'Reservation';
     default:
       return message.text ?? '';
   }
