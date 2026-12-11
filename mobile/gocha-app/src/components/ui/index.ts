@@ -21,4 +21,7 @@ export { TextField } from './TextField';
 export type { TextFieldProps } from './TextField';
 export type { IconName } from './internal';
 export { IconButton } from './IconButton';
+export { StructuredCard } from './StructuredCard';
+export type { StructuredCardProps } from './StructuredCard';
+export type { StructuredCardData } from './structuredCardModel';
 export type { IconButtonProps, IconButtonVariant } from './IconButton';

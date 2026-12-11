@@ -1,3 +1,5 @@
+import type { StructuredCardData } from '../components/ui/structuredCardModel';
+
 export type MessageStatus = 'sent' | 'delivered' | 'read';
 
 export type MessageType =
@@ -118,6 +120,8 @@ export type ChatMessage = {
   senderUserId?: number;
   senderAvatarLabel?: string;
   post?: MessagePost;
+  /** The structured card (2-02), resolved by the server for this viewer. */
+  card?: StructuredCardData;
   call?: CallLogInfo;
 };
 
