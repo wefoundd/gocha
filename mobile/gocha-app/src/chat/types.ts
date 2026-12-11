@@ -16,7 +16,10 @@ export type MessageType =
   /** A community ride (2-06). Drawn only from `card`; no old `post` drawing. */
   | 'ride'
   /** A call-log entry the server writes when a call is over (1B-02). */
-  | 'call';
+  | 'call'
+  /** Order and reservation cards in business chats (3-11). Drawn only from `card`. */
+  | 'order'
+  | 'reservation';
 
 export type CallLogInfo = {
   id: number | null;

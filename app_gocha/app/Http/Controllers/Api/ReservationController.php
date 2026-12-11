@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\BusinessListing;
+use App\Models\Conversation;
 use App\Models\Reservation;
+use App\Services\Business\BusinessChatService;
 use App\Services\Commerce\CommerceService;
 use App\Support\BusinessListingStatus;
 use App\Support\IdempotencyKey;
@@ -47,6 +49,10 @@ class ReservationController extends Controller
             'note' => ['nullable', 'string', 'max:'.config('orders.limits.note_max')],
             'conversationId' => ['nullable', 'integer', 'min:1'],
         ]);
+
+        // 3-11: the card goes into the business chat, so the chat must be open
+        // to the customer (BusinessChatService::assertCustomerCanSend).
+        $this->assertChatOpen($request, $data['conversationId'] ?? null);
 
         [$reservation, $created] = $this->commerce->requestReservation($request->user(), $businessListing, $data);
 
@@ -135,6 +141,17 @@ class ReservationController extends Controller
     }
 
     // ---- Shared ----------------------------------------------------------
+
+    private function assertChatOpen(Request $request, mixed $conversationId): void
+    {
+        if ($conversationId === null) {
+            return;
+        }
+        $chat = Conversation::query()->find((int) $conversationId);
+        if ($chat !== null && $chat->isBusinessCustomer($request->user())) {
+            app(BusinessChatService::class)->assertCustomerCanSend($chat, $request->user());
+        }
+    }
 
     private function assertBelongs(BusinessListing $listing, Reservation $reservation): void
     {

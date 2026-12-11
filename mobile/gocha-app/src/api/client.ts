@@ -330,6 +330,8 @@ export type AppMeta = {
   realtime?: unknown;
   /** 1B-02. Absent (older API) or `enabled: false`: no call buttons anywhere. */
   calls?: { enabled?: boolean } | null;
+  /** 3-11. Absent (older API) or `enabled: false`: the card's Pay button stays disabled (commerce/payment.ts). */
+  payments?: { enabled?: boolean } | null;
 };
 
 export type OtpVerifyResult = {

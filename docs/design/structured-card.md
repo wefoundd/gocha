@@ -1,6 +1,6 @@
 # Structured card (task 2-02, plan 6.2)
 
-One payload shape and one app component for every interactive message: giveaway (`offer`), `poll`, `rsvp` today; `ride` (2-06), Rydit rides (2-12), `order` and `reservation` (3-11) next.
+One payload shape and one app component for every interactive message: giveaway (`offer`), `poll`, `rsvp` today; `ride` (2-06), `order` and `reservation` (3-11); Rydit rides (2-12) next.
 
 ## 1. Payload
 
@@ -17,7 +17,9 @@ Messages of a type with a presenter carry `card` next to the old `post`. Other t
   "secondaryAction": null,
   "statusBadge": null,
   "footnote": null,
-  "compact": false
+  "compact": false,
+  "extraActions": [],
+  "subject": null
 }
 ```
 
@@ -37,6 +39,8 @@ Every key is always present (null or empty when unused).
 | `statusBadge` | `{key, labelKey, label, tone}` or null | tone `neutral`, `success`, `warning`, `danger`, `info`. |
 | `footnote` | `{labelKey, label, params}` or null | One small line ("Claimed by {name}"). |
 | `compact` | bool | The one-line done state (TAKEN, Completed, Cancelled): title + badge, footnote and one action on a second line. |
+| `extraActions` | list of actions, max 3 | (3-11) More buttons under the two, all secondary (a started reservation: Mark completed, No-show, Cancel). Builds before 3-11 ignore it. |
+| `subject` | object or null | (3-11) What a commerce card is about, for the app to route its buttons: `{kind, id, businessId, role, status, totalMinor, currency, currencyDecimals, startsAt, paymentOrderId, keepPaymentAllowed, paid}`. null on every other card. |
 
 `body` and `choices` extend the 6.2 slot list: a giveaway needs its description and a poll can have 12 options, which do not fit in 4 rows.
 
@@ -58,6 +62,16 @@ The server resolves every slot for the viewer; the app has no type rules. Presen
 | rsvp | closed | Closed badge, choices disabled | same |
 | ride | open | title "origin → destination", rows date / time / riders ("A, B, C +2"), footnote "N of M seats left", secondary "Close ride" | not in: primary "I'm in" (none when full: Full badge); in: You're in badge, secondary "Leave" |
 | ride | closed | Closed badge, no action | same |
+
+| order | awaiting payment | customer: Pay (disabled unless `orders.payments_enabled`, footnote "Payments are coming soon"), Cancel order | owner: Cancel order, footnote "Waiting for payment" |
+| order | paid … ready / out for delivery | customer: receipt (lines with prices, "Receipt · Order #N"), no action | owner: the next fulfilment step (Accept order, Start preparing, Out for delivery / Ready for pickup, Mark delivered / Mark picked up) + Cancel order ("Decline order" at `paid`) |
+| order | delivered, completed, refunded | receipt, no action | same |
+| order | cancelled / expired | compact when never paid, else the receipt with "Refund requested" | same |
+| reservation | requested | customer: Cancel booking, "Waiting for the business to confirm" (Pay first when the booking must be paid) | owner: Confirm (disabled until paid) + Decline, "Confirm or decline this request" |
+| reservation | confirmed | customer: Cancel booking | owner: Cancel booking; once started also Mark completed, No-show (`extraActions`) |
+| reservation | declined, cancelled | compact when unpaid | same |
+
+Order and reservation cards (3-11) exist only in business chats; the role is customer or owner, a third person sees no actions. Their buttons do not go to `act`: the app sends them to the 3-10 order routes using `subject` (`docs/design/orders.md` section 11).
 
 The poster is not offered "Claim" on their own giveaway (the old `canClaim` flag still says true; the server still accepts it).
 
@@ -112,6 +126,6 @@ The app shows no optimistic state: the pressed control shows a spinner and the o
 
 ## 7. Files
 
-- Server: `app/Services/Chat/Cards/` (`Card`, `CardPresenter`, `StructuredCardFactory`, `Offer|Poll|Rsvp|RideCardPresenter`), wired in `MessagePayloadFactory::cardPayload`.
-- App: `src/components/ui/StructuredCard.tsx` (drawing), `structuredCardModel.ts` (parsing, mode, labels; unit tested in `__tests__/structuredCard.test.ts`), `src/i18n/cardStrings.ts`.
+- Server: `app/Services/Chat/Cards/` (`Card`, `CardPresenter`, `StructuredCardFactory`, `Offer|Poll|Rsvp|Ride|Order|ReservationCardPresenter`, `CommerceCardRole`), wired in `MessagePayloadFactory::cardPayload`.
+- App: `src/components/ui/StructuredCard.tsx` (drawing), `structuredCardModel.ts` (parsing, mode, labels; unit tested in `__tests__/structuredCard.test.ts`), `src/i18n/cardStrings.ts` (order and reservation labels in `commerceStrings.ts`, which `cardString()` falls back to). Commerce cards: `src/components/commerce/CommerceCard.tsx`.
 - Since 2-05 offer, poll and RSVP are drawn by `StructuredCard`. `components/chat/GroupPostCards.tsx` draws only a post with no `card` (cached from a server older than 2-02). Stale-tap rules: `tests/Feature/GroupPostStaleTapTest.php`.

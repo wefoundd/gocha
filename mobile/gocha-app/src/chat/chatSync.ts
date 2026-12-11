@@ -1,4 +1,5 @@
 import type { ConversationMessageRecord } from '../api/client';
+import { notifyCommerceChanged } from '../commerce/commerceEvents';
 import type { RealtimeEventName } from '../realtime/userSocket';
 import type { MessageStore } from './messageStore';
 import { syncChatMessages, type FetchMessagePage } from './messageSync';
@@ -286,6 +287,10 @@ export class ChatSync {
     const record = data.message as ConversationMessageRecord | undefined;
     if (!record || typeof record !== 'object') {
       return;
+    }
+    if (record.type === 'order' || record.type === 'reservation') {
+      // 3-11: the order screens (3-12) refresh on card changes.
+      notifyCommerceChanged();
     }
     const mapped = this.deps.mapMessage(record);
     const message: ChatMessage =

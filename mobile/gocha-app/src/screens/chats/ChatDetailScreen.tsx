@@ -35,6 +35,8 @@ import {
   TypingIndicator,
 } from '../../components/chat';
 import { GroupPostComposer, type GroupPostKind } from '../../components/chat/GroupPostComposer';
+import { OrderSheet } from '../../components/commerce/OrderSheet';
+import { ReservationSheet } from '../../components/commerce/ReservationSheet';
 import { StatusRing } from '../../components/status/StatusRing';
 import { ChatCallButtons } from '../../components/calls/ChatCallButtons';
 import { GroupCallBanner } from '../../components/calls/GroupCallBanner';
@@ -187,6 +189,9 @@ export function ChatDetailScreen() {
   const [disappearPickerOpen, setDisappearPickerOpen] = useState(false);
   const [postMenuOpen, setPostMenuOpen] = useState(false);
   const [postKind, setPostKind] = useState<GroupPostKind | null>(null);
+  // Customer in a business chat (3-11): order or book from the catalog.
+  const [commerceMenuOpen, setCommerceMenuOpen] = useState(false);
+  const [commerceSheet, setCommerceSheet] = useState<'order' | 'book' | null>(null);
   const [openFailed, setOpenFailed] = useState(false);
   const [reportTarget, setReportTarget] = useState<
     { messageId?: number; conversationId?: number; userId?: number } | null
@@ -588,6 +593,12 @@ export function ChatDetailScreen() {
       ]
     : [];
 
+  // Ordering and booking (3-11): only the customer side of an open business chat.
+  const commerceBusinessId =
+    chat.businessRole === 'customer' && chat.business?.id && chat.business.acceptingMessages && !chat.blocked
+      ? chat.business.id
+      : null;
+
   return (
     <View style={[styles.root, { backgroundColor: theme.colors.background }]}>
       <View
@@ -760,6 +771,7 @@ export function ChatDetailScreen() {
               ) : null}
               <MessageBubble
                 message={item}
+                chatId={chatId}
                 replyPreview={replySource?.text ?? replySource?.stickerKey}
                 replySender={
                   replySource
@@ -856,6 +868,7 @@ export function ChatDetailScreen() {
         onSendSticker={(key) => chatApi.sendStickerMessage(chatId, key)}
         onSendVoice={(voice) => chatApi.sendVoiceMessage(chatId, voice)}
         onOpenGroupPosts={chat.isGroup ? () => setPostMenuOpen(true) : undefined}
+        onOpenCommerce={commerceBusinessId !== null ? () => setCommerceMenuOpen(true) : undefined}
         replyLabel={replyTo?.text ?? replyTo?.stickerKey}
         replySender={replyTo ? (replyTo.isOutgoing ? t('chat.you') : replyTo.senderName ?? chat.name) : undefined}
         onCancelReply={() => setReplyTo(null)}
@@ -873,6 +886,42 @@ export function ChatDetailScreen() {
         ]}
         onClose={() => setPostMenuOpen(false)}
       />
+
+      {commerceBusinessId !== null ? (
+        <>
+          <ActionSheet
+            visible={commerceMenuOpen}
+            title={t('commerce.entry.title')}
+            items={[
+              { id: 'order', label: t('commerce.entry.order'), icon: 'bag-handle-outline', onPress: () => setCommerceSheet('order') },
+              { id: 'book', label: t('commerce.entry.book'), icon: 'calendar-outline', onPress: () => setCommerceSheet('book') },
+            ]}
+            onClose={() => setCommerceMenuOpen(false)}
+          />
+          <OrderSheet
+            visible={commerceSheet === 'order'}
+            onClose={() => setCommerceSheet(null)}
+            businessId={commerceBusinessId}
+            businessName={chat.business?.name ?? chat.name}
+            resolveConversation={async () => Number(chatId)}
+            onPlaced={() => {
+              setCommerceSheet(null);
+              void chatApi.refreshChatNow(chatId);
+            }}
+          />
+          <ReservationSheet
+            visible={commerceSheet === 'book'}
+            onClose={() => setCommerceSheet(null)}
+            businessId={commerceBusinessId}
+            businessName={chat.business?.name ?? chat.name}
+            resolveConversation={async () => Number(chatId)}
+            onPlaced={() => {
+              setCommerceSheet(null);
+              void chatApi.refreshChatNow(chatId);
+            }}
+          />
+        </>
+      ) : null}
 
       <GroupPostComposer
         kind={postKind}

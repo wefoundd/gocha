@@ -211,6 +211,8 @@ type ChatContextValue = {
   setChatOpen: (chatId: string, open: boolean) => void;
   /** A photo, voice note or file failed to load: its signed link may have expired. */
   refreshExpiredMedia: (chatId: string, mediaUrl?: string | null) => void;
+  /** Reads the chat again now, after any read in flight (3-11: an order card after its button). */
+  refreshChatNow: (chatId: string) => Promise<void>;
   signalComposerTyping: (chatId: string, active: boolean) => void;
   /** Not reactive: read at call time. Screens use `useChatTyping`. */
   isChatTyping: (chatId: string) => boolean;
@@ -1006,6 +1008,14 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       if (refreshedMediaRef.current.has(mediaUrl)) return;
       refreshedMediaRef.current.add(mediaUrl);
       void sync.syncChat(chatId, { force: true, wide: true });
+    },
+    [sync],
+  );
+
+  const refreshChatNow = useCallback(
+    async (chatId: string) => {
+      if (isGochaAiChat(chatId) || !/^\d+$/.test(chatId)) return;
+      await sync.syncChat(chatId, { force: true });
     },
     [sync],
   );
@@ -2300,6 +2310,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       refreshTypingForChat,
       setChatOpen,
       refreshExpiredMedia,
+      refreshChatNow,
       signalComposerTyping,
       isChatTyping,
       typingLabelNames,
@@ -2401,6 +2412,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       refreshTypingForChat,
       setChatOpen,
       refreshExpiredMedia,
+      refreshChatNow,
       signalComposerTyping,
       isChatTyping,
       typingLabelNames,
