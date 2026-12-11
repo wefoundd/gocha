@@ -9,6 +9,7 @@ import { useLanguage } from '../../i18n/LanguageContext';
 import { FileAttachment } from './FileAttachment';
 import { OfferCard, PollCard, RsvpCard } from './GroupPostCards';
 import { VoiceMessagePlayer } from './VoiceMessagePlayer';
+import { CallLogRow } from '../calls/CallLogRow';
 import { useGochaTheme } from '../../theme';
 
 type Props = {
@@ -21,9 +22,18 @@ type Props = {
   onRetry?: () => void;
   /** A photo, video, voice note or offer image failed to load (its signed link may have expired). */
   onMediaError?: (mediaUrl: string) => void;
+  /** Call-log rows only: call back with the same kind. Absent when calls are off. */
+  onCallBack?: (kind: 'audio' | 'video') => void;
 };
 
-export function MessageBubble({ message, replyPreview, onLongPress, showSender, onAct, onRetry, onMediaError }: Props) {
+export function MessageBubble(props: Props) {
+  if (props.message.type === 'call' && props.message.call) {
+    return <CallLogRow message={props.message} onCallBack={props.onCallBack} onLongPress={props.onLongPress} />;
+  }
+  return <ChatBubble {...props} />;
+}
+
+function ChatBubble({ message, replyPreview, onLongPress, showSender, onAct, onRetry, onMediaError }: Props) {
   const { theme } = useGochaTheme();
   const { t } = useLanguage();
   const { stickerEmoji } = useChat();

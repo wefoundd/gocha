@@ -108,6 +108,7 @@ import { authorizeRealtimeChannel, fetchBlockedUserIds } from '../api/chatSyncAp
 import { loadPusherClient } from '../realtime/pusherClient';
 import { parseRealtimeConfig } from '../realtime/realtimeConfig';
 import { UserSocket } from '../realtime/userSocket';
+import { emitCallEvent, setCallSocketLive } from '../calls/callEvents';
 import { formatActivityLabel, formatClockTime } from '../utils/formatDateTime';
 import { sendGochaAiMessage } from './gochaAiApi';
 import { isOrderAssistantChat, ORDER_ASSISTANT_DEFAULT_NAME } from './orderAssistant';
@@ -2119,6 +2120,11 @@ export function ChatProvider({ children }: { children: ReactNode }) {
               sync.handleEvent(event, payload);
             }
           },
+          onCallEvent: (event, payload) => {
+            if (!disposed) {
+              emitCallEvent(event, payload);
+            }
+          },
           onStatus: (status) => {
             if (disposed) {
               return;
@@ -2126,6 +2132,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
             const live = status === 'live';
             sync.setLive(live);
             stores.live.set(live);
+            setCallSocketLive(live);
             if (live) {
               catchUp();
             }
@@ -2183,6 +2190,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
       socket?.stop();
       sync.setLive(false);
       stores.live.set(false);
+      setCallSocketLive(false);
     };
   }, [accountId, startListRefresh, stores, sync]);
 

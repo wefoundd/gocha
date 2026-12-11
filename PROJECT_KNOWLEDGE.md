@@ -165,7 +165,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - Events `call.ringing|accepted|declined|cancelled|missed|ended|participant` go out after commit on `private-user.{id}` from `CallRealtime` (ids and states only, never a token or room name).
   - A finished call writes one `call` message in the chat (`CallLog`); it is not pushed as a message.
   - `CallPushService::ringing` is the seam for ringing pushes (1B-03/1B-04); today it only logs.
-  - **Built, not live:** off by default (`GOCHA_CALLS_ENABLED=false`), no client, no LiveKit project, no ringing push, never used for a real call.
+  - **Built, not live:** off by default (`GOCHA_CALLS_ENABLED=false`), no LiveKit project, no ringing push. The 1:1 client (1B-05) ran web ↔ web against a local LiveKit server only.
 - **Deleting** (`MessageDeletionService`): `scope=me` hides the message for the viewer; `scope=everyone` is allowed for the sender only.
 - **Typing:** a cache key with a 6-second TTL. The app polls it only while its socket is down; otherwise `typing` events carry it.
 - **Translation** (`Locale/MessageTranslationService`):
@@ -199,7 +199,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - `OtpAuthService`: email OTP, 6 digits, 10-minute lifetime, 5 attempts, sent via Resend.
   - `FirebasePhoneAuthService`: verifies the ID token through identitytoolkit `accounts:lookup`.
   - `ReviewLoginService`, `AccountLinkService`, `DeviceTokenService` (Sanctum token `device:<uuid>`), `AccountDeletionService`.
-- **Calls (Phase 1B, not built).** Spike result and design: `docs/design/calls.md` (LiveKit on LiveKit Cloud, the token and webhook contract for 1B-02, ringing plan, end-to-end encryption status per platform). Throwaway proof code is in `spikes/calls/`; nothing in the app or API imports it, and the app has no call dependency yet.
+- **Calls (Phase 1B).** Spike result and design: `docs/design/calls.md` (LiveKit on LiveKit Cloud, the token and webhook contract for 1B-02, ringing plan, end-to-end encryption status per platform). Throwaway proof code is in `spikes/calls/`; nothing in the app or API imports it, and the app has no call dependency yet.
 - **Device tokens (1A-17, 1A-18).** Design: `docs/design/auth-tokens.md` (read it before touching auth).
   - Opt-in by header: only clients that send `X-Gocha-Token-Rotation: 1` (new native builds) get expiring tokens. Shipped builds and web keep tokens with no expiry, never hinted or rotated.
   - Sliding expiry: a rotation-era token dies after **180 days without use** (`auth.device_tokens.idle_days`); each use moves `expires_at` forward (written at most daily). `config/sanctum.php` `expiration` stays null on purpose.
@@ -304,6 +304,17 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - In-app banner (`src/notifications/InAppMessageBanner.tsx`, rules in `messageBanner.ts`): socket `message.created` for a chat not on screen (`ChatSync` `onIncoming`), or a list refresh where a row's unread count and activity both rose (polling; only messages under 2 minutes old). No banner for own messages, muted chats or lists, blocked chats, the open chat, or with message notifications off; "Gocha / New message" for hidden or locked chats, previews off, settings not loaded yet, or a chat not in the list yet. The polled path is skipped while the socket is live, and the 30 s poll skips a tick when a complete list arrived in the last 25 s. One line, 4 s, a newer one replaces it; tap opens the chat.
   - Chat links (`src/notifications/chatLink.ts`, `ChatLinkRouter.tsx`): `openChatFromNotification({accountId, conversationId})` for part B's notification tap; on web `web/main.tsx` takes `/?account=&conversation=` from the address and removes it. `planChatLink` decides: the active account opens the chat; another account saved here with a token is switched to for an in-app request, but an address-bar link (untrusted) first asks "Switch to <name>?"; any other account gets the chat list. Link switches use `switchAccount(id, { keepOnFailure: true })`, so a refused switch never removes the saved account. Hidden chats open Hidden chats and locked chats the chat lock screen first. Requests expire after 20 s. Nobody is signed out.
 
+- **Calls client** (1B-05, 1:1 only; `src/calls/`, screens in `src/components/calls/`):
+  - **Switch:** `calls.enabled` from `GET /api/meta`. False (production today) or absent: no call button, no call poll, the SDK never loads. A `CALLS_DISABLED` answer also turns it off.
+  - **Engine:** `CallEngine` (one per signed-in account, made by `CallProvider`, read with `useCalls()`) drives the REST API in `callApi.ts` (every request sends `X-Gocha-Device-Id`) and the pure reducer `callState.ts` (a call never moves back ringing < active < final; a call that is over on this device never rings or reopens). Error codes: `CALL_IN_PROGRESS` answers the given call, `ALREADY_IN_CALL` shows a sheet offering to leave that call, `CALL_ANSWERED_ELSEWHERE` stops ringing, `CALL_ENDED` / `USER_BLOCKED` / `CALLS_DISABLED` end with a message. No call error can sign anyone out.
+  - **Events:** `UserSocket` passes `call.*` to `calls/callEvents.ts`, which also carries the socket's live state. Not live: `GET /api/calls/{id}` every 2 s while a call rings or runs, and `GET /api/calls?limit=1` every 5 s in the foreground to find an incoming ring. Live: a 15 s safety poll during a call only.
+  - **Media:** LiveKit (`livekit-client` 2.26.3, `@livekit/react-native` 3.2.0, `@livekit/react-native-webrtc` 150.2.0, pinned). `media/loadCallMedia(.web).ts` imports the SDK on the first call (web: its own ~171 KB gzip chunk; native: `registerGlobals()` runs then, not at launch). `media/livekitMedia.ts` is the shared room logic. A lost room asks `POST /calls/{id}/token` and joins again (3 tries); a room closed by the server ends the call with the server's outcome; `DUPLICATE_IDENTITY` means another device of this user took the call. **E2EE seam:** `roomOptionsForE2ee` refuses a join whose `e2ee` is not null (the app leaves with "Update Gocha") until 1B-07 applies the key there.
+  - **Session:** sign-out, delete account and account switch call `endCallsBeforeSessionChange()` first (hang up with the old token, 3 s cap), then the engine is dropped.
+  - **Screens:** `CallOverlay` (above the navigator, in `App.tsx`) has incoming, outgoing, in-call (video, self-view, mute, camera, flip, speaker on native, duration, "Poor connection" from LiveKit quality) and a short ended state. `ChatCallButtons` in the 1:1 chat header; `CallLogRow` draws message type `call` ("Voice call · 2:14", "Missed voice call", tap to call back). `IconButton` was added to `components/ui`.
+  - **Ring:** in-app only while the app is open: vibration on native (`ringer.ts`), a Web Audio tone on web (`ringer.web.ts`). OS ringing with the app closed is 1B-03/1B-04.
+  - **Native setup:** Android `CAMERA`, `MODIFY_AUDIO_SETTINGS`, `BLUETOOTH_CONNECT`, `ACCESS_NETWORK_STATE` (camera feature optional), asked at call time; `LiveKitReactNative.setup` in `MainApplication.kt`. iOS: `LivekitReactNative.setup()` in `AppDelegate.swift`, camera and microphone strings mention calls, and the Podfile starts with the `livekit/podspecs` and `cdn.cocoapods.org` sources (calls.md section 2). No `voip`/`audio` background mode yet (1B-03), so a call drops when the iOS app goes to the background.
+  - **Not verified:** a call on a real device or between web and native in this app, network switches, Safari.
+
 ### Platform split (web vs native)
 - **`.web.ts(x)` twins:**
   - `accounts/persistentKv`, `branding/{characterAvatar,logo}`
@@ -312,6 +323,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - `components/chat/VoiceMessagePlayer`, `components/auth/RecaptchaSlot`, `components/brand/CtaButton`
   - `components/app/{AccountLogoButton,AnimatedHamburgerMenu,DropdownMenu,HeaderOverflowMenu,ProfileAvatar,UniversalLoader}`
   - `realtime/pusherClient` (native loads `pusher-js/worker`, web loads `pusher-js`)
+  - `calls/ringer`, `calls/media/loadCallMedia`, `components/calls/CallVideoView`
   - When you change a shared component, **change its twin too**.
 - **Native flags:**
   - `MEDIA_PICKING_SUPPORTED = true` (`chat/pickMedia.ts`, 1A-12): system photo picker, camera and document picker. Picked media goes through `toUploadFile()` (native FormData needs `{uri, name, type}`, not a Blob).
@@ -319,10 +331,10 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - `PHONE_SIGN_IN_SUPPORTED = Platform.OS==='web'` (`auth/phoneSupport.ts`; phone sign-in uses the Firebase web SDK with reCAPTCHA). Native phone sign-in is 1A-21, not built.
   - So native sends images, voice notes and files, but **has no phone sign-in**. Native video playback (status viewer, chat video bubble) is still a placeholder icon.
 - **Web-only APIs** (`document`, `window.location`, `localStorage`, `navigator.clipboard`) must be guarded with `isWebClient()` or a `typeof` check, or they crash native.
-- **Native permissions** (1A-12, 1A-13, 1A-22): iOS `NSCameraUsageDescription`, `NSMicrophoneUsageDescription`, `NSPhotoLibraryUsageDescription`. Android: `INTERNET` and `RECORD_AUDIO` only; no CAMERA (the system camera app is used) and no storage permissions; the biometric permissions `react-native-keychain` merges in are removed. Update `PrivacyInfo.xcprivacy` and the store sheets when you add one.
+- **Native permissions** (1A-12, 1A-13, 1A-22, 1B-05): iOS `NSCameraUsageDescription`, `NSMicrophoneUsageDescription`, `NSPhotoLibraryUsageDescription`. Android: `INTERNET`, `RECORD_AUDIO`, and for calls `CAMERA`, `MODIFY_AUDIO_SETTINGS`, `BLUETOOTH_CONNECT`, `ACCESS_NETWORK_STATE` (photos still use the system camera app); no storage permissions; the biometric permissions `react-native-keychain` merges in are removed. Update `PrivacyInfo.xcprivacy` and the store sheets when you add one.
 
 ### Chat UI
-- **Message types:** `src/chat/types.ts` (`text|image|video|voice|sticker|emoji|file|offer|poll|rsvp`).
+- **Message types:** `src/chat/types.ts` (`text|image|video|voice|sticker|emoji|file|offer|poll|rsvp|call`). `call` is mapped only when the payload has `call{}`; otherwise it falls back to a text bubble.
 - **Rendering:** `components/chat/MessageBubble.tsx` switches on the type.
 - **Group posts:** `GroupPostCards.tsx` (OfferCard, PollCard, RsvpCard calling `onAct`) and `GroupPostComposer.tsx`.
 - **Composer:** `ChatComposer.tsx` (529 lines) hides attach and mic based on the flags.
@@ -367,7 +379,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 | Chatting with a business | **Not built.** `chat_enabled` is in the payload but unused in the app |
 | Verification document upload and review | API only; no app UI |
 | Settings privacy and notification toggles | Read receipts and notification preferences saved (`/api/me/settings`); read receipts enforced by the server. Notification toggles stay web-only until the push client ships (1A-10). "Last seen" is local and web-only: there is no last-seen feature |
-| Calls | Server side built and off (`GOCHA_CALLS_ENABLED=false`, 1B-02). App: placeholder tab, web only; no call client, no ringing push |
+| Calls | Server side built and off (`GOCHA_CALLS_ENABLED=false`, 1B-02). 1:1 call client and screens built (1B-05), hidden while `calls.enabled` is false. Calls tab still a web-only placeholder; no group calls, no ringing push |
 | Realtime | Built (server and client). Off in production until the 1A-02 runtime runs and `/api/meta` publishes a socket address; until then the apps poll |
 | Push notifications | Server side built and off (`GOCHA_PUSH_ENABLED=false`). Client part A built (device id, registration seam with no provider, in-app banner, chat links). Part B (FCM SDK, permission prompt, Android channels, badge, tap handling) waits for the Firebase project and APNs key |
 | Payments, orders | Not built |
@@ -376,7 +388,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Settings → Admin review, shown when `user.isAdmin`) uses the `/api/admin/*` routes for reports, business listings and verifications. Admins are set with `php artisan gocha:admin {email}` (add `--revoke` to remove); it sets `users.is_admin` and exits non-zero for an unknown email.
 
 ### Tests and type checking
-- **Jest:** 53 suites in `__tests__/` (304 tests passing at the last run). Run with `npm test` or `npx jest __tests__/x.test.ts`. Core-logic suites added in 1A: `tokenRotation`, `secureTokenStorage`, `accountScopedState`, `messageStore`, `chatCatchUp`, `realtimeSessionSafety`, `deviceId`, `messageBanner`, `chatLink`.
+- **Jest:** 55 suites in `__tests__/` (344 tests passing at the last run). Run with `npm test` or `npx jest __tests__/x.test.ts`. Core-logic suites added in 1A: `tokenRotation`, `secureTokenStorage`, `accountScopedState`, `messageStore`, `chatCatchUp`, `realtimeSessionSafety`, `deviceId`, `messageBanner`, `chatLink`; in 1B: `callState`, `callEngine`.
 - **jest.config.js:** RN preset, Ionicons and AsyncStorage mocked.
 - **Type check:** `npm run typecheck:baseline` fails if `tsc` errors rise above `tsc-baseline.txt` (39 now; 199 before the 1A-01 tsconfig fix, 49 after it, 39 after the 1A-24 fixes). CI runs it. Lower the number when you fix errors; never raise it. See the app README.
 - **`npm run lint`** no longer lints build output (`.eslintignore`); a few real lint errors remain and lint is not in CI yet.

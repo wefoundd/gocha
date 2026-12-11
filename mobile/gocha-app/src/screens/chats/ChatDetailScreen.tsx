@@ -33,6 +33,8 @@ import {
 } from '../../components/chat';
 import { GroupPostComposer, type GroupPostKind } from '../../components/chat/GroupPostComposer';
 import { StatusRing } from '../../components/status/StatusRing';
+import { ChatCallButtons } from '../../components/calls/ChatCallButtons';
+import { isCallableChat, useCalls } from '../../calls/CallProvider';
 import { openStatusViewer } from '../../navigation/rootNavigation';
 import { statusRingTone } from '../../status/statusLogic';
 import type { ActionSheetItem } from '../../components/chat/ActionSheet';
@@ -75,6 +77,8 @@ export function ChatDetailScreen() {
   const messages = useChatMessages(chatId);
   const typingNames = useChatTyping(chatId);
   const realtimeLive = useRealtimeLive();
+  const calls = useCalls();
+  const canCallBack = Boolean(chat && calls.state.enabled && isCallableChat(chat));
   const listRef = useRef<FlatList<ChatMessage>>(null);
   const [draft, setDraft] = useState(() => chatApi.getChatDraft(chatId));
   const draftRef = useRef(draft);
@@ -550,6 +554,7 @@ export function ChatDetailScreen() {
           </Text>
         </Pressable>
         <View style={styles.headerActions}>
+          <ChatCallButtons chat={chat} />
           <Pressable onPress={() => setSearchOpen((value) => !value)} hitSlop={8}>
             <Ionicons name="search" size={22} color={theme.colors.primary} />
           </Pressable>
@@ -613,6 +618,7 @@ export function ChatDetailScreen() {
               onRetry={() => chatApi.retryMessage(chatId, item.id)}
               onMediaError={(mediaUrl) => chatApi.refreshExpiredMedia(chatId, mediaUrl)}
               onLongPress={() => setMessageMenu(item)}
+              onCallBack={canCallBack ? (kind) => calls.start(Number(chat.id), kind, chat.name) : undefined}
             />
           );
         }}

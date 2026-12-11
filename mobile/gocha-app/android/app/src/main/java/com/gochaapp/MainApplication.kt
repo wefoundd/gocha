@@ -6,6 +6,8 @@ import com.facebook.react.ReactApplication
 import com.facebook.react.ReactHost
 import com.facebook.react.ReactNativeApplicationEntryPoint.loadReactNative
 import com.facebook.react.defaults.DefaultReactHost.getDefaultReactHost
+import com.livekit.reactnative.LiveKitReactNative
+import com.livekit.reactnative.audio.AudioType
 
 class MainApplication : Application(), ReactApplication {
 
@@ -21,6 +23,8 @@ class MainApplication : Application(), ReactApplication {
   }
 
   override fun onCreate() {
+    // Calls (1B-05): LiveKit's WebRTC audio setup, voice-call audio routing.
+    LiveKitReactNative.setup(this, AudioType.CommunicationAudioType())
     super.onCreate()
     loadReactNative(this)
   }

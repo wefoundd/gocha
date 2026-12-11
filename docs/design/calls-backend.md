@@ -309,9 +309,10 @@ after commit with the callees that are rung. Today it only writes the log line
   elsewhere at the same points where `CallRealtime` sends `call.cancelled`, `call.missed` and
   `call.accepted`. Decide whether mute and notification preferences silence a ring. Missed-call
   notification.
-- **1B-05:** the client. Read `calls.enabled` from `/api/meta`; send `X-Gocha-Device-Id` on call requests;
-  on `409 CALL_IN_PROGRESS` answer the given `callId`; call leave on hang-up (the webhook is only the
-  backup).
+- **1B-05:** done (1:1 client in `mobile/gocha-app/src/calls/`, see PROJECT_KNOWLEDGE "Calls client").
+  It reads `calls.enabled`, sends `X-Gocha-Device-Id` on every call request, answers the `callId` of a
+  `409 CALL_IN_PROGRESS` and calls leave on hang-up. A local run against LiveKit 1.14 delivered
+  `participant_left` and `room_finished` webhooks that this server verified (200).
 - **1B-06:** group size cap (config `max_group_participants`, today counted at start only: members who
   join later are not counted), `canPublish: false` tokens for listeners if wanted.
 - **Removing someone from a group call** (a removal from the group, an admin kick, a block inside the
