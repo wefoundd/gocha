@@ -49,6 +49,9 @@ export const REALTIME_EVENTS = [
 ] as const;
 export type RealtimeEventName = (typeof REALTIME_EVENTS)[number];
 
+/** Call signalling on the same channel (1B-02); handed to the call engine. */
+export const CALL_EVENT_PREFIX = 'call.';
+
 const BACKOFF_BASE_MS = 2_000;
 const BACKOFF_MAX_MS = 60_000;
 /** A connection that stays live this long counts as stable and resets the backoff. */
@@ -66,6 +69,8 @@ export type UserSocketOptions = {
   authorize: AuthorizeChannel;
   createClient: CreateRealtimeClient;
   onEvent: (event: RealtimeEventName, payload: unknown) => void;
+  /** `call.*` events. Optional: without it they are ignored. */
+  onCallEvent?: (event: string, payload: unknown) => void;
   onStatus: (status: RealtimeStatus) => void;
   random?: () => number;
 };
@@ -196,6 +201,8 @@ export class UserSocket {
       }
       if ((REALTIME_EVENTS as readonly string[]).includes(event)) {
         this.options.onEvent(event as RealtimeEventName, payload);
+      } else if (event.startsWith(CALL_EVENT_PREFIX)) {
+        this.options.onCallEvent?.(event, payload);
       }
     });
   }

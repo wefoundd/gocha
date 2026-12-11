@@ -34,6 +34,7 @@ import {
 } from '../api/client';
 import { registerPushToken, watchPushToken } from '../push/pushRegistration';
 import { forgetsAccountAfterFailedSwitch } from '../accounts/switchFailure';
+import { endCallsBeforeSessionChange } from '../calls/callEvents';
 
 type AccountsContextValue = {
   accounts: StoredAccount[];
@@ -251,6 +252,10 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
       if (!match) {
         return false;
       }
+      // A call belongs to the account that is active now: hang it up first.
+      if (userId !== activeAccountId) {
+        await endCallsBeforeSessionChange();
+      }
 
       try {
         const payload = await switchSession(
@@ -278,7 +283,7 @@ export function AccountsProvider({ children }: { children: ReactNode }) {
         return false;
       }
     },
-    [accounts, removeAccount],
+    [accounts, activeAccountId, removeAccount],
   );
 
   // One switch at a time. Each /auth/switch call issues a token, so a second

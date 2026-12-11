@@ -15,6 +15,7 @@ import {
   subscribeToRecoveredAccounts,
 } from '../accounts/accountStore';
 import { clearAccountState } from '../chat/accountScopedKv';
+import { endCallsBeforeSessionChange } from '../calls/callEvents';
 import {
   ApiError,
   acceptTerms as apiAcceptTerms,
@@ -446,6 +447,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let reloadAfterSignOut = false;
 
     try {
+      // Hang up any call while this account's token is still the active one.
+      await endCallsBeforeSessionChange();
       const signingOutUserId = user.id;
       const signingOutAccount = accounts.find((entry) => entry.userId === signingOutUserId);
       const remaining = accounts.filter((entry) => entry.userId !== signingOutUserId);
@@ -496,6 +499,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return 'auth';
     }
 
+    await endCallsBeforeSessionChange();
     // Throws on failure so the caller can show the error and keep the account.
     await apiDeleteAccount();
 

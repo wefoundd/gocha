@@ -32,7 +32,11 @@ function parseSentAtMs(iso: string | null | undefined): number | undefined {
   return Number.isNaN(ms) ? undefined : ms;
 }
 
-function mapMessageType(type: string): ChatMessage['type'] {
+function mapMessageType(type: string, hasCall: boolean): ChatMessage['type'] {
+  if (type === 'call') {
+    // Without the call details it is drawn as the plain label in `text`.
+    return hasCall ? 'call' : 'text';
+  }
   if (
     type === 'emoji' ||
     type === 'offer' ||
@@ -56,7 +60,7 @@ export function mapMessageRecord(
   return {
     id: String(record.id),
     ...(typeof record.sequence === 'number' ? { sequence: record.sequence } : {}),
-    type: mapMessageType(record.type),
+    type: mapMessageType(record.type, Boolean(record.call)),
     text: record.text ?? undefined,
     originalText: record.originalText ?? record.text ?? undefined,
     isTranslated: Boolean(record.isTranslated),
@@ -74,6 +78,7 @@ export function mapMessageRecord(
     fileSize: record.fileSize ?? undefined,
     durationSec: record.durationSec ?? undefined,
     post: record.post,
+    ...(record.call ? { call: record.call } : {}),
   };
 }
 

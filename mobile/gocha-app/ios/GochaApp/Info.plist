@@ -29,9 +29,9 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>
-	<string>Gocha uses the camera when you choose to take a photo to send in a chat.</string>
+	<string>Gocha uses the camera when you take a photo to send in a chat or turn on your video in a call.</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Gocha uses the microphone when you record a voice message to send in a chat.</string>
+	<string>Gocha uses the microphone when you record a voice message or talk in a call.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Gocha opens your photo library when you choose a photo or video to send in a chat, post to your status, or use as a profile, profile card or business picture.</string>
 	<key>NSAppTransportSecurity</key>

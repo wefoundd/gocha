@@ -10,7 +10,19 @@ export type MessageType =
   | 'file'
   | 'offer'
   | 'poll'
-  | 'rsvp';
+  | 'rsvp'
+  /** A call-log entry the server writes when a call is over (1B-02). */
+  | 'call';
+
+export type CallLogInfo = {
+  id: number | null;
+  kind: 'audio' | 'video';
+  /** Final call state: ended, missed, declined or cancelled. */
+  state: string;
+  endReason: string | null;
+  durationSec: number | null;
+  initiatorUserId: number;
+};
 
 export type OfferPost = {
   title: string;
@@ -106,6 +118,7 @@ export type ChatMessage = {
   senderUserId?: number;
   senderAvatarLabel?: string;
   post?: MessagePost;
+  call?: CallLogInfo;
 };
 
 export type MuteDuration = '1h' | '8h' | '1w' | 'forever';

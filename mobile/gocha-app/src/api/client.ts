@@ -59,6 +59,11 @@ export type ApiErrorBody = {
   retryable?: boolean;
   retryAfterSeconds?: number;
   errors?: Record<string, string[]>;
+  /** Call errors (docs/design/calls-backend.md, section 5): ids and states only. */
+  callId?: number;
+  conversationId?: number;
+  state?: string;
+  endReason?: string | null;
 };
 
 export class ApiError extends Error {
@@ -201,6 +206,10 @@ async function parseResponse<T>(response: Response): Promise<T> {
         retryable: payload.retryable,
         retryAfterSeconds: payload.retryAfterSeconds,
         errors: payload.errors,
+        ...(typeof payload.callId === 'number' ? { callId: payload.callId } : {}),
+        ...(typeof payload.conversationId === 'number' ? { conversationId: payload.conversationId } : {}),
+        ...(typeof payload.state === 'string' ? { state: payload.state } : {}),
+        ...(typeof payload.endReason === 'string' ? { endReason: payload.endReason } : {}),
       },
       response.status,
     );
@@ -318,6 +327,8 @@ export type AppMeta = {
   };
   /** Where the realtime socket is. Null or absent: realtime is off and the app polls. */
   realtime?: unknown;
+  /** 1B-02. Absent (older API) or `enabled: false`: no call buttons anywhere. */
+  calls?: { enabled?: boolean } | null;
 };
 
 export type OtpVerifyResult = {
@@ -1186,6 +1197,8 @@ export type ConversationMessageRecord = {
     poll?: import('../chat/types').PollPost;
     rsvp?: import('../chat/types').RsvpPost;
   };
+  /** Type `call` only: the call-log entry (1B-02). `text` carries a plain label for older builds. */
+  call?: import('../chat/types').CallLogInfo | null;
 };
 
 export async function fetchConversations(): Promise<ConversationRecord[]> {

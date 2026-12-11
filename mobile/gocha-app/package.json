@@ -21,6 +21,8 @@
   "dependencies": {
     "@expo-google-fonts/rajdhani": "^0.4.1",
     "@expo/vector-icons": "^15.1.1",
+    "@livekit/react-native": "3.2.0",
+    "@livekit/react-native-webrtc": "150.2.0",
     "@react-native-async-storage/async-storage": "^3.1.1",
     "@react-native-documents/picker": "^12.1.0",
     "@react-native/new-app-screen": "0.87.0",
@@ -30,6 +32,7 @@
     "@vitejs/plugin-react": "^4.3.4",
     "expo-font": "^57.0.1",
     "firebase": "^11.10.0",
+    "livekit-client": "2.26.3",
     "pusher-js": "^8.6.0",
     "react": "19.2.3",
     "react-dom": "^19.2.3",

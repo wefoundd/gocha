@@ -1,3 +1,8 @@
+# Calls (1B-05): LiveKitWebRTC is published in LiveKit's spec repo, not on the
+# CocoaPods trunk (closed to new pods since 2026-12-02). Order matters: LiveKit first.
+source 'https://github.com/livekit/podspecs.git'
+source 'https://cdn.cocoapods.org/'
+
 # Resolve react_native_pods.rb with node to allow for hoisting
 require Pod::Executable.execute_command('node', ['-p',
   'require.resolve(

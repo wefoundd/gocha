@@ -20,3 +20,5 @@ export type { SheetProps } from './Sheet';
 export { TextField } from './TextField';
 export type { TextFieldProps } from './TextField';
 export type { IconName } from './internal';
+export { IconButton } from './IconButton';
+export type { IconButtonProps, IconButtonVariant } from './IconButton';
