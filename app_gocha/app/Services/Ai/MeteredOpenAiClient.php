@@ -214,12 +214,104 @@ class MeteredOpenAiClient
     }
 
     /**
+     * One Structured Outputs call (3-05, business extraction). The answer must
+     * match $schema (strict json_schema); a refusal, a cut-off answer or
+     * anything that is not a JSON object throws OpenAiInvalidOutputException
+     * and is discarded. The caller still validates every field in code.
+     *
+     * Own hourly budget (`openai:business-extract:calls:`) that never opens
+     * the shared circuit; an open circuit still stops it. One HTTP attempt.
+     * No tools are sent, and nothing is stored on OpenAI's side (`store: false`).
+     * Logs carry the correlation id, step and model only.
+     *
+     * @param  array<int, array{role: string, content: string|array<int, array<string, mixed>>}>  $messages
+     * @param  array<string, mixed>  $schema
+     * @return array<string, mixed>
+     */
+    public function structuredJson(array $messages, array $schema, string $schemaName, string $model, string $correlationId, string $step): array
+    {
+        if (Cache::get('openai:circuit')) {
+            throw new OpenAiCircuitOpenException('OpenAI circuit breaker is open.');
+        }
+
+        $config = (array) config('gocha.business_extraction');
+        $hourCount = $this->reserve(
+            'openai:business-extract:calls:',
+            (int) ($config['hourly_budget'] ?? 60),
+            false,
+            'openai-business-extract-budget',
+            $correlationId,
+            'business-extraction',
+        );
+
+        $apiKey = config('gocha.openai.api_key');
+        if (! is_string($apiKey) || $apiKey === '') {
+            throw new RuntimeException('OPENAI_API_KEY is not configured.');
+        }
+
+        $url = rtrim((string) config('gocha.openai.base_url', 'https://api.openai.com/v1'), '/').'/chat/completions';
+        if (! str_starts_with($url, 'https://api.openai.com/')) {
+            throw new RuntimeException('OpenAI base URL is not allowlisted.');
+        }
+
+        $body = [
+            'model' => $model,
+            'messages' => $messages,
+            'response_format' => [
+                'type' => 'json_schema',
+                'json_schema' => ['name' => $schemaName, 'strict' => true, 'schema' => $schema],
+            ],
+            'max_completion_tokens' => (int) ($config['max_output_tokens'] ?? 12000),
+            'store' => false,
+        ];
+        $effort = trim((string) ($config['reasoning_effort'] ?? ''));
+        if ($effort !== '') {
+            $body['reasoning_effort'] = $effort;
+        }
+
+        $response = $this->postWithRetry(
+            fn () => Http::timeout((int) ($config['timeout'] ?? 70))
+                ->connectTimeout((int) config('gocha.openai.connect_timeout', 5))
+                ->withToken($apiKey)
+                ->acceptJson()
+                ->post($url, $body),
+            $correlationId,
+            $step,
+            // One attempt: the job must end well inside the queue's retry_after (90 s).
+            1,
+        );
+
+        Log::info('gocha.openai.call', [
+            'correlation_id' => $correlationId,
+            'step' => $step,
+            'model' => $model,
+            'hour_count' => $hourCount,
+        ]);
+
+        $payload = $response->json();
+        $refusal = data_get($payload, 'choices.0.message.refusal');
+        if (is_string($refusal) && trim($refusal) !== '') {
+            throw new OpenAiInvalidOutputException(OpenAiInvalidOutputException::REFUSED);
+        }
+        if (data_get($payload, 'choices.0.finish_reason') !== 'stop') {
+            throw new OpenAiInvalidOutputException(OpenAiInvalidOutputException::INCOMPLETE);
+        }
+        $content = data_get($payload, 'choices.0.message.content');
+        $decoded = is_string($content) ? json_decode($content, true, 64) : null;
+        if (! is_array($decoded) || array_is_list($decoded)) {
+            throw new OpenAiInvalidOutputException(OpenAiInvalidOutputException::NOT_JSON);
+        }
+
+        return $decoded;
+    }
+
+    /**
      * Take one call from an hourly budget: increment first (atomic), then
      * compare, so parallel workers cannot both pass the last slot. A call that
      * fails afterwards still counts. Only the shared chat budget opens the
      * circuit breaker; the 2-08 budgets just refuse until the hour ends.
      */
-    private function reserve(string $prefix, int $budget, bool $opensCircuit, string $operation, string $correlationId): int
+    private function reserve(string $prefix, int $budget, bool $opensCircuit, string $operation, string $correlationId, ?string $area = null): int
     {
         $hourKey = $prefix.now()->format('YmdH');
         Cache::add($hourKey, 0, now()->endOfHour());
@@ -233,7 +325,7 @@ class MeteredOpenAiClient
         }
         if ($opensCircuit || Cache::add('openai:alert:'.$operation.':'.$hourKey, 1, now()->endOfHour())) {
             $this->alerts->send(
-                $opensCircuit ? 'catch-up' : 'transcription',
+                $area ?? ($opensCircuit ? 'catch-up' : 'transcription'),
                 $operation,
                 'OpenAI hourly budget of '.$budget.' calls ('.$operation.') was reached.'
                     .($opensCircuit ? ' Circuit breaker is open until the hour ends.' : ' These calls stop until the hour ends.'),
