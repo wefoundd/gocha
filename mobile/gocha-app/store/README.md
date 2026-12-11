@@ -31,7 +31,9 @@ store/
     screenshots/iphone-6.9/ # 1320x2868 (the size App Store Connect asks for)
     screenshots/iphone-6.7/ # 1290x2796
     screenshots/iphone-6.3/ # 1206x2622
-  privacy/                  # App Privacy + Data safety answer sheets (update when push, phone sign-in or calls ship)
+  privacy/                  # App Privacy + Data safety answer sheets (update when push, phone sign-in or calls ship; "Phase 3" sections for Gocha Business)
+    policy-and-terms-phase-3.md  # What gocha.ai/privacy and /terms must add for Phase 3, and the decisions for the client and lawyer
+  release-notes/            # "What's new" drafts in 8 languages (phase-3.md)
   calls-declarations.md     # Calls: background modes, Play foreground service + full-screen intent, review notes, export compliance
 fastlane/                   # Optional upload automation
 scripts/
@@ -82,6 +84,9 @@ Requires macOS with Xcode 16+ and an Apple Developer account.
 6. Upload `store/apple-app-store/graphics/app-icon-1024.png` if not embedded from Xcode.
 7. Upload 6.9" screenshots from `store/apple-app-store/screenshots/iphone-6.9/` (Apple scales them for smaller iPhones; the 6.7" and 6.3" sets are there if a size is asked for).
 8. Complete App Privacy details using `store/privacy/app-privacy-details.md`. Keep it in step with `ios/GochaApp/PrivacyInfo.xcprivacy`.
+9. Review notes: `store/apple-app-store/REVIEW_NOTES.md` (Phase 3 builds: its "Phase 3" section, which needs a demo business in production first). Release notes: `store/release-notes/`.
+
+The first build from `phase/3` has its own release checklist: `docs/ops/release-3-18.md` section 11.
 
 ## Screenshots
 
