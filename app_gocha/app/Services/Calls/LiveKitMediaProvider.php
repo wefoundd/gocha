@@ -80,6 +80,11 @@ class LiveKitMediaProvider implements CallMediaProvider
 
         $claims = $this->verify($jwt);
 
+        // LiveKit always sets an expiry. Without one a captured request could be replayed forever.
+        if (! is_numeric($claims->exp ?? null)) {
+            throw new InvalidCallWebhook('no expiry');
+        }
+
         if (! is_string($claims->iss ?? null) || ! hash_equals($this->apiKey, $claims->iss)) {
             throw new InvalidCallWebhook('signed with another api key');
         }

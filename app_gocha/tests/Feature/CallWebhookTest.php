@@ -41,6 +41,7 @@ class CallWebhookTest extends TestCase
             'no body hash' => $this->sign($body, withHash: false),
             'hash of another body' => $this->sign($this->body('room_finished', $call, ['id' => 'EV_other'])),
             'expired' => $this->sign($body, expiresIn: -600),
+            'no expiry' => $this->sign($body, expiresIn: null),
             'unsigned token' => $this->unsignedToken($body),
         ];
 
@@ -198,12 +199,12 @@ class CallWebhookTest extends TestCase
         string $key = self::LIVEKIT_KEY,
         string $secret = self::LIVEKIT_SECRET,
         bool $withHash = true,
-        int $expiresIn = 300,
+        ?int $expiresIn = 300,
     ): string {
         return JWT::encode(array_filter([
             'iss' => $key,
             'nbf' => time() - 5,
-            'exp' => time() + $expiresIn,
+            'exp' => $expiresIn !== null ? time() + $expiresIn : null,
             'sha256' => $withHash ? base64_encode(hash('sha256', $body, true)) : null,
         ]), $secret, 'HS256');
     }
