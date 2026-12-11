@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { fetchPublicCatalog, type PublicCatalogItem } from '../../business/catalogApi';
@@ -9,6 +9,8 @@ import { CatalogItemRow } from './CatalogItemRow';
 type Props = {
   /** The business's slug or id. */
   business: string | number;
+  /** The loaded items, so the page can offer Order / Book (3-11). */
+  onLoaded?: (items: PublicCatalogItem[]) => void;
 };
 
 /**
@@ -17,18 +19,23 @@ type Props = {
  * business that is not approved (404) or when the catalog is empty, so it can
  * sit on any business page without its own states.
  */
-export function BusinessCatalogSection({ business }: Props) {
+export function BusinessCatalogSection({ business, onLoaded }: Props) {
   const { theme } = useGochaTheme();
   const { t } = useLanguage();
   const { colors, spacing, radii } = theme;
   const [items, setItems] = useState<PublicCatalogItem[]>([]);
+  const loadedRef = useRef(onLoaded);
+  loadedRef.current = onLoaded;
 
   useEffect(() => {
     let live = true;
     setItems([]);
     fetchPublicCatalog(business)
       .then((catalog) => {
-        if (live) setItems(catalog.items);
+        if (live) {
+          setItems(catalog.items);
+          loadedRef.current?.(catalog.items);
+        }
       })
       .catch(() => {
         if (live) setItems([]);

@@ -19,7 +19,7 @@ Payments are built and switched off. Nothing here has been run against Stripe. D
 ## 2. Production
 
 1. Live keys and live webhook secrets in Infisical `prod`. Never a test key in production: events whose `livemode` does not match the key are ignored.
-2. Deploy with `GOCHA_PAYMENTS_ENABLED=false`, run the migration, check `GET /api/meta` shows `payments_enabled: false`.
+2. Deploy with `GOCHA_PAYMENTS_ENABLED=false`, run the migration, check `GET /api/meta` shows `payments.enabled: false`.
 3. Switch on. Onboard one real business, make one small real payment and refund it. Check the ledger rows and the next reconcile run.
 
 ## 3. Switching off

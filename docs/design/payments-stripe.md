@@ -464,7 +464,7 @@ The server side of sections 1 to 8, 10 and 11 is built on `feature/3-14-stripe`.
 
 | Piece | Where |
 |---|---|
-| Config, kill switch | `config/payments.php`. `GOCHA_PAYMENTS_ENABLED` (default false) is `payments_enabled` in `GET /api/meta` |
+| Config, kill switch | `config/payments.php`. The switch is the one 3-11 added: `orders.payments_enabled` (`GOCHA_PAYMENTS_ENABLED`, default false), `payments.enabled` in `GET /api/meta`, read through `Payments::enabled()` |
 | Every Stripe call | `Services/Payments/StripeGateway` (interface) → `StripeSdkGateway` (`stripe/stripe-php` ^23.1, API version pinned in config). Nothing else imports the SDK, except `Webhook::constructEvent` in `StripeWebhookService` |
 | Account create + link (v2 or v1) | `StripeAccountCreator`, the one class that changes if Accounts v2 does not behave as documented. `STRIPE_ACCOUNT_API=v2` (default) or `v1` (controller properties). Reads are always v1 |
 | Onboarding, status, payouts | `PaymentAccountService`, `PaymentAccountController`. Owner only (`BusinessListingPolicy::managePayments`) |
@@ -490,7 +490,8 @@ The server side of sections 1 to 8, 10 and 11 is built on `feature/3-14-stripe`.
 11. **Reconciliation also repairs.** Besides reporting, the daily run settles a refund whose webhook was lost (it is in the balance transactions) and writes the missing ledger rows. Mismatches are stored in `payment_reconciliation_issues` (one row per fingerprint) and logged by id and code only.
 12. **Logging** is ids, statuses and Stripe error codes. No secret, client secret, event body or card data is logged or stored.
 13. **Disputes**: recorded in `order_disputes`. Only a lost dispute changes the order (`markOrderRefunded` with `dispute_lost`). Q9b (fee kept on a lost dispute) is the Stripe default and nothing is done about it.
-14. The v2 Account Link is created without a `configurations` list, as the SDK's types allow; confirm in test mode (15.3).
+14. **The card's Pay button (3-11)** is enabled only when the switch is on and the order carries its payment terms (`stripe_account_id`); an order made while payments were off cannot be paid.
+15. The v2 Account Link is created without a `configurations` list, as the SDK's types allow; confirm in test mode (15.3).
 
 ### 15.3 To prove with a Stripe test account before go-live
 

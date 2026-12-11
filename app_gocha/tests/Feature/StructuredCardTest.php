@@ -20,6 +20,7 @@ class StructuredCardTest extends TestCase
     private const CARD_KEYS = [
         'version', 'type', 'media', 'title', 'body', 'rows', 'choices', 'choiceMode',
         'primaryAction', 'secondaryAction', 'statusBadge', 'footnote', 'compact',
+        'extraActions', 'subject',
     ];
 
     public function test_offer_card_is_resolved_per_viewer_and_acts_through_act(): void

@@ -141,6 +141,7 @@ class MessagePayloadFactory
         if (
             (int) $message->sender_user_id === (int) $viewer->id
             || MessageType::isInteractive((string) $message->type)
+            || MessageType::isCommerce((string) $message->type)
         ) {
             return $this->translations->decorate($message, $viewer, $budget);
         }

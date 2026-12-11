@@ -10,11 +10,13 @@
  * Not secret: APPLE_PAY_MERCHANT_ID.
  */
 return [
-    // Kill switch. Off: no new payment can start, no business can onboard,
-    // priced orders are not gated and carry no fee (as before 3-14). The
-    // webhooks still verify and record, and money already taken is still
-    // refunded, so switching off never strands a customer's payment.
-    'enabled' => (bool) env('GOCHA_PAYMENTS_ENABLED', false),
+    // The kill switch is `orders.payments_enabled` (GOCHA_PAYMENTS_ENABLED,
+    // added in 3-11; one flag for the card's Pay button and everything here).
+    // Read it through Services\Payments\Payments::enabled(). Off: no new
+    // payment can start, no business can onboard, priced orders are not gated
+    // and carry no fee (as before 3-14). The webhooks still verify and record,
+    // and money already taken is still refunded, so switching off never
+    // strands a customer's payment.
 
     // A second lever for an incident: true stops the automatic refund job
     // (requested refunds wait and are picked up when it is false again).

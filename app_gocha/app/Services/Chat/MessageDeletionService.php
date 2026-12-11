@@ -8,6 +8,7 @@ use App\Models\MessageHide;
 use App\Models\MessageTranscript;
 use App\Models\User;
 use App\Support\MessagePreview;
+use App\Support\MessageType;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
@@ -27,6 +28,10 @@ class MessageDeletionService
         if ($scope === 'everyone') {
             if ((int) $message->sender_user_id !== (int) $actor->id) {
                 throw new AuthorizationException('Only the sender can delete a message for everyone.');
+            }
+            // 3-11: the card is the order's record (and later its receipt) for both sides.
+            if (MessageType::isCommerce((string) $message->type)) {
+                throw new InvalidArgumentException('An order or reservation card stays in the chat. You can delete it for yourself.');
             }
 
             DB::transaction(function () use ($conversation, $message) {

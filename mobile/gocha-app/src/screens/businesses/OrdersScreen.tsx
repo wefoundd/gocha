@@ -32,6 +32,7 @@ import {
 } from '../../business/orderApi';
 import { orderStepLabel, reservationStepLabel } from '../../business/orderFormat';
 import { runOrderAction } from '../../business/runOrderAction';
+import { onCommerceChanged } from '../../commerce/commerceEvents';
 import { ScreenContainer } from '../../components/app';
 import { OrderListRow } from '../../components/business/OrderListRow';
 import {
@@ -124,6 +125,21 @@ export function OrdersScreen() {
   useFocusEffect(
     useCallback(() => {
       void load(shown.current > 0 ? 'refresh' : 'replace');
+    }, [load]),
+  );
+
+  // 3-11: a realtime order / reservation card change refreshes the list while it is shown.
+  useFocusEffect(
+    useCallback(() => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const stop = onCommerceChanged(() => {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(() => void load('refresh'), 400);
+      });
+      return () => {
+        stop();
+        if (timer) clearTimeout(timer);
+      };
     }, [load]),
   );
 

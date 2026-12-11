@@ -25,7 +25,7 @@ trait PaymentFixtures
     protected function enablePayments(): void
     {
         config([
-            'payments.enabled' => true,
+            'orders.payments_enabled' => true,
             'payments.stripe.secret_key' => 'sk_test_fake',
             'payments.stripe.publishable_key' => 'pk_test_fake',
             'payments.stripe.webhook_secret_connect' => 'whsec_connect_fake',

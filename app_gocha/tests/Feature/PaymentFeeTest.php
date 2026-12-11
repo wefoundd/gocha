@@ -100,8 +100,8 @@ class PaymentFeeTest extends TestCase
 
     public function test_with_payments_off_nothing_is_gated_and_no_fee_is_stamped(): void
     {
-        $this->assertFalse(config('payments.enabled'), 'The switch is off by default');
-        $this->getJson('/api/meta')->assertOk()->assertJsonPath('payments_enabled', false);
+        $this->assertFalse(config('orders.payments_enabled'), 'The switch is off by default');
+        $this->getJson('/api/meta')->assertOk()->assertJsonPath('payments.enabled', false);
 
         $pizza = $this->product($this->shop);
         $id = $this->placeOrder($this->customer, $this->shop, [['itemId' => $pizza->id, 'quantity' => 1]])
@@ -118,7 +118,7 @@ class PaymentFeeTest extends TestCase
         $this->getJson("/api/businesses/{$this->shop->slug}")->assertOk()->assertJsonPath('listing.acceptsPayments', false);
 
         $this->enablePayments();
-        $this->getJson('/api/meta')->assertOk()->assertJsonPath('payments_enabled', true);
+        $this->getJson('/api/meta')->assertOk()->assertJsonPath('payments.enabled', true);
         // The order made while payments were off has no Stripe account to charge.
         $this->actingAs($this->customer)->postJson("/api/orders/{$id}/payment")
             ->assertStatus(409)->assertJsonPath('code', 'PAYMENTS_UNAVAILABLE');

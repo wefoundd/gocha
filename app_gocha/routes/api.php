@@ -88,8 +88,9 @@ Route::get('/meta', function (FirebasePhoneAuthService $firebasePhone, ReviewLog
             : null,
         // False: the apps hide the call buttons and the call endpoints answer 404.
         'calls' => ['enabled' => CallService::enabled()],
-        // False: the apps hide paying by card and the payment endpoints answer 404 (3-14).
-        'payments_enabled' => Payments::enabled(),
+        // The one payments switch (3-11 card button, 3-14 endpoints): false = the Pay button
+        // stays disabled and the payment and onboarding endpoints answer 404.
+        'payments' => ['enabled' => Payments::enabled()],
         'languages' => AppLanguage::options(),
         'defaultLanguage' => AppLanguage::DEFAULT,
     ]);

@@ -338,7 +338,7 @@ class PaymentRefundTest extends TestCase
         $this->assertTrue($order->fresh()->needsRefund());
 
         // The kill switch stops new payments; money already taken still goes back.
-        config(['payments.refunds_paused' => false, 'payments.enabled' => false]);
+        config(['payments.refunds_paused' => false, 'orders.payments_enabled' => false]);
         $this->artisan('gocha:orders-expire')->assertSuccessful();
         $this->assertCount(1, $this->stripe->callsTo('createRefund'));
         $this->confirm(OrderRefund::query()->sole());

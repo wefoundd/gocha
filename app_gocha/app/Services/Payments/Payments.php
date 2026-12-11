@@ -10,7 +10,7 @@ final class Payments
     /** The kill switch, `GOCHA_PAYMENTS_ENABLED`. */
     public static function enabled(): bool
     {
-        return (bool) config('payments.enabled');
+        return (bool) config('orders.payments_enabled');
     }
 
     /** Whether the Stripe secret key is set at all: without it nothing can call Stripe. */
