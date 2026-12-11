@@ -9,6 +9,8 @@ use App\Services\Chat\ChatRealtime;
 use App\Services\Chat\MessageSequencer;
 use App\Services\Push\PushSender;
 use App\Services\Push\PushSenderFactory;
+use App\Services\WebsiteReader\DnsHostResolver;
+use App\Services\WebsiteReader\HostResolver;
 use Illuminate\Support\ServiceProvider;
 
 class AppServiceProvider extends ServiceProvider
@@ -25,6 +27,9 @@ class AppServiceProvider extends ServiceProvider
 
         // fcm, log or null, from config (docs/design/push.md). Never fcm outside production.
         $this->app->singleton(PushSender::class, fn () => PushSenderFactory::make());
+
+        // Website reader (3-04): the real DNS lookup; tests bind a fake.
+        $this->app->bind(HostResolver::class, DnsHostResolver::class);
 
         // livekit or null, from config (docs/design/calls-backend.md).
         $this->app->singleton(CallMediaProvider::class, fn () => CallMediaProviderFactory::make());
