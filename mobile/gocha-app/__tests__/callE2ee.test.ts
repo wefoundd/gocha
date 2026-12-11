@@ -186,6 +186,7 @@ const fakeLk = {
     TrackPublished: 'trackPublished',
     TrackUnpublished: 'trackUnpublished',
     ParticipantEncryptionStatusChanged: 'participantEncryptionStatusChanged',
+    EncryptionError: 'encryptionError',
     ParticipantConnected: 'participantConnected',
     ActiveSpeakersChanged: 'activeSpeakersChanged',
     TrackUnsubscribed: 'trackUnsubscribed',
@@ -592,6 +593,30 @@ describe('engine: an encrypted call is never joined in the clear', () => {
     expect(engine.getSnapshot().encrypted).toBe(false);
     expect(api.leave).toHaveBeenCalledWith(10);
     expect(api.token).not.toHaveBeenCalled();
+    expect(target.connect).toHaveBeenCalledTimes(1);
+  });
+
+  test('joined encrypted, then a new token without a key: the call is left, never rejoined in the clear', async () => {
+    jest.useFakeTimers();
+    const live = session();
+    const { target, options } = engineMedia(async () => live);
+    const api = fakeApi({
+      start: jest.fn(async () => ({ call: call({ state: 'active' }), join: JOIN })),
+      token: jest.fn(async () => ({ call: call({ state: 'active' }), join: { ...JOIN, e2ee: null } })),
+    });
+    const engine = makeEngine(api, target);
+    await engine.start(5, 'audio', 'Sam');
+    await jest.advanceTimersByTimeAsync(100);
+    expect(engine.getSnapshot().session?.e2ee).toBe(true);
+
+    options[0].onEvent({ type: 'disconnected', reason: 'lost' });
+    await jest.advanceTimersByTimeAsync(1_000);
+
+    expect(api.token).toHaveBeenCalledTimes(1);
+    expect(engine.getSnapshot().session?.outcome).toBe('encryptionFailed');
+    expect(api.leave).toHaveBeenCalledWith(10);
+    await jest.advanceTimersByTimeAsync(10_000);
+    expect(api.token).toHaveBeenCalledTimes(1);
     expect(target.connect).toHaveBeenCalledTimes(1);
   });
 

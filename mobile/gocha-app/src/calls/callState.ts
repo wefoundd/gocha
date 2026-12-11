@@ -78,6 +78,8 @@ export type CallSession = {
   join: boolean;
   /** The server's participant list (names and states), from the latest call record. */
   participants: CallParticipant[];
+  /** Whether the first room join of this call was encrypted; null until then. A later join must match. */
+  e2ee: boolean | null;
 };
 
 /** Something to tell the user outside the call screen. */
@@ -126,7 +128,7 @@ export type CallAction =
   | { type: 'adoptExisting'; key: number; callId: number }
   | { type: 'acceptRequested' }
   | { type: 'acceptRejected' }
-  | { type: 'media'; status: MediaStatus; nowMs?: number }
+  | { type: 'media'; status: MediaStatus; nowMs?: number; e2ee?: boolean }
   | { type: 'end'; outcome: CallOutcome }
   | { type: 'clear'; key: number }
   | { type: 'notice'; notice: CallNotice | null }
@@ -342,6 +344,7 @@ function newSession(
     isGroup: false,
     join: false,
     participants: [],
+    e2ee: null,
     ...fields,
   };
 }
@@ -515,7 +518,7 @@ export function callReducer(state: CallStoreState, action: CallAction): CallStor
         // Connected after the call ended: stays ended (the engine drops the room).
         return state;
       }
-      let next: CallSession = { ...session, media: action.status };
+      let next: CallSession = { ...session, media: action.status, e2ee: session.e2ee ?? action.e2ee ?? null };
       if (action.status === 'connected' && session.phase === 'accepting') {
         next = { ...next, phase: 'joined', serverState: 'active' };
       }

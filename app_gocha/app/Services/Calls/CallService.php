@@ -328,6 +328,12 @@ class CallService
                 throw $this->updateRequired($call);
             }
 
+            // Also before any change: an encrypted call whose key cannot be read gives no token,
+            // so answering it would only stop the ring and leave nobody able to join.
+            if ($call->e2ee && self::readableE2eeKey($call) === null) {
+                throw $this->encryptionUnavailable($call);
+            }
+
             if ($row !== null && $row->state === CallParticipantState::ACCEPTED) {
                 if ($row->accepted_device === $device) {
                     return $call;
@@ -850,24 +856,21 @@ class CallService
     public function joinToken(Call $call, User $user): CallJoinToken
     {
         $row = $this->participant($call, (int) $user->id);
+        // Read again: rejoin holds no lock, so the call may have ended (and lost its key) since.
+        $fresh = Call::query()->whereKey($call->getKey())->first();
 
-        if (! $call->isLive() || $row === null || $row->state !== CallParticipantState::ACCEPTED) {
+        if ($fresh === null || ! $fresh->isLive() || $row === null || $row->state !== CallParticipantState::ACCEPTED) {
             throw new CallException('CALL_NOT_JOINED', 'You are not in this call.', 409, $this->ids($call));
         }
 
         // Fail closed: an encrypted call without its key gets no token at all.
-        try {
-            $key = $call->e2ee ? $call->e2ee_key : null;
-        } catch (DecryptException) {
-            // The app key changed under a live call: the stored key cannot be read any more.
-            $key = null;
-        }
-        if ($call->e2ee && (! is_string($key) || $key === '')) {
-            throw new CallException('CALL_ENCRYPTION_UNAVAILABLE', 'This call can\'t be joined right now.', 409, $this->ids($call));
+        $key = $fresh->e2ee ? self::readableE2eeKey($fresh) : null;
+        if ($fresh->e2ee && $key === null) {
+            throw $this->encryptionUnavailable($call);
         }
 
         $join = $this->media->mintJoinToken(
-            (string) $call->room_name,
+            (string) $fresh->room_name,
             (string) $user->id,
             $user->chatDisplayName(),
             max(30, (int) config('gocha.calls.join_token_ttl_seconds', 60)),
@@ -1065,6 +1068,23 @@ class CallService
     {
         // 160 random bits: knowing a call id or a conversation id says nothing about the room.
         return 'gc_'.Str::lower(Str::random(32));
+    }
+
+    /** The call's media key, or null when it is gone or cannot be read (the app key changed). */
+    private static function readableE2eeKey(Call $call): ?string
+    {
+        try {
+            $key = $call->e2ee_key;
+        } catch (DecryptException) {
+            return null;
+        }
+
+        return is_string($key) && $key !== '' ? $key : null;
+    }
+
+    private function encryptionUnavailable(Call $call): CallException
+    {
+        return new CallException('CALL_ENCRYPTION_UNAVAILABLE', 'This call can\'t be joined right now.', 409, $this->ids($call));
     }
 
     /** 32 random bytes, base64. The apps use this text as the shared key as it is. */

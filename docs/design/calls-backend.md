@@ -372,8 +372,16 @@ Decline, cancel, leave and the reads never need the header. Someone who is not i
   incoming ring then runs to the timeout and is recorded as missed. So before turning encryption on, every
   build in use should be a 1B-07 build. No released build has calls yet, so today that is every build.
 
+- Accept checks that the key can be read before it changes anything: an encrypted call whose key is
+  unreadable or missing answers `409 CALL_ENCRYPTION_UNAVAILABLE` and stays ringing for the user.
+- The token request (`rejoin`) holds no lock, so `joinToken` reads the call again from the database and
+  refuses one that is no longer live or has lost its key.
+
 **Client** (`mobile/gocha-app/src/calls/media/`): PROJECT_KNOWLEDGE "Calls client". It joins encrypted or
-not at all.
+not at all, and a call it joined encrypted is never rejoined in the clear. On iOS and Android the first
+frames of a track may still go out unencrypted (`calls.md` section 4): not proven fail-closed there.
+A remote participant who publishes plain tracks only clears the "Encrypted" label; the capability header
+keeps old builds out.
 
 **Before `GOCHA_CALLS_E2EE=true` in production** (owner decision):
 
@@ -386,9 +394,14 @@ not at all.
 4. During an encrypted call: camera off and on, flip camera, mute, a Wi-Fi ↔ mobile switch (new token,
    same key), the audio-only fallback, app to background and back.
 5. On the production host: the web bundle serves `/assets/livekit-client.e2ee.worker-*.js` as JavaScript
-   (and any CSP added later allows same-origin workers), the migration has run, `APP_KEY` is stable.
+   (and any CSP added later allows same-origin workers), the 1B-07 migration has run on the production
+   MariaDB (it has only run on SQLite and a local MariaDB), `APP_KEY` is stable.
 6. Against LiveKit Cloud, not only a local server.
-7. If any platform fails: leave the flag off. Calls stay transport-encrypted and the app shows no
+7. Verify on real iOS and Android that the first packets are ciphertext (packet capture). `RNE2EEManager`
+   attaches the sender cryptor on `LocalTrackPublished` and `RNKeyProvider` uses
+   `discardFrameWhenCryptorNotReady=false`, so the first frames may be plain. If they are: publish muted
+   and enable the track only after the cryptor exists.
+8. If any platform fails: leave the flag off. Calls stay transport-encrypted and the app shows no
    "Encrypted" label.
 
 ## 13. Not verified

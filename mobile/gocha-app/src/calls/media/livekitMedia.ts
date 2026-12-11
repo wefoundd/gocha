@@ -119,6 +119,8 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
       /** The join is complete: a failure from here on leaves the room and tells the engine. */
       let e2eeReady = false;
       let e2eeActive: boolean | null = null;
+      /** Frames the SDK could not encrypt or decrypt. Logged only (1, 2, 4, 8...), never shown. */
+      let encryptionErrors = 0;
       let failE2ee = () => {
         e2eeBroken = true;
       };
@@ -282,6 +284,12 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
         })
         .on(lk.RoomEvent.TrackUnpublished, checkEncryption)
         .on(lk.RoomEvent.ParticipantEncryptionStatusChanged, checkEncryption)
+        .on(lk.RoomEvent.EncryptionError, () => {
+          encryptionErrors += 1;
+          if (Number.isInteger(Math.log2(encryptionErrors))) {
+            console.warn(`[calls] encryption errors in this room: ${encryptionErrors}`);
+          }
+        })
         .on(lk.RoomEvent.ParticipantConnected, emitVideo)
         .on(lk.RoomEvent.ActiveSpeakersChanged, emitVideo)
         .on(lk.RoomEvent.TrackUnsubscribed, (track) => {

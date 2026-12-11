@@ -586,8 +586,18 @@ export class CallEngine {
   private async connectMedia(key: number, join: CallJoin, attempt = 0): Promise<void> {
     const session = this.current(key);
     if (!session) return;
+    // A call that was joined encrypted is never joined again in the clear (a rejoin or a new token).
+    if (session.e2ee === true && !join.e2ee) {
+      this.dropMedia();
+      await this.hangUp('encryptionFailed');
+      return;
+    }
     this.dropMedia();
-    this.dispatch({ type: 'media', status: attempt === 0 ? 'connecting' : 'reconnecting' });
+    this.dispatch({
+      type: 'media',
+      status: attempt === 0 ? 'connecting' : 'reconnecting',
+      e2ee: join.e2ee !== null,
+    });
     let connected: CallMediaSession;
     try {
       const media = await this.deps.loadMedia();

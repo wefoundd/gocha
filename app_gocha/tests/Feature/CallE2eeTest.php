@@ -309,6 +309,27 @@ class CallE2eeTest extends TestCase
         }
     }
 
+    public function test_an_encrypted_call_whose_key_cannot_be_read_is_not_answered(): void
+    {
+        $this->fakeCallEvents();
+        [$alice, $bob, $conversationId] = $this->directChat();
+        $callId = (int) $this->start($alice, $conversationId)->assertCreated()->json('call.id');
+        DB::table('calls')->where('id', $callId)->update(['e2ee_key' => 'not-a-ciphertext']);
+
+        $this->action($bob, $callId, 'accept', 'device-bob-01')
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'CALL_ENCRYPTION_UNAVAILABLE')
+            ->assertJsonMissingPath('join');
+
+        // Nothing changed: still ringing, Bob not answered, no other device told to stop.
+        $this->assertSame('ringing', $this->callState($callId));
+        $bobRow = $this->participantOf($callId, $bob);
+        $this->assertSame('ringing', $bobRow?->state);
+        $this->assertNull($bobRow?->accepted_device);
+        $this->assertNull($bobRow?->active_user_id);
+        $this->assertCount(0, $this->sentCallEvents(CallAccepted::class));
+    }
+
     public function test_a_call_that_is_over_at_once_because_everyone_is_busy_has_no_key(): void
     {
         [$alice, $bob, $conversationId] = $this->directChat();
