@@ -23,6 +23,15 @@ class BusinessListingPolicy
         return (int) $listing->owner_user_id === (int) $user->id;
     }
 
+    /**
+     * AI business drafts and their uploads (3-05): the owner only, like the
+     * catalog. Admin status gives nothing extra.
+     */
+    public function manageDraft(User $user, BusinessListing $listing): bool
+    {
+        return (int) $listing->owner_user_id === (int) $user->id;
+    }
+
     public function managePhotos(User $user, BusinessListing $listing): bool
     {
         return (int) $listing->owner_user_id === (int) $user->id;
