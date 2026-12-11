@@ -216,15 +216,22 @@ describe('several people in one call', () => {
     const { engine } = makeEngine(api, media);
     await engine.join(groupCall(), 'Neighbours');
     const emit = (e: MediaEvent) => media.options[0].onEvent(e);
-    emit({
-      type: 'roster',
-      remotes: [
-        { userId: CAROL, micOn: true, speaking: true, video: null },
-        { userId: BOB, micOn: false, speaking: false, video: null },
-        { userId: DAVE, micOn: true, speaking: false, video: null },
-      ],
-    });
+    const roster = () => [
+      { userId: CAROL, micOn: true, speaking: true, video: null },
+      { userId: BOB, micOn: false, speaking: false, video: null },
+      { userId: DAVE, micOn: true, speaking: false, video: null },
+    ];
+    const listener = jest.fn();
+    engine.subscribe(listener);
+    emit({ type: 'video', local: null, remote: null, remotes: roster() });
     expect(engine.getSnapshot().remotes.map((r) => r.userId)).toEqual([CAROL, BOB, DAVE]);
+    expect(listener).toHaveBeenCalledTimes(1);
+    // The same room again (new objects, nothing changed): no re-render.
+    emit({ type: 'video', local: null, remote: null, remotes: roster() });
+    expect(listener).toHaveBeenCalledTimes(1);
+    // Bob unmutes: one update.
+    emit({ type: 'video', local: null, remote: null, remotes: roster().map((r) => (r.userId === BOB ? { ...r, micOn: true } : r)) });
+    expect(listener).toHaveBeenCalledTimes(2);
 
     // Dave joins on the server: the event has ids only, so the call is read again (debounced).
     api.get.mockResolvedValueOnce(
@@ -337,6 +344,44 @@ test('a group ring found by polling still rings after someone else answered (cal
   expect(engine.getSnapshot().session).toMatchObject({ phase: 'joined', media: 'connected' });
 });
 
+describe('review fixes', () => {
+  test('a video tap adopted into a voice call never starts the camera', async () => {
+    const api = fakeApi({
+      start: jest.fn(async () => Promise.reject(apiError(409, { code: 'CALL_IN_PROGRESS', callId: 20 }))),
+      accept: jest.fn(async () => ({ call: { ...joined(), kind: 'audio' as const }, join: JOIN })),
+    });
+    const media = fakeMedia();
+    const { engine } = makeEngine(api, media);
+    await engine.start(GROUP, 'video', 'Neighbours', true);
+    expect(engine.getSnapshot().session).toMatchObject({ callId: 20, kind: 'audio', phase: 'joined' });
+    expect(engine.getSnapshot().controls.cameraOn).toBe(false);
+    expect(media.options[0]).toMatchObject({ kind: 'audio', camera: false });
+  });
+
+  test('join while in another call offers to leave that call', async () => {
+    const api = fakeApi();
+    const { engine } = makeEngine(api);
+    await engine.start(GROUP, 'audio', 'Neighbours', true);
+    const inCall = engine.getSnapshot().session;
+    expect(inCall).toMatchObject({ callId: 21, phase: 'ringing' });
+    await engine.join(groupCall({ id: 30, conversationId: 7 }), 'Other group');
+    expect(api.accept).not.toHaveBeenCalled();
+    expect(engine.getSnapshot().session).toBe(inCall);
+    expect(engine.getSnapshot().notice).toEqual({ kind: 'alreadyInCall', callId: 21, conversationId: GROUP });
+  });
+
+  test('someone else answering does not start the clock of a group ring still ringing here', async () => {
+    const api = fakeApi({
+      get: jest.fn(async () => groupCall({ state: 'ringing', myState: 'ringing', answeredAt: null })),
+    });
+    const { engine } = makeEngine(api);
+    engine.handleSocketEvent('call.ringing', event('call.ringing', { state: 'ringing' }));
+    await flush();
+    engine.handleSocketEvent('call.accepted', event('call.accepted', { byUserId: CAROL }));
+    expect(engine.getSnapshot().session).toMatchObject({ phase: 'ringing', answeredAtMs: null });
+  });
+});
+
 describe('the group chat banner', () => {
   test('reads the live call when the chat opens; polls only while the socket is down', async () => {
     jest.useFakeTimers();
@@ -376,6 +421,43 @@ describe('the group chat banner', () => {
     jest.advanceTimersByTime(POLL_CHAT_CALL_MS * 2);
     await flush();
     expect(api.active).toHaveBeenCalledTimes(4);
+  });
+
+  test('no banner reads while this device is in a call in that chat; one read when it ends', async () => {
+    jest.useFakeTimers();
+    const api = fakeApi();
+    const { engine } = makeEngine(api, fakeMedia(), false);
+    engine.watchChat(GROUP);
+    jest.advanceTimersByTime(0);
+    await flush();
+    expect(api.active).toHaveBeenCalledTimes(1);
+    jest.useRealTimers();
+    await engine.join(groupCall(), 'Neighbours');
+    jest.useFakeTimers();
+    engine.handleSocketEvent('call.participant', { callId: 20, conversationId: GROUP, userId: DAVE, state: 'accepted', callState: 'active' });
+    jest.advanceTimersByTime(POLL_CHAT_CALL_MS * 3);
+    await flush();
+    expect(api.active).toHaveBeenCalledTimes(1);
+    await engine.hangUp();
+    jest.advanceTimersByTime(300);
+    await flush();
+    expect(api.active).toHaveBeenCalledTimes(2);
+  });
+
+  test('a 404 on the live-call read hides the banner', async () => {
+    jest.useFakeTimers();
+    const api = fakeApi();
+    const { engine, socket } = makeEngine(api, fakeMedia(), true);
+    engine.watchChat(GROUP);
+    jest.advanceTimersByTime(0);
+    await flush();
+    expect(engine.getSnapshot().chatCall?.call).not.toBeNull();
+    api.active.mockRejectedValueOnce(apiError(404, { code: 'NOT_FOUND' }));
+    socket.live = true;
+    engine.socketChanged();
+    jest.advanceTimersByTime(0);
+    await flush();
+    expect(engine.getSnapshot().chatCall).toEqual({ conversationId: GROUP, call: null });
   });
 
   test('nothing is read while calls are switched off', async () => {

@@ -1,6 +1,6 @@
 import { View } from 'react-native';
 
-import { isCallableChat, isCallableGroup, useCalls } from '../../calls/CallProvider';
+import { isCallableChat, isCallableGroup, useCallActions, useCallsEnabled } from '../../calls/CallProvider';
 import type { ChatRecord } from '../../chat/types';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { IconButton } from '../ui';
@@ -12,10 +12,12 @@ import { IconButton } from '../ui';
  * joins it (the server answers `CALL_IN_PROGRESS`).
  */
 export function ChatCallButtons({ chat }: { chat: ChatRecord }) {
-  const calls = useCalls();
+  // Narrow reads: the chat header must not re-render on every call update.
+  const enabled = useCallsEnabled();
+  const calls = useCallActions();
   const { t } = useLanguage();
   const group = isCallableGroup(chat);
-  if (!calls.state.enabled || !(group || isCallableChat(chat))) {
+  if (!enabled || !(group || isCallableChat(chat))) {
     return null;
   }
   const start = (kind: 'audio' | 'video') => calls.start(Number(chat.id), kind, chat.name, group);

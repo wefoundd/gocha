@@ -109,8 +109,7 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
         const order = new Map(room.activeSpeakers.map((speaker, index) => [userIdOf(speaker.identity), index]));
         const rank = (entry: RemoteMedia) => order.get(entry.userId) ?? Number.MAX_SAFE_INTEGER;
         remotes.sort((a, b) => rank(a) - rank(b));
-        emit({ type: 'video', local: cameraRef(room.localParticipant, true), remote });
-        emit({ type: 'roster', remotes });
+        emit({ type: 'video', local: cameraRef(room.localParticipant, true), remote, remotes });
       };
 
       /*
@@ -136,16 +135,25 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
         room.remoteParticipants.forEach((participant) => participant.trackPublications.forEach(setRemoteVideo));
         emit({ type: 'audioOnly', on });
       };
+      // Only this client's own quality decides; the timer restarts only when it flips.
+      let pendingPoor: boolean | null = null;
+      const localPoor = () =>
+        [lk.ConnectionQuality.Poor, lk.ConnectionQuality.Lost].includes(room.localParticipant.connectionQuality);
       const watchLocalQuality = () => {
         if (!options.group || closed) return;
-        const poor = [lk.ConnectionQuality.Poor, lk.ConnectionQuality.Lost].includes(
-          room.localParticipant.connectionQuality,
-        );
+        const poor = localPoor();
+        if (poor === audioOnly) {
+          stopQualityTimer();
+          pendingPoor = null;
+          return;
+        }
+        if (qualityTimer && pendingPoor === poor) return;
         stopQualityTimer();
-        if (poor === audioOnly) return;
+        pendingPoor = poor;
         qualityTimer = setTimeout(
           () => {
             qualityTimer = null;
+            pendingPoor = null;
             applyAudioOnly(poor);
           },
           poor ? AUDIO_ONLY_AFTER_MS : VIDEO_BACK_AFTER_MS,
@@ -154,7 +162,10 @@ export function createLiveKitMedia(lk: LiveKitModule, hooks: PlatformHooks): Cal
       const emitQuality = () => {
         if (closed) return;
         const bad = [lk.ConnectionQuality.Poor, lk.ConnectionQuality.Lost];
-        const participants: LiveKit.Participant[] = [room.localParticipant, ...room.remoteParticipants.values()];
+        // Group: "Poor connection" is about this client only; anyone else's weak link is not news here.
+        const participants: LiveKit.Participant[] = options.group
+          ? [room.localParticipant]
+          : [room.localParticipant, ...room.remoteParticipants.values()];
         emit({ type: 'quality', poor: participants.some((p) => bad.includes(p.connectionQuality)) });
         watchLocalQuality();
       };

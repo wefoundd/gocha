@@ -4,7 +4,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 
-import { isCallableChat, useCalls } from '../../calls/CallProvider';
+import { isCallableChat, useCallActions, useCallState, useCallsEnabled } from '../../calls/CallProvider';
 import {
   canLoadMore,
   historyReducer,
@@ -31,12 +31,12 @@ import { formatActivityLabel } from '../../utils/formatDateTime';
  * "Coming soon" placeholder it was before (the tab is not shown on native).
  */
 export function CallsScreen() {
-  const calls = useCalls();
-  return calls.state.enabled ? <CallHistoryScreen /> : <CallsComingSoon />;
+  return useCallsEnabled() ? <CallHistoryScreen /> : <CallsComingSoon />;
 }
 
 function CallHistoryScreen() {
-  const calls = useCalls();
+  // Narrow reads: the list must not re-render on every call update.
+  const calls = useCallActions();
   const { theme } = useGochaTheme();
   const { t } = useLanguage();
   const { user } = useAuth();
@@ -67,7 +67,7 @@ function CallHistoryScreen() {
   );
 
   // A call that just ended on this device shows up at once.
-  const endedKey = calls.state.session?.phase === 'ended' ? calls.state.session.key : null;
+  const endedKey = useCallState((s) => (s.session?.phase === 'ended' ? s.session.key : null));
   useEffect(() => {
     if (endedKey !== null) load('refresh');
   }, [endedKey, load]);

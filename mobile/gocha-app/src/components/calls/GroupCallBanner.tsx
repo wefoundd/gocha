@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { Text, View } from 'react-native';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
-import { isCallableGroup, useCalls } from '../../calls/CallProvider';
+import { isCallableGroup, useCallActions, useCallState } from '../../calls/CallProvider';
 import { isSessionLive } from '../../calls/callState';
 import type { ChatRecord } from '../../chat/types';
 import { useLanguage } from '../../i18n/LanguageContext';
@@ -17,12 +17,14 @@ import { Button } from '../ui';
  * already in that call.
  */
 export function GroupCallBanner({ chat }: { chat: ChatRecord }) {
-  const calls = useCalls();
+  const calls = useCallActions();
   const { theme } = useGochaTheme();
   const { t } = useLanguage();
   const group = isCallableGroup(chat);
   const conversationId = Number(chat.id);
-  const { enabled, chatCall, session } = calls.state;
+  const enabled = useCallState((state) => state.enabled);
+  const chatCall = useCallState((state) => state.chatCall);
+  const liveCallId = useCallState((state) => (isSessionLive(state.session) ? state.session.callId : null));
   const { watchChat } = calls;
 
   useEffect(() => {
@@ -31,7 +33,7 @@ export function GroupCallBanner({ chat }: { chat: ChatRecord }) {
   }, [enabled, group, conversationId, watchChat]);
 
   const call = chatCall?.conversationId === conversationId ? chatCall.call : null;
-  if (!enabled || !group || !call || (isSessionLive(session) && session.callId === call.id)) {
+  if (!enabled || !group || !call || liveCallId === call.id) {
     return null;
   }
   const inCall = call.participants.filter((row) => row.state === 'accepted').length;

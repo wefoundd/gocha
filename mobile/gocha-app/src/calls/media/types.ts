@@ -40,9 +40,8 @@ export type MediaEvent =
   | { type: 'quality'; poor: boolean }
   /** The microphone could not be turned on (refused or missing). */
   | { type: 'micFailed' }
-  | { type: 'video'; local: CallVideoRef | null; remote: CallVideoRef | null }
-  /** Everyone else in the room, loudest speaker first; sent with every `video` event. */
-  | { type: 'roster'; remotes: RemoteMedia[] }
+  /** Who is in the room and their video; `remotes` is everyone else, loudest speaker first. */
+  | { type: 'video'; local: CallVideoRef | null; remote: CallVideoRef | null; remotes: RemoteMedia[] }
   /** Group calls: incoming video was paused (true) or resumed for a weak connection. */
   | { type: 'audioOnly'; on: boolean };
 

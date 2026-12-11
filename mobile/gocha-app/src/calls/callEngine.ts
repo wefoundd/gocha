@@ -316,7 +316,18 @@ export class CallEngine {
 
   /** Join a group call that is already going on (the chat banner). */
   async join(call: CallRecord, peerName: string | null): Promise<void> {
-    if (!this.enabled || isSessionLive(this.state.session) || !isLiveState(call.state)) return;
+    const session = this.state.session;
+    if (isSessionLive(session)) {
+      // In another call here: offer to leave it, as a start would.
+      if (session.callId !== call.id) {
+        this.dispatch({
+          type: 'notice',
+          notice: { kind: 'alreadyInCall', callId: session.callId, conversationId: session.conversationId },
+        });
+      }
+      return;
+    }
+    if (!this.enabled || !isLiveState(call.state)) return;
     const key = ++this.keySeq;
     this.dispatch({ type: 'joinRequested', key, call, peerName });
     if (this.current(key)) await this.acceptCall(key, call.id, call.kind);
@@ -578,7 +589,8 @@ export class CallEngine {
         kind: session.kind,
         e2ee: join.e2ee,
         microphone: this.permissions.microphone && !controls.muted,
-        camera: this.permissions.camera && controls.cameraOn,
+        // Never a camera in a voice call (e.g. a video tap that was adopted into a voice call).
+        camera: session.kind === 'video' && this.permissions.camera && controls.cameraOn,
         speaker: controls.speakerOn,
         group: session.isGroup,
         onEvent: (event) => this.onMediaEvent(key, event),
@@ -619,18 +631,18 @@ export class CallEngine {
       case 'quality':
         this.dispatch({ type: 'quality', quality: event.poor ? 'poor' : 'good' });
         return;
-      case 'video':
-        if (this.current(key)) {
-          this.video = { local: event.local, remote: event.remote };
-          this.notify();
-        }
+      case 'video': {
+        if (!this.current(key)) return;
+        // Speaking and mute changes arrive often: only a real change re-renders the call screen.
+        const sameVideo =
+          sameRef(this.video.local, event.local) && sameRef(this.video.remote, event.remote);
+        const sameRoster = sameRemotes(this.remotes, event.remotes);
+        if (sameVideo && sameRoster) return;
+        if (!sameVideo) this.video = { local: event.local, remote: event.remote };
+        if (!sameRoster) this.remotes = event.remotes;
+        this.notify();
         return;
-      case 'roster':
-        if (this.current(key)) {
-          this.remotes = event.remotes;
-          this.notify();
-        }
-        return;
+      }
       case 'audioOnly':
         if (this.current(key)) {
           this.audioOnly = event.on;
@@ -864,10 +876,17 @@ export class CallEngine {
     };
   };
 
+  /** This device is in (or ringing for) a call in the watched chat: the session already says it all. */
+  private inWatchedChat(): boolean {
+    const session = this.state.session;
+    return isSessionLive(session) && session.conversationId === this.chatCall?.conversationId;
+  }
+
   private refreshChatCall(delayMs: number): void {
     if (this.chatTimer) clearTimeout(this.chatTimer);
     this.chatTimer = null;
-    if (this.disposed || !this.chatCall || !this.enabled) return;
+    // Read again once the session ends (afterChange calls this then).
+    if (this.disposed || !this.chatCall || !this.enabled || this.inWatchedChat()) return;
     this.chatTimer = setTimeout(() => {
       this.chatTimer = null;
       void this.readChatCall();
@@ -878,6 +897,7 @@ export class CallEngine {
     if (this.chatTimer) clearTimeout(this.chatTimer);
     this.chatTimer = null;
     if (this.disposed || !this.chatCall || !this.enabled || this.deps.isSocketLive() || !this.foreground) return;
+    if (this.inWatchedChat()) return;
     this.chatTimer = setTimeout(() => {
       this.chatTimer = null;
       void this.readChatCall();
@@ -894,7 +914,8 @@ export class CallEngine {
     } catch (error) {
       const known = readCallError(error);
       if (known?.code === 'CALLS_DISABLED') this.setEnabled(false);
-      else if (known?.status === 403) call = null;
+      // No longer a member (403) or the chat is gone (404): no banner.
+      else if (known?.status === 403 || known?.status === 404) call = null;
     }
     // Dropped: the chat closed, another one opened, or a newer read started.
     if (this.disposed || request !== this.chatRequest || this.chatCall?.conversationId !== watched.conversationId) {
@@ -907,4 +928,25 @@ export class CallEngine {
     }
     this.scheduleChatPoll();
   }
+}
+
+function sameRef(a: CallVideoRef | null, b: CallVideoRef | null): boolean {
+  // The handle object is rebuilt on every event; the track inside it is what a view attaches.
+  const track = (ref: CallVideoRef) => (ref.handle as { track?: unknown } | null)?.track;
+  return a === b || (a !== null && b !== null && a.id === b.id && track(a) === track(b));
+}
+
+function sameRemotes(a: RemoteMedia[], b: RemoteMedia[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every((row, i) => {
+      const other = b[i];
+      return (
+        row.userId === other.userId &&
+        row.micOn === other.micOn &&
+        row.speaking === other.speaking &&
+        sameRef(row.video, other.video)
+      );
+    })
+  );
 }

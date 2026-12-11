@@ -1,6 +1,5 @@
 import {
   createContext,
-  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -135,27 +134,17 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
 const subscribeNone = () => noop;
 const getIdle = () => IDLE;
-const getOff = () => false;
 
-/** `calls.enabled` only, so a navigator does not re-render on every call update. */
-export function useCallsEnabled(): boolean {
-  const engine = useContext(CallContext)?.engine ?? null;
-  const enabled = useCallback(() => engine?.getSnapshot().enabled ?? false, [engine]);
-  return useSyncExternalStore(engine ? engine.subscribe : subscribeNone, engine ? enabled : getOff, engine ? enabled : getOff);
-}
+export type CallActions = Omit<CallsApi, 'state'>;
+const IDLE_ACTIONS: CallActions = IDLE_API;
 
-export function useCalls(): CallsApi {
+/** The call actions only; stable per account, so using them never re-renders on call updates. */
+export function useCallActions(): CallActions {
   const context = useContext(CallContext);
-  const engine = context?.engine ?? null;
-  const state = useSyncExternalStore(
-    engine ? engine.subscribe : subscribeNone,
-    engine ? engine.getSnapshot : getIdle,
-    engine ? engine.getSnapshot : getIdle,
-  );
   return useMemo(() => {
-    if (!context || !engine) return IDLE_API;
+    const engine = context?.engine;
+    if (!context || !engine) return IDLE_ACTIONS;
     return {
-      state,
       start: (conversationId, kind, peerName, isGroup) => void engine.start(conversationId, kind, peerName, isGroup),
       join: (call, peerName) => void engine.join(call, peerName),
       watchChat: engine.watchChat,
@@ -170,7 +159,35 @@ export function useCalls(): CallsApi {
       flipCamera: () => void engine.flipCamera(),
       toggleSpeaker: () => void engine.toggleSpeaker(),
     };
-  }, [context, engine, state]);
+  }, [context]);
+}
+
+/**
+ * One value from the call state. Re-renders only when that value changes, so pick a
+ * primitive or a reference the engine keeps (e.g. `chatCall`), never a new object.
+ */
+export function useCallState<T>(select: (state: CallSnapshot) => T): T {
+  const engine = useContext(CallContext)?.engine ?? null;
+  const read = () => select(engine ? engine.getSnapshot() : IDLE);
+  return useSyncExternalStore(engine ? engine.subscribe : subscribeNone, read, read);
+}
+
+/** `calls.enabled` only, so a navigator does not re-render on every call update. */
+export function useCallsEnabled(): boolean {
+  return useCallState(selectEnabled);
+}
+const selectEnabled = (state: CallSnapshot) => state.enabled;
+
+/** Everything, re-rendering on every call update: for the call screen itself. */
+export function useCalls(): CallsApi {
+  const engine = useContext(CallContext)?.engine ?? null;
+  const state = useSyncExternalStore(
+    engine ? engine.subscribe : subscribeNone,
+    engine ? engine.getSnapshot : getIdle,
+    engine ? engine.getSnapshot : getIdle,
+  );
+  const actions = useCallActions();
+  return useMemo(() => (engine ? { ...actions, state } : IDLE_API), [engine, state, actions]);
 }
 
 type CallableChat = {

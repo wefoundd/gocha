@@ -229,7 +229,13 @@ function applySnapshot(state: CallStoreState, call: CallRecord, viewer: CallView
   if (!next.peerName && !next.isGroup && named) {
     next = { ...next, peerName: named };
   }
-  const withSession = { ...state, session: next };
+  // Adopted into a voice call (CALL_IN_PROGRESS after a video tap, glare): the camera must
+  // not start, since the voice screen has no self-view and no camera button.
+  const controls =
+    call.kind === 'audio' && state.controls.cameraOn && session.phase !== 'joined'
+      ? { ...state.controls, cameraOn: false }
+      : state.controls;
+  const withSession = { ...state, session: next, controls };
 
   if (!isLiveState(call.state)) {
     return endSession(withSession, outcomeForFinalState(call.state, session.direction, call.endReason), call.state);
@@ -249,7 +255,7 @@ function applySnapshot(state: CallStoreState, call: CallRecord, viewer: CallView
     if (session.phase === 'accepting' && call.state === 'active' && call.myState === 'accepted') {
       // The accept response (or a poll that saw it): this device is in the call.
       return {
-        ...state,
+        ...withSession,
         session: { ...next, phase: 'joined', answeredAtMs: next.answeredAtMs ?? nowMs },
       };
     }
@@ -266,7 +272,7 @@ function applySnapshot(state: CallStoreState, call: CallRecord, viewer: CallView
   if (call.state === 'active' && next.answeredAtMs === null) {
     next = { ...next, answeredAtMs: nowMs };
   }
-  return { ...state, session: next };
+  return { ...withSession, session: next };
 }
 
 function applyEvent(state: CallStoreState, event: CallEvent, viewer: CallViewer, nowMs: number): CallStoreState {
@@ -299,7 +305,9 @@ function applyEvent(state: CallStoreState, event: CallEvent, viewer: CallViewer,
       if (session.direction === 'outgoing' && (next.phase === 'ringing' || next.phase === 'starting')) {
         next = { ...next, phase: 'joined' };
       }
-      if (next.answeredAtMs === null) {
+      // Someone else answering a group call that still rings here does not start this user's clock.
+      const ringingHere = session.direction === 'incoming' && session.phase === 'ringing';
+      if (next.answeredAtMs === null && !ringingHere) {
         next = { ...next, answeredAtMs: nowMs };
       }
       return { ...state, session: next };
