@@ -7,6 +7,7 @@ import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 import {
+  fetchAppMeta,
   fetchBusinessIndustries,
   fetchMyBusinessListings,
   importGoogleBusiness,
@@ -20,6 +21,9 @@ import {
   type OwnerBusinessListing,
 } from '../../api/client';
 import { IndustryPicker } from '../../components/business/IndustryPicker';
+import { OpeningHoursEditor } from '../../components/business/OpeningHoursEditor';
+import { hoursValid, type HoursRow } from '../../business/aiDraftReview';
+import { draftKey } from '../../business/catalogDraft';
 import { ScreenContainer } from '../../components/app/ScreenContainer';
 import { Banner, Button, ListRow, ScreenHeader, Switch, TextField } from '../../components/ui';
 import { AddressAutocompleteField } from '../../components/places/AddressAutocompleteField';
@@ -46,6 +50,18 @@ function normalizeWebsite(url: string): string | undefined {
   return `https://${trimmed}`;
 }
 
+type ContactChanges = {
+  phone?: string | null;
+  email?: string | null;
+  opening_hours?: { day: string; opens: string; closes: string }[] | null;
+};
+
+type SavedContact = { phone: string; email: string; hours: string };
+
+function hoursKey(rows: { day: string; opens: string; closes: string }[]): string {
+  return JSON.stringify(rows.map((row) => [row.day, row.opens.trim(), row.closes.trim()]));
+}
+
 function buildPayload(
   name: string,
   category: string,
@@ -55,8 +71,10 @@ function buildPayload(
   website: string,
   googleUrl: string,
   googlePlaceId: string | null,
+  contact: ContactChanges = {},
 ) {
   return {
+    ...contact,
     name: name.trim(),
     category: category || undefined,
     description: description.trim() || undefined,
@@ -72,6 +90,7 @@ export function BusinessListingFormScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<DiscoverStackParamList>>();
   const route = useRoute<FormRoute>();
   const listingId = route.params?.listingId;
+  const aiApplied = route.params?.aiApplied === true;
   const { theme } = useGochaTheme();
   const { t } = useLanguage();
   // Load callbacks read the current language without re-running on a switch.
@@ -101,6 +120,13 @@ export function BusinessListingFormScreen() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [existing, setExisting] = useState<OwnerBusinessListing | null>(null);
+  const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [hours, setHours] = useState<HoursRow[]>([]);
+  // What the server has, so only changed contact details are sent.
+  const [savedContact, setSavedContact] = useState<SavedContact>({ phone: '', email: '', hours: '[]' });
+  const [aiOffered, setAiOffered] = useState(false);
+  const [aiStarting, setAiStarting] = useState(false);
 
   const loadListing = useCallback(async () => {
     if (!listingId) return;
@@ -121,6 +147,11 @@ export function BusinessListingFormScreen() {
     setGooglePlaceId(match.googlePlaceId);
     setCoverPreview(match.coverPhotoUrl);
     setLogoPreview(match.logoPhotoUrl);
+    const savedHours = match.openingHours ?? [];
+    setPhone(match.phone ?? '');
+    setEmail(match.email ?? '');
+    setHours(savedHours.map((row) => ({ key: draftKey(), ...row })));
+    setSavedContact({ phone: match.phone ?? '', email: match.email ?? '', hours: hoursKey(savedHours) });
   }, [listingId]);
 
   useEffect(() => {
@@ -130,7 +161,14 @@ export function BusinessListingFormScreen() {
     if (listingId) {
       loadListing().catch(() => setError(tRef.current('businessForm.loadFailed')));
     }
-  }, [listingId, loadListing]);
+    // aiApplied: back from "Set up with AI" (3-06) with the approved values saved; reload them.
+  }, [listingId, loadListing, aiApplied]);
+
+  useEffect(() => {
+    fetchAppMeta()
+      .then((meta) => setAiOffered(meta.businessAi?.extraction === true))
+      .catch(() => setAiOffered(false));
+  }, []);
 
   async function pickImage(kind: 'cover' | 'logo') {
     const picked = await pickImageMedia();
@@ -213,6 +251,68 @@ export function BusinessListingFormScreen() {
     return errors.length > 0 ? errors.join(' ') : null;
   }
 
+  /** Contact details and hours that differ from the saved listing; null when hours are invalid. */
+  function contactChanges(): ContactChanges | null {
+    const changes: ContactChanges = {};
+    if (phone.trim() !== savedContact.phone) changes.phone = phone.trim() || null;
+    if (email.trim() !== savedContact.email) changes.email = email.trim() || null;
+    if (hoursKey(hours) !== savedContact.hours) {
+      if (hours.length > 0 && !hoursValid(hours)) return null;
+      changes.opening_hours =
+        hours.length === 0 ? null : hours.map((row) => ({ day: row.day, opens: row.opens.trim(), closes: row.closes.trim() }));
+    }
+    return changes;
+  }
+
+  function rememberContact(listing: OwnerBusinessListing) {
+    const savedHours = listing.openingHours ?? [];
+    setSavedContact({ phone: listing.phone ?? '', email: listing.email ?? '', hours: hoursKey(savedHours) });
+  }
+
+  /** "Set up with AI" (3-06): a new listing is saved as a draft first, since the AI works on a listing. */
+  async function startAiSetup() {
+    if (!user) {
+      setError(t('businessForm.signInToSave'));
+      return;
+    }
+    const currentId = activeListingId();
+    if (currentId) {
+      navigation.navigate('BusinessAiSetup', { listingId: currentId });
+      return;
+    }
+    if (!name.trim()) {
+      setError(t('aiSetup.entry.nameFirst'));
+      return;
+    }
+    if (!noPhysicalAddress && address.trim() && !isSelectedPlace(address, googlePlaceId)) {
+      setError(t('businessForm.selectAddress'));
+      return;
+    }
+    const contact = contactChanges();
+    if (contact === null) {
+      setError(t('aiSetup.error.hours'));
+      return;
+    }
+    setAiStarting(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const listing = await submitBusinessListing({
+        ...buildPayload(name, category, description, address, noPhysicalAddress, website, googleUrl, googlePlaceId, contact),
+        submit: false,
+      });
+      setSavedListingId(listing.id);
+      setExisting(listing);
+      rememberContact(listing);
+      await persistPhotos(listing.id);
+      navigation.navigate('BusinessAiSetup', { listingId: listing.id });
+    } catch (err) {
+      setError(formatApiError(err, t('businessForm.draftFailed')));
+    } finally {
+      setAiStarting(false);
+    }
+  }
+
   function activeListingId(): number | undefined {
     return savedListingId ?? existing?.id ?? listingId;
   }
@@ -230,6 +330,11 @@ export function BusinessListingFormScreen() {
       setError(t('businessForm.selectAddress'));
       return;
     }
+    const contact = contactChanges();
+    if (contact === null) {
+      setError(t('aiSetup.error.hours'));
+      return;
+    }
     setLoading(true);
     setError(null);
     setMessage(null);
@@ -243,6 +348,7 @@ export function BusinessListingFormScreen() {
         website,
         googleUrl,
         googlePlaceId,
+        contact,
       );
       let listing: OwnerBusinessListing;
       const currentId = activeListingId();
@@ -254,6 +360,7 @@ export function BusinessListingFormScreen() {
       }
       const photoError = await persistPhotos(listing.id);
       setExisting(listing);
+      rememberContact(listing);
       setMessage(photoError ? `${t('businessForm.draftSaved')} ${photoError}` : t('businessForm.draftSaved'));
       const routeNames: string[] = navigation.getState()?.routeNames ?? [];
       if (routeNames.includes('MyBusinessListings')) {
@@ -283,6 +390,11 @@ export function BusinessListingFormScreen() {
       setError(t('businessForm.selectAddress'));
       return;
     }
+    const contact = contactChanges();
+    if (contact === null) {
+      setError(t('aiSetup.error.hours'));
+      return;
+    }
     setLoading(true);
     setError(null);
     setMessage(null);
@@ -296,6 +408,7 @@ export function BusinessListingFormScreen() {
         website,
         googleUrl,
         googlePlaceId,
+        contact,
       );
       let listing: OwnerBusinessListing;
       const currentId = activeListingId();
@@ -308,6 +421,7 @@ export function BusinessListingFormScreen() {
       }
       const photoError = await persistPhotos(listing.id);
       setExisting(listing);
+      rememberContact(listing);
       setMessage(
         photoError
           ? `${t('businessForm.submitted')} ${photoError}`
@@ -373,6 +487,28 @@ export function BusinessListingFormScreen() {
           ) : null}
 
           {!user ? <Banner tone="warning" message={t('businessForm.signInRequired')} /> : null}
+
+          {aiApplied ? <Banner tone="success" message={t('aiSetup.entry.applied')} /> : null}
+
+          {aiOffered && user && !readOnly ? (
+            <View style={[card, { padding: spacing.lg, gap: spacing.sm }]}>
+              <View style={[styles.row, { gap: spacing.sm }]}>
+                <Ionicons name="sparkles-outline" size={sizes.icon} color={colors.primaryText} />
+                <Text accessibilityRole="header" style={sectionTitle}>
+                  {t('aiSetup.entry.title')}
+                </Text>
+              </View>
+              <Text style={fieldLabel}>{t('aiSetup.entry.body')}</Text>
+              <Button
+                fullWidth
+                variant="secondary"
+                icon="sparkles-outline"
+                label={t('aiSetup.entry.button')}
+                loading={aiStarting}
+                onPress={() => void startAiSetup()}
+              />
+            </View>
+          ) : null}
 
           <View style={[card, { padding: spacing.lg, gap: spacing.sm }]}>
             <View style={[styles.row, { gap: spacing.sm }]}>
@@ -484,6 +620,31 @@ export function BusinessListingFormScreen() {
             autoCorrect={false}
             keyboardType="url"
           />
+
+          <TextField
+            label={t('aiSetup.field.phone')}
+            value={phone}
+            onChangeText={setPhone}
+            disabled={readOnly}
+            keyboardType="phone-pad"
+            maxLength={32}
+          />
+
+          <TextField
+            label={t('aiSetup.field.email')}
+            value={email}
+            onChangeText={setEmail}
+            disabled={readOnly}
+            keyboardType="email-address"
+            autoCapitalize="none"
+            autoCorrect={false}
+            maxLength={254}
+          />
+
+          <View style={{ gap: spacing.xs }}>
+            <Text style={fieldLabel}>{t('aiSetup.field.openingHours')}</Text>
+            <OpeningHoursEditor rows={hours} onChange={setHours} disabled={readOnly} />
+          </View>
 
           {/* Logo and cover come only from the owner's own upload, never from Google. */}
           {MEDIA_PICKING_SUPPORTED || logoPreview ? (
