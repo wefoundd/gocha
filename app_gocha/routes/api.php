@@ -16,6 +16,8 @@ use App\Http\Controllers\Api\BusinessDraftController;
 use App\Http\Controllers\Api\BusinessPhotoController;
 use App\Http\Controllers\Api\BusinessWebsiteReadController;
 use App\Http\Controllers\Api\CatalogController;
+use App\Http\Controllers\Api\OrderController;
+use App\Http\Controllers\Api\ReservationController;
 use App\Http\Controllers\Api\CallController;
 use App\Http\Controllers\Api\CallWebhookController;
 use App\Http\Controllers\Api\CatchUpController;
@@ -292,6 +294,31 @@ Route::middleware('auth:sanctum')->group(function () {
             Route::post('/{businessPhoto}/cover', [BusinessPhotoController::class, 'cover'])->whereNumber('businessPhoto');
             Route::delete('/{businessPhoto}', [BusinessPhotoController::class, 'destroy'])->whereNumber('businessPhoto');
         });
+    });
+
+    // Orders and reservations (3-10, docs/design/orders.md). No route marks an
+    // order paid, refunded or expired: that is the payment webhook (3-14) and
+    // the expiry job.
+    Route::middleware('throttle:orders-create')->group(function () {
+        Route::post('/businesses/{businessListing}/orders', [OrderController::class, 'store'])->whereNumber('businessListing');
+        Route::post('/businesses/{businessListing}/reservations', [ReservationController::class, 'store'])->whereNumber('businessListing');
+    });
+    Route::get('/orders', [OrderController::class, 'index']);
+    Route::get('/orders/{order}', [OrderController::class, 'show'])->whereNumber('order');
+    Route::post('/orders/{order}/submit', [OrderController::class, 'submit'])->whereNumber('order');
+    Route::post('/orders/{order}/cancel', [OrderController::class, 'cancel'])->whereNumber('order');
+    Route::get('/reservations', [ReservationController::class, 'index']);
+    Route::get('/reservations/{reservation}', [ReservationController::class, 'show'])->whereNumber('reservation');
+    Route::post('/reservations/{reservation}/cancel', [ReservationController::class, 'cancel'])->whereNumber('reservation');
+
+    // Business side: owner only (BusinessListingPolicy::manageOrders).
+    Route::prefix('/businesses/mine/{businessListing}')->whereNumber('businessListing')->group(function () {
+        Route::get('/orders', [OrderController::class, 'businessIndex']);
+        Route::get('/orders/{order}', [OrderController::class, 'businessShow'])->whereNumber('order');
+        Route::post('/orders/{order}/transition', [OrderController::class, 'businessTransition'])->whereNumber('order');
+        Route::get('/reservations', [ReservationController::class, 'businessIndex']);
+        Route::get('/reservations/{reservation}', [ReservationController::class, 'businessShow'])->whereNumber('reservation');
+        Route::post('/reservations/{reservation}/transition', [ReservationController::class, 'businessTransition'])->whereNumber('reservation');
     });
 
     Route::get('/groups/mine', [CommunityGroupController::class, 'mine']);
