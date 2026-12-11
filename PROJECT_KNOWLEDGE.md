@@ -199,6 +199,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
   - `OtpAuthService`: email OTP, 6 digits, 10-minute lifetime, 5 attempts, sent via Resend.
   - `FirebasePhoneAuthService`: verifies the ID token through identitytoolkit `accounts:lookup`.
   - `ReviewLoginService`, `AccountLinkService`, `DeviceTokenService` (Sanctum token `device:<uuid>`), `AccountDeletionService`.
+- **Calls (Phase 1B, not built).** Spike result and design: `docs/design/calls.md` (LiveKit on LiveKit Cloud, the token and webhook contract for 1B-02, ringing plan, end-to-end encryption status per platform). Throwaway proof code is in `spikes/calls/`; nothing in the app or API imports it, and the app has no call dependency yet.
 - **Device tokens (1A-17, 1A-18).** Design: `docs/design/auth-tokens.md` (read it before touching auth).
   - Opt-in by header: only clients that send `X-Gocha-Token-Rotation: 1` (new native builds) get expiring tokens. Shipped builds and web keep tokens with no expiry, never hinted or rotated.
   - Sliding expiry: a rotation-era token dies after **180 days without use** (`auth.device_tokens.idle_days`); each use moves `expires_at` forward (written at most daily). `config/sanctum.php` `expiration` stays null on purpose.
