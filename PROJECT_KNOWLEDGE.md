@@ -334,6 +334,7 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
   - `QUEUE_CONNECTION=sync`, so there is no queue worker.
   - The scheduler needs the cron line.
   - Uploads go to the `public` disk and need `storage:link` and a correct `APP_URL`.
+  - Every image upload is validated with `App\Rules\SniffedUpload::image()` (explicit `mimes` plus a file-signature check), never the bare `image` rule, which accepts SVG. The only SVGs on the public disk are the server-generated default avatars (`CharacterAvatarService`, built from a hash only). The nginx template serves `/storage/` with a sandbox CSP and downloads `.svg`/`.html` (`docs/ops/security-hotfix-svg.md`).
 - **Secrets** live only in Infisical (project `gocha`, env `prod`). Names: `OPENAI_API_KEY`, `GOOGLE_PLACES_API_KEY`, `FIREBASE_WEB_API_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_AUTH_DOMAIN`, `FIREBASE_APP_ID`, `GOCHA_REVIEW_LOGIN_EMAIL`, `GOCHA_REVIEW_LOGIN_PASSWORD`, `GOCHA_REVIEW_LOGIN_NAME`, `RESEND_*`, `CONTABO_PRIVATE_SSH_KEY`, `GOCHA_ANDROID_KEYSTORE*`, `GOCHA_PLAY_SERVICE_ACCOUNT_JSON`. Never commit secrets. The gitignored `info.txt` holds keystore credentials: never copy from it.
 - **Post-deploy smoke checks** (README "Smoke checks"; required before reporting done):
   - `/api/health` returns 200 with `status: ok`.
@@ -370,6 +371,7 @@ There is no separate admin website. `screens/settings/AdminReviewScreen.tsx` (Se
 ## 7. Known risks and tech debt
 - **Security:**
   - Verification ID documents and chat images are on the **public** disk, with URLs returned to clients.
+  - Stored XSS through uploaded SVG: fixed in code by `SniffedUpload::image()` on every upload path (`SvgUploadRefusedTest`). Live until the API is deployed; the nginx `/storage/` block and the `find` commands for files already stored are in `docs/ops/security-hotfix-svg.md` (not applied on the server yet).
   - Sanctum tokens never expire.
   - Native tokens are stored in plain AsyncStorage.
   - `/auth/switch` and GET `/auth/clear-session` need no login.

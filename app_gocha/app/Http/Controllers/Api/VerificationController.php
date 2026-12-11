@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\BusinessListing;
 use App\Models\VerificationSubmission;
+use App\Rules\SniffedUpload;
 use App\Services\Verification\VerificationService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -34,7 +35,7 @@ class VerificationController extends Controller
     public function submitUserIdentity(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'document' => ['required', 'file', 'image', 'max:5120'],
+            'document' => SniffedUpload::image(5120),
         ]);
 
         $path = $validated['document']->store('verification/user', 'public');
@@ -56,7 +57,7 @@ class VerificationController extends Controller
         }
 
         $validated = $request->validate([
-            'document' => ['required', 'file', 'image', 'max:5120'],
+            'document' => SniffedUpload::image(5120),
         ]);
 
         $path = $validated['document']->store('verification/business', 'public');
