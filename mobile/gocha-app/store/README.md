@@ -30,6 +30,7 @@ store/
     graphics/               # 1024 App Store icon
     screenshots/iphone-6.7/ # 1290x2796 screenshots
   privacy/                  # App Privacy + Data safety answer sheets (update when push, phone sign-in or calls ship)
+  calls-declarations.md     # Calls: background modes, Play foreground service + full-screen intent, review notes, export compliance
 fastlane/                   # Optional upload automation
 scripts/
   generate-store-assets.sh  # Regenerate icons + store graphics from Logo.jpeg

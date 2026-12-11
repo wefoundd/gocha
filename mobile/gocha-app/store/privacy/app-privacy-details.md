@@ -98,13 +98,80 @@ NitroModules, @react-native-documents/picker, react-native-screens,
 react-native-gesture-handler, react-native-safe-area-context) were checked and do
 not call any required-reason API.
 
+## Calls (Phase 1B): answers for the release that turns calls on
+
+Calls are in the `phase/1b` code behind `calls.enabled` (off in production). Use
+this section in the same release that switches calls on for store users. Checked
+against `app_gocha/` (`calls` and `call_participants` tables, the call-log
+message) and the call client in `src/calls/` on 2026-12-11.
+
+**What happens to data in a call**
+
+- **Live audio and video:** sent in real time from the device to the call
+  service and on to the other participants. Gocha does **not record or store**
+  call audio or video, and the call service is not asked to record (join tokens
+  never grant recording). Under Apple's definition ("collect" means access for
+  longer than needed to service the request in real time) live call media is
+  **not collected**. Audio Data and Photos or Videos stay declared anyway, for
+  voice messages and photos.
+- **Encryption:** media is encrypted in transit with DTLS-SRTP (WebRTC). It is
+  **not end-to-end encrypted yet**: the call service's media server can decrypt
+  it in order to forward it. End-to-end media encryption is task 1B-07 and is off.
+  Do not say "end-to-end encrypted calls" in the listing, review notes or privacy
+  policy until 1B-07 ships.
+- **Call records stored on our server** (kept until the account is deleted; no
+  automatic pruning today):
+  - `calls`: conversation, who started it, voice or video, state and end reason
+    (ended, declined, missed, cancelled, busy…), started, answered and ended times.
+  - `call_participants`: each participant's state and reason, joined and left
+    times, the call service's session id, and `accepted_device`, the app's
+    random install id (`X-Gocha-Device-Id`) of the device that answered, used to
+    tell "answered on another device".
+  - A chat message of type `call` per finished call, with kind, outcome and
+    duration ("Voice call · 2:14", "Missed video call"), visible to the
+    participants like any message.
+- **Call service (processor): LiveKit Cloud. Pending the owner's account
+  decision; not live until the LiveKit project and keys exist.** It receives the
+  live media, the participant identity `u:{userId}` (no name, no metadata), the
+  room name `call-{uuid}` and the device's IP address for the connection. It
+  sends us webhooks (participant joined or left, room finished). Its own
+  retention of connection logs must be checked in the LiveKit DPA before launch.
+- **Camera and microphone:** asked the first time a call needs them (camera
+  only for video calls). Microphone refused: the call goes on muted.
+- **Account deletion:** deletes the user's participant rows, the calls they
+  started and the call-log messages of those calls. A call they received stays
+  in the caller's chat history with the other person's account.
+
+**Changes in App Store Connect**
+
+| Data type | Change | Purpose, linked, tracking |
+|---|---|---|
+| Identifiers → **Device ID** | **Add** (the random install id stored in `call_participants.accepted_device`; push will store it too) | App Functionality, linked, no tracking |
+| Usage Data → Product Interaction | Already declared; now also covers call records (who called whom, when, how long, outcome) | unchanged |
+| User Content → Emails or Text Messages | Already declared; the call-log rows are chat messages | unchanged |
+| User Content → Audio Data, Photos or Videos | Already declared (voice messages, photos). Live call media is not collected | unchanged |
+| Identifiers → User ID | Already declared; also sent to LiveKit as `u:{id}` | unchanged |
+
+**Changes in `PrivacyInfo.xcprivacy`:** add `NSPrivacyCollectedDataTypeDeviceID`
+(linked, App Functionality, not tracking), unless push already added it. Check
+the LiveKit and WebRTC pods' own manifests and any required-reason APIs they use
+after `pod install`.
+
+**Changes in Info.plist:** none for this form. Background modes `voip` and
+`audio` come with 1B-03 (see `store/calls-declarations.md`). Export compliance
+changes because WebRTC brings its own encryption (same file, section 3.4).
+
+**Third parties:** LiveKit (call media, pending), as a third-party partner whose
+SDK is in the app and which processes data for us only. Name it in the privacy
+policy.
+
 ## Answers that change when later features ship
 
 | When this ships | Change in App Store Connect | Change in `PrivacyInfo.xcprivacy` |
 |---|---|---|
 | **Push notifications (1A-08, 1A-10):** the app registers an APNs device token with our API | Add **Identifiers → Device ID**: App Functionality, linked, no tracking. Push content goes through Apple (APNs) and Google (FCM) as service providers; hidden or locked chats send no sender or text. | Add `NSPrivacyCollectedDataTypeDeviceID` (linked, App Functionality). Check the Firebase Messaging pod's own manifest and do not repeat its entries. Push needs `UIBackgroundModes` `remote-notification` in Info.plist at that point. |
 | **Native phone sign-in (1A-21):** Firebase Auth on iOS | Add **Contact Info → Phone Number**: App Functionality, linked. Firebase acts as our service provider. | Add `NSPrivacyCollectedDataTypePhoneNumber`. Firebase Auth brings its own manifest. |
-| **Calls (Phase 1B)** | Live call audio and video are not stored, so they are not collected. Call history (who called whom, when, how long) is **Other User Content** or **Product Interaction**, App Functionality. | Same as the form. In Info.plist, widen the camera and microphone strings to cover calls, and VoIP push adds `voip` to `UIBackgroundModes`. |
+| **Calls (Phase 1B)** | See the "Calls" section above: add Device ID; live media is not collected; call records fall under Product Interaction and messages. | Add Device ID. Camera and microphone strings already cover calls (1B-05). 1B-03 adds `voip` and `audio` to `UIBackgroundModes`. |
 | **AI transcription (2-08) and Phase 4 AI** | If voice audio is sent to an AI provider, Audio Data is already declared; update the privacy policy to name the provider. If AI output is used to tailor what a user sees, add the **Product Personalization** purpose to the affected types. | Same purpose change. |
 | **Any analytics or crash SDK** | Add Diagnostics (and Usage Data if it records taps). | Check the SDK's manifest; add only what it does not declare. |
 | **Payments (Phase 3)** | Add Purchases / Financial Info as the payment flow requires. | Same. |
@@ -122,6 +189,8 @@ not call any required-reason API.
   "User-Generated Content / Messaging and Chat" = **Yes**. The app has report,
   block, a word filter and account deletion. Expect 12+ or 17+ depending on the
   other answers.
-- **Export compliance:** standard HTTPS only. `ITSAppUsesNonExemptEncryption` is
-  `false` in Info.plist.
+- **Export compliance:** the Phase 1A build uses standard HTTPS only and
+  `ITSAppUsesNonExemptEncryption` is `false` in Info.plist. Builds from
+  `phase/1b` link WebRTC (its own DTLS-SRTP crypto), so this answer must be
+  re-decided before the next upload: see `store/calls-declarations.md` section 3.4.
 - **Content rights:** the app contains no third-party content you do not own.
