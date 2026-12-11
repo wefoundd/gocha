@@ -124,28 +124,35 @@ Route::post('/auth/switch', [AuthOtpController::class, 'switchSession'])
 Route::match(['get', 'post'], '/auth/clear-session', [AuthOtpController::class, 'clearSession']);
 Route::post('/auth/logout', [AuthOtpController::class, 'logout']);
 
-// Calls (1B-02, docs/design/calls-backend.md). All of them sit behind the kill
-// switch. These routes have their own limits instead of the shared `api` one, so
-// chat traffic cannot stop someone answering or hanging up.
-Route::middleware('calls.enabled')
-    ->withoutMiddleware([ThrottleRequests::class.':api'])
-    ->group(function () {
-        // No session: the provider's signature over the body is the credential.
-        Route::post('/calls/webhook/{provider}', [CallWebhookController::class, 'handle'])
-            ->middleware('throttle:calls-webhook');
+// Calls (1B-02, docs/design/calls-backend.md). These routes have their own limits
+// instead of the shared `api` one, so chat traffic cannot stop someone answering
+// or hanging up. All but leave and the webhook sit behind the kill switch: those
+// two stay open so a call that is live when calls are switched off can still end.
+Route::withoutMiddleware([ThrottleRequests::class.':api'])->group(function () {
+    // No session: the provider's signature over the body is the credential.
+    Route::post('/calls/webhook/{provider}', [CallWebhookController::class, 'handle'])
+        ->middleware('throttle:calls-webhook');
 
-        Route::middleware(['auth:sanctum', 'throttle:calls-signal'])->group(function () {
-            Route::post('/conversations/{conversation}/calls', [CallController::class, 'start'])
-                ->middleware('throttle:calls-start');
+    Route::post('/calls/{call}/leave', [CallController::class, 'leave'])
+        ->middleware(['auth:sanctum', 'throttle:calls-signal']);
+
+    Route::middleware(['calls.enabled', 'auth:sanctum'])->group(function () {
+        Route::middleware('throttle:calls-read')->group(function () {
             Route::get('/conversations/{conversation}/calls/active', [CallController::class, 'active']);
             Route::get('/calls', [CallController::class, 'index']);
             Route::get('/calls/{call}', [CallController::class, 'show']);
+        });
+
+        Route::middleware('throttle:calls-signal')->group(function () {
+            Route::post('/conversations/{conversation}/calls', [CallController::class, 'start'])
+                ->middleware('throttle:calls-start');
             Route::post('/calls/{call}/accept', [CallController::class, 'accept']);
+            Route::post('/calls/{call}/token', [CallController::class, 'token']);
             Route::post('/calls/{call}/decline', [CallController::class, 'decline']);
             Route::post('/calls/{call}/cancel', [CallController::class, 'cancel']);
-            Route::post('/calls/{call}/leave', [CallController::class, 'leave']);
         });
     });
+});
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/accounts/linked', [AccountLinkController::class, 'index']);

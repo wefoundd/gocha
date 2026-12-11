@@ -96,6 +96,18 @@ class CallController extends Controller
         ]);
     }
 
+    /** POST /api/calls/{call}/token: a new join token after a dropped connection. */
+    public function token(Request $request, Call $call): JsonResponse
+    {
+        $user = $request->user();
+        $call = $this->calls->rejoin($call, $user, $this->device($request));
+
+        return response()->json([
+            'call' => $this->payloads->make($call, $user),
+            'join' => $this->calls->joinToken($call, $user)->toPayload(),
+        ]);
+    }
+
     /** GET /api/calls/{call} */
     public function show(Request $request, Call $call): JsonResponse
     {

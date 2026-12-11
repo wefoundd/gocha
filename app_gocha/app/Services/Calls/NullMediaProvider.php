@@ -26,6 +26,12 @@ class NullMediaProvider implements CallMediaProvider
         return new CallJoinToken(self::NAME, null, $room, $identity, null, now()->addSeconds($ttlSeconds), $canPublish);
     }
 
+    public function createRoom(string $room, int $maxParticipants, int $emptyTimeoutSeconds): void {}
+
+    public function deleteRoom(string $room): void {}
+
+    public function removeParticipant(string $room, string $identity): void {}
+
     public function parseWebhook(string $body, ?string $authorization): CallWebhookEvent
     {
         throw new InvalidCallWebhook('no call provider is configured');

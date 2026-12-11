@@ -19,6 +19,7 @@ final class CallWebhookEvent
     /**
      * @param  string|null  $identity  the participant, for participant events
      * @param  Carbon|null  $occurredAt  when the provider says it happened
+     * @param  string|null  $participantSid  the provider's id of this one visit to the room
      */
     public function __construct(
         public readonly string $type,
@@ -26,5 +27,6 @@ final class CallWebhookEvent
         public readonly ?string $identity = null,
         public readonly ?Carbon $occurredAt = null,
         public readonly ?string $id = null,
+        public readonly ?string $participantSid = null,
     ) {}
 }

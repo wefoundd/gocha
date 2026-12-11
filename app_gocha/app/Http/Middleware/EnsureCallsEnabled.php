@@ -10,8 +10,10 @@ use Symfony\Component\HttpFoundation\Response;
 
 /**
  * The calls kill switch (GOCHA_CALLS_ENABLED). While it is off every call
- * endpoint, the provider webhook included, answers 404 CALLS_DISABLED and
- * no controller runs.
+ * endpoint it guards answers 404 CALLS_DISABLED and no controller runs.
+ * Leave and the provider webhook are not guarded (routes/api.php), so a call
+ * that is live when calls are switched off can always end; the sweep closes
+ * the rest.
  */
 class EnsureCallsEnabled
 {

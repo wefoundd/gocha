@@ -64,8 +64,7 @@ class CallTest extends TestCase
             ['POST', "/api/calls/{$callId}/accept"],
             ['POST', "/api/calls/{$callId}/decline"],
             ['POST', "/api/calls/{$callId}/cancel"],
-            ['POST', "/api/calls/{$callId}/leave"],
-            ['POST', '/api/calls/webhook/livekit'],
+            ['POST', "/api/calls/{$callId}/token"],
         ];
 
         foreach ($endpoints as [$method, $uri]) {
@@ -79,7 +78,81 @@ class CallTest extends TestCase
         $this->assertSame(1, Call::query()->count());
 
         $this->getJson('/api/meta')->assertJsonPath('calls.enabled', false);
-        $this->artisan('gocha:calls-sweep')->expectsOutput('calls_disabled')->assertSuccessful();
+
+        // The sweep does not leave it live: nobody may stay stuck "in a call".
+        $this->artisan('gocha:calls-sweep')->expectsOutput('calls_disabled calls_closed=1')->assertSuccessful();
+        $call = Call::query()->findOrFail($callId);
+        $this->assertSame(['cancelled', 'disabled'], [$call->state, $call->end_reason]);
+        $this->assertSame(0, CallParticipant::query()->whereNotNull('active_user_id')->count());
+        $this->artisan('gocha:calls-sweep')->expectsOutput('calls_disabled calls_closed=0');
+    }
+
+    public function test_a_live_call_can_still_end_while_calls_are_off(): void
+    {
+        [$alice, $bob, $conversationId] = $this->directChat();
+        $callId = (int) $this->startCall($alice, $conversationId)->json('call.id');
+        $this->callAction($bob, $callId, 'accept', 'device-bob-phone')->assertOk();
+
+        config(['gocha.calls.enabled' => false]);
+
+        $this->callAction($bob, $callId, 'leave')
+            ->assertOk()
+            ->assertJsonPath('call.state', 'ended')
+            ->assertJsonPath('call.endReason', 'hangup');
+        $this->assertSame(0, CallParticipant::query()->whereNotNull('active_user_id')->count());
+        $this->assertContains('DeleteRoom', $this->roomServiceCalls());
+    }
+
+    public function test_with_no_media_provider_an_answered_call_is_closed_after_four_hours(): void
+    {
+        $this->enableCalls('null');
+        [$alice, $bob, $conversationId] = $this->directChat();
+        $callId = (int) $this->startCall($alice, $conversationId)->json('call.id');
+        $this->callAction($bob, $callId, 'accept', 'device-bob-phone')->assertOk();
+
+        $this->travel(239)->minutes();
+        $this->artisan('gocha:calls-sweep')->expectsOutput('calls_ring_expired=0 calls_stale_closed=0 calls_dropped_left=0');
+        $this->travel(1)->minutes();
+        $this->artisan('gocha:calls-sweep')->expectsOutput('calls_ring_expired=0 calls_stale_closed=1 calls_dropped_left=0');
+
+        $this->assertSame(['ended', 'stale'], [$this->callState($callId), Call::query()->whereKey($callId)->value('end_reason')]);
+    }
+
+    public function test_a_block_ends_a_live_one_to_one_call_and_its_room(): void
+    {
+        [$alice, $bob, $conversationId] = $this->directChat();
+        $callId = (int) $this->startCall($alice, $conversationId)->json('call.id');
+        $this->callAction($bob, $callId, 'accept', 'device-bob-phone')->assertOk();
+
+        $this->asUser($bob)->postJson('/api/blocks', ['userId' => $alice->id])->assertOk();
+
+        $call = Call::query()->findOrFail($callId);
+        $this->assertSame(['ended', 'blocked'], [$call->state, $call->end_reason]);
+        $this->assertSame(0, CallParticipant::query()->whereNotNull('active_user_id')->count());
+        $this->assertContains('DeleteRoom', $this->roomServiceCalls());
+    }
+
+    public function test_only_the_answering_device_of_someone_in_the_call_gets_a_new_token(): void
+    {
+        [$alice, $bob, $conversationId] = $this->directChat();
+        $mallory = User::factory()->create();
+        $callId = (int) $this->startCall($alice, $conversationId)->json('call.id');
+
+        // Rung but not answered yet: no token.
+        $this->callAction($bob, $callId, 'token', 'device-bob-phone')->assertStatus(409)->assertJsonPath('code', 'CALL_NOT_JOINED');
+        $this->callAction($bob, $callId, 'accept', 'device-bob-phone')->assertOk();
+
+        $this->callAction($mallory, $callId, 'token')->assertForbidden()->assertJsonMissingPath('join');
+        $this->callAction($bob, $callId, 'token', 'device-bob-tablet')
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'CALL_ANSWERED_ELSEWHERE')
+            ->assertJsonMissingPath('join');
+
+        $fresh = $this->callAction($bob, $callId, 'token', 'device-bob-phone')->assertOk();
+        $this->assertSame((string) $bob->id, $this->decodeJoinToken($fresh->json('join.token'))->sub);
+
+        $this->callAction($alice, $callId, 'leave', 'device-caller-01')->assertOk();
+        $this->callAction($bob, $callId, 'token', 'device-bob-phone')->assertStatus(409)->assertJsonPath('code', 'CALL_ENDED');
     }
 
     public function test_starting_a_call_rings_the_callee_and_only_events_without_secrets_go_out(): void
@@ -155,14 +228,18 @@ class CallTest extends TestCase
         $this->assertTrue($callerClaims->video->roomJoin);
         $this->assertTrue($callerClaims->video->canPublish);
         $this->assertTrue($callerClaims->video->canSubscribe);
+        $this->assertSame(['microphone', 'camera'], $callerClaims->video->canPublishSources);
         // Nothing that would let the holder manage rooms or other people.
         $this->assertSame(
-            ['canPublish', 'canPublishData', 'canSubscribe', 'room', 'roomJoin'],
+            ['canPublish', 'canPublishData', 'canPublishSources', 'canSubscribe', 'room', 'roomJoin'],
             collect((array) $callerClaims->video)->keys()->sort()->values()->all(),
         );
-        // Ten minutes to join, no longer.
-        $this->assertSame(now()->addSeconds(600)->getTimestamp(), $callerClaims->exp);
-        $this->assertSame(now()->addSeconds(600)->toIso8601String(), $started->json('join.expiresAt'));
+        // A minute to join, no longer; a dropped client asks for a new one.
+        $this->assertSame(now()->addSeconds(60)->getTimestamp(), $callerClaims->exp);
+        $this->assertSame(now()->addSeconds(60)->toIso8601String(), $started->json('join.expiresAt'));
+        $this->assertNull($started->json('join.e2ee'));
+        // The room was opened with our cap before the token was handed out.
+        $this->assertSame(['CreateRoom'], $this->roomServiceCalls());
 
         $accepted = $this->callAction($bob, $call->id, 'accept', 'device-bob-0001')->assertOk();
         $calleeClaims = $this->decodeJoinToken($accepted->json('join.token'));
@@ -310,7 +387,7 @@ class CallTest extends TestCase
 
         $this->travel(1)->seconds();
         $this->artisan('gocha:calls-sweep')
-            ->expectsOutput('calls_ring_expired=1 calls_stale_closed=0')
+            ->expectsOutput('calls_ring_expired=1 calls_stale_closed=0 calls_dropped_left=0')
             ->assertSuccessful();
 
         $call = Call::query()->findOrFail($callId);
@@ -326,7 +403,7 @@ class CallTest extends TestCase
             ->assertJsonPath('code', 'CALL_ENDED')
             ->assertJsonPath('state', 'missed');
         (new ExpireCallRing($callId))->handle(app(CallService::class));
-        $this->artisan('gocha:calls-sweep')->expectsOutput('calls_ring_expired=0 calls_stale_closed=0');
+        $this->artisan('gocha:calls-sweep')->expectsOutput('calls_ring_expired=0 calls_stale_closed=0 calls_dropped_left=0');
 
         $this->assertCount(1, $this->sentCallEvents(CallMissed::class));
         $this->assertSame(1, Message::query()->where('type', 'call')->count());
@@ -343,7 +420,7 @@ class CallTest extends TestCase
 
         $this->travel(10)->seconds();
         (new ExpireCallRing($callId))->handle(app(CallService::class));
-        $this->artisan('gocha:calls-sweep')->expectsOutput('calls_ring_expired=0 calls_stale_closed=0');
+        $this->artisan('gocha:calls-sweep')->expectsOutput('calls_ring_expired=0 calls_stale_closed=0 calls_dropped_left=0');
 
         $this->assertSame('active', $this->callState($callId));
         $this->assertSame('accepted', $this->participantOf($callId, $bob)->state);
@@ -421,7 +498,13 @@ class CallTest extends TestCase
         $this->assertSame('active', $this->callState($firstCallId));
 
         // Someone who is in a call cannot start or answer another one.
-        $this->startCall($carol, $aliceAndCarol)->assertStatus(409)->assertJsonPath('code', 'ALREADY_IN_CALL');
+        // The refusal names the call she is in, so the app can take her back to it.
+        $this->startCall($carol, $aliceAndCarol)
+            ->assertStatus(409)
+            ->assertJsonPath('code', 'ALREADY_IN_CALL')
+            ->assertJsonPath('callId', $firstCallId)
+            ->assertJsonPath('conversationId', $bobAndCarol)
+            ->assertJsonPath('state', 'active');
         $ringingCallId = (int) $this->startCall($alice, $aliceAndCarol)->json('call.id');
         $this->assertSame('missed', $this->callState($ringingCallId));
     }
@@ -552,7 +635,7 @@ class CallTest extends TestCase
         $this->fakeCallEvents();
 
         $this->travel(45)->seconds();
-        $this->artisan('gocha:calls-sweep')->expectsOutput('calls_ring_expired=1 calls_stale_closed=0');
+        $this->artisan('gocha:calls-sweep')->expectsOutput('calls_ring_expired=1 calls_stale_closed=0 calls_dropped_left=0');
 
         $this->assertSame('active', $this->callState($callId));
         $carolRow = $this->participantOf($callId, $carol);
@@ -570,9 +653,9 @@ class CallTest extends TestCase
         $this->callAction($bob, $callId, 'accept', 'device-bob-phone')->assertOk();
 
         $this->travel(719)->minutes();
-        $this->artisan('gocha:calls-sweep')->expectsOutput('calls_ring_expired=0 calls_stale_closed=0');
+        $this->artisan('gocha:calls-sweep')->expectsOutput('calls_ring_expired=0 calls_stale_closed=0 calls_dropped_left=0');
         $this->travel(1)->minutes();
-        $this->artisan('gocha:calls-sweep')->expectsOutput('calls_ring_expired=0 calls_stale_closed=1');
+        $this->artisan('gocha:calls-sweep')->expectsOutput('calls_ring_expired=0 calls_stale_closed=1 calls_dropped_left=0');
 
         $call = Call::query()->findOrFail($callId);
         $this->assertSame(['ended', 'stale'], [$call->state, $call->end_reason]);

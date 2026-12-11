@@ -29,6 +29,19 @@ interface CallMediaProvider
     ): CallJoinToken;
 
     /**
+     * Open the room before the first token, with our size cap and a short
+     * empty timeout. Never throws: without it the first join opens the room
+     * with the provider's defaults.
+     */
+    public function createRoom(string $room, int $maxParticipants, int $emptyTimeoutSeconds): void;
+
+    /** Close the room and disconnect everyone in it. Never throws. */
+    public function deleteRoom(string $room): void;
+
+    /** Disconnect one participant from a room. Never throws. */
+    public function removeParticipant(string $room, string $identity): void;
+
+    /**
      * Check that a webhook really comes from the provider and read it.
      *
      * @param  string  $body  the raw request body, byte for byte

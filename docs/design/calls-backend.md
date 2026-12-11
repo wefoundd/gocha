@@ -22,7 +22,7 @@ Tests: `tests/Feature/CallTest.php`, `tests/Feature/CallWebhookTest.php`.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `GOCHA_CALLS_ENABLED` | `false` | Kill switch. Off: every call endpoint, the webhook included, answers `404 CALLS_DISABLED`; the sweep does nothing. |
+| `GOCHA_CALLS_ENABLED` | `false` | Kill switch. Off: every call endpoint answers `404 CALLS_DISABLED` except `POST /calls/{id}/leave` and the webhook, which stay open so a live call can always end. The sweep (and any `ExpireCallRing` or `EndDroppedParticipant` job that runs) closes every live call with end reason `disabled`, so nobody stays blocked by `ALREADY_IN_CALL`. |
 | `GOCHA_CALLS_PROVIDER` | `null` | `livekit` or `null`. `null`: signalling works, the join object has no token and no URL, every webhook is refused. |
 | `LIVEKIT_URL` | empty | `wss://…`, returned to the app with each join token. |
 | `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET` | empty | Infisical only. The secret must be 32 characters or longer (HS256 needs a 256-bit key). A LiveKit dev server started with `--dev` uses the 6-character secret `secret` and is refused; start it with your own key. |
@@ -30,9 +30,12 @@ Tests: `tests/Feature/CallTest.php`, `tests/Feature/CallWebhookTest.php`.
 A provider that is named but not fully configured falls back to `null` and logs
 `gocha.calls.livekit_refused`.
 
-Fixed values in `config/gocha.php` (`calls`): ring timeout 45 s, join token 600 s, a call still open after
-12 h is closed, at most 32 members in a group that is called (placeholder until the 1B-10 load test),
-10 call starts and 120 call requests a minute per user, 600 webhooks a minute per address.
+Fixed values in `config/gocha.php` (`calls`): ring timeout 45 s, join token 60 s, reconnect grace 15 s,
+a call still open after 12 h is closed (4 h with the `null` provider, see section 8), at most 32 in a
+group call that starts: the caller plus the members who are actually rung (hidden and busy members do not
+count; placeholder until the 1B-10 load test), 10 call starts, 120 call actions and 120 call reads a
+minute per user, 6000 webhooks a minute per address (the signature is the real gate; a low limit would
+drop events that end calls).
 
 `GET /api/meta` gains `calls: {enabled}` so the apps can hide the call buttons.
 
@@ -44,7 +47,9 @@ After changing any of these: `php artisan config:cache` and `php artisan queue:r
 `room_name`, `active_conversation_id`, `started_at`, `answered_at`, `ended_at`.
 
 `call_participants`: `call_id`, `user_id`, `state`, `reason`, `active_user_id`, `accepted_device`,
-`joined_at`, `left_at`. Unique on `(call_id, user_id)`.
+`joined_at`, `left_at`, `provider_session_id` (the provider's id of the user's current visit to the room,
+LiveKit `participant.sid`; hidden), `provider_left_at` (when the provider said that visit left; cleared by
+a new join). Unique on `(call_id, user_id)`.
 
 Two rules are enforced by the database, not only by code. MariaDB has no partial unique index, so each
 rule is a nullable column with a unique index (any number of NULLs is allowed):
@@ -77,15 +82,23 @@ member who was added to the group after the call started.
 | leave | someone in the call | Participant `left`. 1:1: call `ended`. Group: `ended` when the last one leaves. The caller leaving while it still rings is a cancel. |
 | ring timeout (45 s) | job or sweep | Call still ringing: `missed` (`timeout`). Group call already answered: the members still ringing become `missed`, the call goes on, and they can still join. |
 | busy | at start | A callee who is in another call is recorded `missed` (`busy`) and not rung. If nobody can be rung the call is created already `missed` (`busy`): `201`, `join: null`. |
-| room closed | webhook `room_finished` | `active → ended`, `ringing → cancelled`, reason `room_finished`. |
-| stale | sweep | A call live for more than 12 h is closed (`stale`). |
+| room closed | webhook `room_finished` | `active → ended`, `ringing → cancelled`, reason `room_finished`. Intended while ringing too: the room only closes when the caller's connection was gone longer than its empty or departure timeout, so nobody is left to answer to. |
+| dropped | webhook `participant_left` / `participant_connection_aborted`, then the grace | The same as that user calling leave, once 15 s pass without a new join (section 7). |
+| stale | sweep | A call live for more than 12 h (4 h with the `null` provider) is closed (`stale`). |
+| switched off | sweep or job, while `GOCHA_CALLS_ENABLED=false` | Every live call: `active → ended`, `ringing → cancelled`, reason `disabled`. |
+| blocked | `POST /api/blocks` | A live 1:1 call between the two: `active → ended`, `ringing → cancelled`, reason `blocked`. |
 
 When a call reaches a final state: everyone still ringing becomes `missed`, everyone in the call becomes
 `left`, both "live" columns are cleared, and the call-log message (section 9) is written, all in the same
 transaction.
 
-Blocks. 1:1: a block in either direction refuses the start and the accept with `403 USER_BLOCKED`
-(checked again at accept, so a block made while it rings holds). Group: members with a block between them
+When a call reaches a final state for any reason except `room_finished`, the room is deleted at the
+provider after commit, which disconnects everyone still in the media (a failure is logged and never
+blocks the end).
+
+Blocks. 1:1: a block in either direction refuses the start, the accept and a new token with
+`403 USER_BLOCKED`. A block made while a 1:1 call is live ends it: `SafetyController::block` calls
+`CallService::endForBlock` once, inside a `try` that reports and never fails the block. Group: members with a block between them
 and the caller are not rung, get no events and are not listed to others; they are still group members and
 can join an ongoing call.
 
@@ -129,6 +142,7 @@ anything; everyone else gets 403.
 | `POST /api/calls/{id}/decline` | `{call}` |
 | `POST /api/calls/{id}/cancel` | `{call}` |
 | `POST /api/calls/{id}/leave` | `{call}` |
+| `POST /api/calls/{id}/token` | `{call, join}`: a fresh join token after a dropped connection |
 | `GET /api/calls/{id}` | `{call}` |
 | `GET /api/calls?limit&cursor` | `{calls, paging: {limit, hasMore, nextCursor}}`, newest first |
 | `GET /api/conversations/{id}/calls/active` | `{call}` or `{call: null}` |
@@ -136,8 +150,20 @@ anything; everyone else gets 403.
 `call`: `id, conversationId, kind, state, endReason, initiatorUserId, isOutgoing, startedAt, answeredAt,
 endedAt, durationSec, myState, participants[{userId, name, state, reason, joinedAt, leftAt}]`.
 
-`join`: `provider, url, room, identity, token, canPublish, expiresAt`. Only the start and accept
-responses carry it, and only for the user who is then in the call. The identity is the user id.
+`join`: `provider, url, room, identity, token, canPublish, expiresAt, e2ee`. Only the start, accept and
+token responses carry it, and only for the user who is then in the call. The identity is the user id.
+`e2ee` is always `null` until 1B-07 adds `{key, keyIndex}`.
+
+`POST /calls/{id}/token` is for reconnecting: the same rules as accept (still a member, no block in a 1:1
+chat, the call ringing or active), and only for an `accepted` participant from the device that answered
+(`409 CALL_ANSWERED_ELSEWHERE` from another one, `409 CALL_NOT_JOINED` before answering,
+`409 CALL_ENDED` after the end). The caller counts as accepted while it rings.
+
+Who sees what:
+- `GET /calls/{id}` and `GET /conversations/{id}/calls/active`: any current member of the conversation
+  (`allowsParticipant`), including members who were not rung. The participant list hides `invited` rows
+  from everyone but their own user, so a block is not revealed. The room name never appears.
+- `GET /calls`: only calls the user was rung for or took part in, in chats they are still listed in.
 
 Error codes (all with the usual error body, plus `callId`, `state`, `endReason` where they help):
 `CALLS_DISABLED` 404, `FORBIDDEN` 403, `USER_BLOCKED` 403, `CALL_NOT_SUPPORTED` 422,
@@ -145,13 +171,18 @@ Error codes (all with the usual error body, plus `callId`, `state`, `endReason` 
 `ALREADY_IN_CALL`, `CALL_ANSWERED_ELSEWHERE`, `CALL_ALREADY_ACCEPTED`, `CALL_ENDED`, `CALL_NOT_RINGING`,
 `CALL_NOT_JOINED`, `CALL_INVALID_ACTION`.
 
+`ALREADY_IN_CALL` carries the user's current live call, `{callId, conversationId, state}`, so the app can
+take them back to it or hang it up (empty only if that call is not committed yet).
+
 Repeating decline, cancel or leave is harmless (200 with the current call).
 
 History holds calls the user was rung for or took part in, in chats they are still a member of.
 
 Rate limits: the call routes are outside the shared 60-a-minute `api` limit, so a chat that polls cannot
-stop someone answering or hanging up. They have `calls-signal` (120 a minute per user) and, for start,
-`calls-start` (10 a minute per user).
+stop someone answering or hanging up. The three GET routes have `calls-read` (120 a minute per user); the
+POST actions (accept, decline, cancel, leave, token, start) have `calls-signal` (120 a minute per user)
+and start also `calls-start` (10 a minute per user). The webhook has `calls-webhook` (6000 a minute per
+address).
 
 ## 6. Events
 
@@ -180,29 +211,55 @@ one per participant.
 ## 7. Provider and webhook
 
 `CallMediaProvider`: `name()`, `mintJoinToken(room, identity, displayName, ttlSeconds, canPublish)`,
-`parseWebhook(body, authorization)`. `LiveKitMediaProvider` and `NullMediaProvider` implement it;
+`createRoom(room, maxParticipants, emptyTimeoutSeconds)`, `deleteRoom(room)`,
+`removeParticipant(room, identity)`, `parseWebhook(body, authorization)`. The three room calls never
+throw; the null provider does nothing. `LiveKitMediaProvider` and `NullMediaProvider` implement it;
 `CallMediaProviderFactory` picks one. Swapping the provider means one new class.
 
 LiveKit needs no SDK on the server. Both directions are HS256 JWTs made with the API key and secret
 (`firebase/php-jwt`):
 
-- Join token: `iss` = API key, `sub` = user id, `name`, `exp` = now + 600 s, and a `video` grant with
-  `room`, `roomJoin`, `canPublish`, `canPublishData`, `canSubscribe`. No admin grants. The 600 s is the
-  time to join; it does not limit the call.
-- Rooms are not created by the server. LiveKit opens a room when the first participant joins.
+- Join token: `iss` = API key, `sub` = user id, `name`, `exp` = now + 60 s, and a `video` grant with
+  `room`, `roomJoin`, `canPublish`, `canPublishData`, `canPublishSources: ["microphone", "camera"]`,
+  `canSubscribe`. Never an admin grant. The 60 s is the time to join; LiveKit refreshes a connected
+  client itself. A client that drops asks `POST /calls/{id}/token`.
+- Rooms: `CallService::start` calls `createRoom` after commit and before the first token is returned,
+  with `max_participants` 2 for a 1:1 call and the group cap for a group, and `empty_timeout` = ring
+  timeout + 15 s. If it fails, the first join opens the room with LiveKit's defaults. A call that ends
+  calls `deleteRoom`.
+- Room calls use the RoomService Twirp API, `POST {LIVEKIT_URL with wss→https}/twirp/livekit.RoomService/
+  CreateRoom|DeleteRoom|RemoveParticipant`, with a 60 s admin token made on the server (`roomCreate`, or
+  `roomAdmin` for that one room) that never leaves it. Timeouts 2 s connect, 3 s total; a failure is
+  logged as `gocha.calls.livekit_api_failed` and changes nothing in our state.
 
-`POST /api/calls/webhook/{provider}` (no session; 404 for any name except the configured provider):
+`POST /api/calls/webhook/{provider}` (no session; 404 for any name except the configured provider; open
+while calls are switched off, so ending events still land):
 
 - LiveKit sends a JWT in `Authorization` whose `sha256` claim is the base64 SHA-256 of the body. The
   server checks the signature, expiry, `iss` = our API key and the body hash against the raw bytes.
   Anything else answers `401 WEBHOOK_SIGNATURE_INVALID` and changes nothing.
+- Each event `id` is handled once: after handling, the id is kept in the cache for 24 h and a repeat
+  answers `{ok: true, changed: false}` without touching anything.
 - `room_finished`: ends the call (section 4).
-- `participant_left`: the same as that user calling leave. Ignored while the call still rings (a dropped
-  caller connection must not cancel the call) and when it is older than the user's latest join.
-- `participant_joined`: confirmation only; the accept already recorded the join.
+- `participant_joined` for someone `accepted` in a live call: their `sid` becomes `provider_session_id`
+  and any pending drop (`provider_left_at`) is cleared. For any other identity (declined, left, never
+  rung, a stranger, or the call is over): the server calls `removeParticipant`, because their token
+  outlived their place.
+- `participant_left` and `participant_connection_aborted` (treated the same). A reconnect, and a second
+  device with the same identity, is a leave of the old `sid` and a join of a new one about 0.1 s later
+  (measured in the 1B-01 spike), so:
+  - ignored while the call still rings (a dropped caller connection must not cancel the call);
+  - once a join was seen, ignored unless its `sid` is the stored one;
+  - before any join was seen, ignored when it happened before the answer (a late leave from the
+    caller's ringing phase) or before the user's latest accept;
+  - otherwise `provider_left_at` is set and `EndDroppedParticipant` is queued 15 s later; the sweep is the
+    fallback. When it runs and there was no newer join, the user leaves the call as if they had called
+    leave (a 1:1 call ends, reason `hangup`).
 - Other events and unknown rooms: `200`, nothing changes.
-- Every branch checks the current state first, so a repeated or late webhook answers
-  `{ok: true, changed: false}`.
+- Every branch checks the current state first, so a late webhook answers `{ok: true, changed: false}`.
+- Webhooks are handled inline (a few short queries, plus at most one 3 s RoomService call for a removal).
+  Joins are applied in the order they arrive; a join of an old `sid` that arrives after the new one
+  would make the old one current (not handled; the event id dedupe covers repeats).
 
 In the LiveKit project, set the webhook URL to `https://app.gocha.ai/api/calls/webhook/livekit` with the
 same API key.
@@ -211,11 +268,19 @@ same API key.
 
 - When a call starts, `ExpireCallRing` is queued with a 45 s delay. It carries the call id only and
   decides from the database, so it is safe early, late or twice.
-- `gocha:calls-sweep` runs every minute from the scheduler: it ends rings that are past the timeout and
-  closes calls open for more than 12 h. It is the safety net for a lost job and the only timeout while
-  the queue is `sync` (there the job runs at once, finds the call not due and does nothing). With only
-  the sweep a ring can last up to about 105 s. Calls should not be switched on before the queue worker
-  runs (the same gate as Reverb and push).
+- `gocha:calls-sweep` runs every minute from the scheduler: it ends rings that are past the timeout,
+  ends dropped participants past the 15 s grace, and closes calls open for more than 12 h. It is the
+  safety net for a lost job and the only timeout while the queue is `sync` (there the job runs at once,
+  finds the call not due and does nothing). With only the sweep a ring can last up to about 105 s and a
+  drop about 75 s.
+- **Gate: calls must not be switched on before the queue worker runs** (the same gate as Reverb and
+  push). Without it the ring timeout and the reconnect grace depend on the minute sweep alone.
+- With the `null` provider there is no media and no webhook, so nothing ever says that someone left.
+  Rule: with that provider, a call live 4 h after it started is closed as `stale`
+  (`max_call_minutes_without_provider`). With LiveKit the limit stays 12 h, because `room_finished` and
+  `participant_left` end calls normally.
+- While calls are switched off the sweep only closes every live call (`disabled`), and both jobs close
+  their call the same way when they run.
 
 ## 9. Call log in the chat
 
@@ -247,8 +312,12 @@ after commit with the callees that are rung. Today it only writes the log line
 - **1B-05:** the client. Read `calls.enabled` from `/api/meta`; send `X-Gocha-Device-Id` on call requests;
   on `409 CALL_IN_PROGRESS` answer the given `callId`; call leave on hang-up (the webhook is only the
   backup).
-- **1B-06:** group size cap (config `max_group_participants`), `canPublish: false` tokens for listeners
-  if wanted.
+- **1B-06:** group size cap (config `max_group_participants`, today counted at start only: members who
+  join later are not counted), `canPublish: false` tokens for listeners if wanted.
+- **Removing someone from a group call** (a removal from the group, an admin kick, a block inside the
+  group): it must go through `CallService::leaveLocked` under the call lock, so the state, the live
+  column and the events stay right, and then call `removeParticipant` after commit, so their media
+  connection is cut. There is no such path yet.
 - **1B-07:** key exchange for end-to-end media encryption. Nothing here carries keys.
 - **Ops:** LiveKit project and keys in Infisical, webhook URL, scheduler and queue worker running.
 
@@ -258,9 +327,11 @@ after commit with the callees that are rung. Today it only writes the log line
 - LiveKit: a local `livekit-server` 1.14 accepted a minted join token (`/rtc/validate`) and refused one
   signed with another secret. The webhook signature format follows LiveKit's documented scheme and is
   tested only against tokens made in our tests, not a webhook sent by LiveKit.
-- Whether LiveKit sends `participant_left` when a client reconnects fully (network switch) or joins again
-  with the same identity. If it does, a 1:1 call would end on reconnect; then `participant_left` needs a
-  grace period before it hangs up. To be confirmed in 1B-01 / 1B-05 before calls are switched on.
+- Reconnects: the 1B-01 spike measured that LiveKit sends `participant_left` then `participant_joined`
+  with a new `sid`; the sid check and the 15 s grace are built on that. Not yet run end to end against
+  this server.
+- The RoomService calls (create, delete, remove) are tested against `Http::fake` only, not a LiveKit
+  server.
 - MariaDB: the migration, its rollback and the call tests were run on a local MariaDB 10.11, and the
   races in section 4 were run with real parallel processes there (150 rounds each, one winner every
   time). Not run on the production server or its exact version. CI runs SQLite only.

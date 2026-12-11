@@ -32,6 +32,8 @@ final class CallJoinToken
             'token' => $this->token,
             'canPublish' => $this->canPublish,
             'expiresAt' => $this->expiresAt->toIso8601String(),
+            // End-to-end media keys come with 1B-07.
+            'e2ee' => null,
         ];
     }
 }

@@ -33,7 +33,7 @@ class Kernel extends ConsoleKernel
             ->daily();
 
         // Ring timeouts the delayed job did not handle, and calls left open
-        // (docs/design/calls-backend.md). Does nothing while calls are off.
+        // (docs/design/calls-backend.md). While calls are off it closes every live call.
         $schedule->command('gocha:calls-sweep')
             ->everyMinute()
             ->withoutOverlapping(2);

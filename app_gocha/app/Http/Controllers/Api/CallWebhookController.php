@@ -8,6 +8,7 @@ use App\Services\Calls\CallService;
 use App\Services\Calls\InvalidCallWebhook;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -38,9 +39,19 @@ class CallWebhookController extends Controller
             ], 401);
         }
 
-        // A repeated or late webhook changes nothing and is still acknowledged,
+        // The provider may deliver one event more than once: each id is handled once
+        // a day. A repeated or late webhook changes nothing and is still acknowledged,
         // so the provider does not keep retrying it.
+        $seenKey = $event->id !== null ? 'gocha:calls:webhook:'.$media->name().':'.hash('sha256', $event->id) : null;
+        if ($seenKey !== null && Cache::has($seenKey)) {
+            return response()->json(['ok' => true, 'changed' => false]);
+        }
+
         $changed = $calls->handleWebhook($event);
+
+        if ($seenKey !== null) {
+            Cache::put($seenKey, true, now()->addDay());
+        }
 
         return response()->json(['ok' => true, 'changed' => $changed]);
     }

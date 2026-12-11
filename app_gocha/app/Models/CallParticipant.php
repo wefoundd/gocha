@@ -20,11 +20,13 @@ class CallParticipant extends Model
 
     protected $hidden = [
         'accepted_device',
+        'provider_session_id',
     ];
 
     protected $casts = [
         'joined_at' => 'datetime',
         'left_at' => 'datetime',
+        'provider_left_at' => 'datetime',
     ];
 
     public function call(): BelongsTo

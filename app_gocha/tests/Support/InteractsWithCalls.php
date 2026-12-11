@@ -16,6 +16,7 @@ use App\Models\User;
 use App\Services\Calls\CallMediaProvider;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Testing\TestResponse;
 
 /** Shared set-up for the call tests: calls on, a LiveKit provider with test keys, chats and requests. */
@@ -36,6 +37,17 @@ trait InteractsWithCalls
             'gocha.calls.livekit.api_secret' => self::LIVEKIT_SECRET,
         ]);
         $this->app->forgetInstance(CallMediaProvider::class);
+        // The LiveKit RoomService (create, delete, remove): answered here, never sent.
+        Http::fake(['calls.example.test/*' => Http::response([], 200)]);
+    }
+
+    /** @return list<string> the RoomService methods called, in order */
+    protected function roomServiceCalls(): array
+    {
+        return Http::recorded()
+            ->map(fn (array $pair) => (string) str($pair[0]->url())->afterLast('/'))
+            ->values()
+            ->all();
     }
 
     /** @return array{0: User, 1: User, 2: int} */

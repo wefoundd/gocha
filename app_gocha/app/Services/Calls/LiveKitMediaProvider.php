@@ -5,6 +5,8 @@ namespace App\Services\Calls;
 use Firebase\JWT\JWT;
 use Firebase\JWT\Key;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
@@ -15,8 +17,9 @@ use Throwable;
  * - webhook: the Authorization header is a JWT with `iss` = API key and
  *   `sha256` = base64 of the SHA-256 of the raw body.
  *
- * Rooms are not created here: LiveKit opens a room when the first participant
- * joins it with a valid token.
+ * Rooms are opened, closed and cleared through the RoomService Twirp API with
+ * a short admin token that is never handed to a client. A failure there is
+ * logged and never stops a call action.
  */
 class LiveKitMediaProvider implements CallMediaProvider
 {
@@ -61,11 +64,67 @@ class LiveKitMediaProvider implements CallMediaProvider
                 'roomJoin' => true,
                 'canPublish' => $canPublish,
                 'canPublishData' => $canPublish,
+                'canPublishSources' => $canPublish ? ['microphone', 'camera'] : [],
                 'canSubscribe' => true,
             ],
         ], $this->apiSecret, 'HS256');
 
         return new CallJoinToken(self::NAME, $this->url, $room, $identity, $token, $expiresAt, $canPublish);
+    }
+
+    public function createRoom(string $room, int $maxParticipants, int $emptyTimeoutSeconds): void
+    {
+        $this->roomService('CreateRoom', [
+            'name' => $room,
+            'max_participants' => $maxParticipants,
+            'empty_timeout' => $emptyTimeoutSeconds,
+        ], ['roomCreate' => true]);
+    }
+
+    public function deleteRoom(string $room): void
+    {
+        $this->roomService('DeleteRoom', ['room' => $room], ['roomCreate' => true]);
+    }
+
+    public function removeParticipant(string $room, string $identity): void
+    {
+        $this->roomService('RemoveParticipant', ['room' => $room, 'identity' => $identity], ['room' => $room, 'roomAdmin' => true]);
+    }
+
+    /**
+     * POST {https url}/twirp/livekit.RoomService/{method}. Short timeouts: these
+     * run inside call requests and webhooks, which must answer fast.
+     *
+     * @param  array<string, mixed>  $body
+     * @param  array<string, mixed>  $grant
+     */
+    private function roomService(string $method, array $body, array $grant): bool
+    {
+        try {
+            $token = JWT::encode([
+                'iss' => $this->apiKey,
+                'nbf' => now()->getTimestamp() - self::CLOCK_SKEW_SECONDS,
+                'exp' => now()->getTimestamp() + 60,
+                'video' => $grant,
+            ], $this->apiSecret, 'HS256');
+
+            $base = (string) preg_replace(['#^wss://#i', '#^ws://#i'], ['https://', 'http://'], rtrim($this->url, '/'));
+            $response = Http::withToken($token)
+                ->acceptJson()
+                ->connectTimeout(2)
+                ->timeout(3)
+                ->post($base.'/twirp/livekit.RoomService/'.$method, $body);
+
+            if ($response->successful()) {
+                return true;
+            }
+
+            Log::warning('gocha.calls.livekit_api_failed', ['method' => $method, 'status' => $response->status()]);
+        } catch (Throwable $e) {
+            Log::warning('gocha.calls.livekit_api_failed', ['method' => $method, 'error' => class_basename($e)]);
+        }
+
+        return false;
     }
 
     public function parseWebhook(string $body, ?string $authorization): CallWebhookEvent
@@ -101,13 +160,15 @@ class LiveKitMediaProvider implements CallMediaProvider
 
         $room = $data['room']['name'] ?? null;
         $identity = $data['participant']['identity'] ?? null;
+        $sid = $data['participant']['sid'] ?? null;
         // Protobuf JSON writes 64-bit numbers as strings.
         $createdAt = $data['createdAt'] ?? null;
 
         return new CallWebhookEvent(
             type: match ($data['event']) {
                 'participant_joined' => CallWebhookEvent::PARTICIPANT_JOINED,
-                'participant_left' => CallWebhookEvent::PARTICIPANT_LEFT,
+                // An aborted connection is a leave as far as the call is concerned.
+                'participant_left', 'participant_connection_aborted' => CallWebhookEvent::PARTICIPANT_LEFT,
                 'room_finished' => CallWebhookEvent::ROOM_FINISHED,
                 default => CallWebhookEvent::OTHER,
             },
@@ -115,6 +176,7 @@ class LiveKitMediaProvider implements CallMediaProvider
             identity: is_string($identity) && $identity !== '' ? $identity : null,
             occurredAt: is_numeric($createdAt) && (int) $createdAt > 0 ? Carbon::createFromTimestamp((int) $createdAt) : null,
             id: is_string($data['id'] ?? null) ? $data['id'] : null,
+            participantSid: is_string($sid) && $sid !== '' ? $sid : null,
         );
     }
 

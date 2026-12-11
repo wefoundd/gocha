@@ -3,6 +3,7 @@
 namespace App\Services\Calls;
 
 use App\Exceptions\CallException;
+use App\Jobs\Calls\EndDroppedParticipant;
 use App\Jobs\Calls\ExpireCallRing;
 use App\Models\Call;
 use App\Models\CallParticipant;
@@ -13,6 +14,7 @@ use App\Models\UserBlock;
 use App\Support\CallEndReason;
 use App\Support\CallParticipantState;
 use App\Support\CallState;
+use App\Support\ConversationType;
 use Closure;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -45,6 +47,17 @@ class CallService
     public static function enabled(): bool
     {
         return (bool) config('gocha.calls.enabled');
+    }
+
+    public static function maxGroupParticipants(): int
+    {
+        return max(2, (int) config('gocha.calls.max_group_participants', 32));
+    }
+
+    /** How long a participant whose connection dropped has to come back before they count as gone. */
+    public static function reconnectGraceSeconds(): int
+    {
+        return max(1, (int) config('gocha.calls.reconnect_grace_seconds', 15));
     }
 
     public static function ringTimeoutSeconds(): int
@@ -83,7 +96,7 @@ class CallService
             throw new CallException('CALL_NOT_SUPPORTED', 'Calls are not available in this chat.', 422);
         }
 
-        return $this->transaction(function () use ($conversation, $initiator, $kind, $device) {
+        $call = $this->transaction(function () use ($conversation, $initiator, $kind, $device) {
             // One start at a time per conversation; the unique index is the backstop.
             Conversation::query()->whereKey($conversation->id)->lockForUpdate()->first();
 
@@ -103,12 +116,8 @@ class CallService
                 throw new CallException('CALL_NO_PARTICIPANTS', 'There is nobody to call in this chat.', 422);
             }
 
-            if ($conversation->isDirectMessage()) {
-                if (UserBlock::existsBetween($initiatorId, $calleeIds[0])) {
-                    throw $this->blocked();
-                }
-            } elseif (count($memberIds) > (int) config('gocha.calls.max_group_participants', 32)) {
-                throw new CallException('CALL_GROUP_TOO_LARGE', 'This group is too large for a call.', 422);
+            if ($conversation->isDirectMessage() && UserBlock::existsBetween($initiatorId, $calleeIds[0])) {
+                throw $this->blocked();
             }
 
             $live = $this->activeIn($conversation);
@@ -117,7 +126,7 @@ class CallService
             }
 
             if (CallParticipant::query()->where('active_user_id', $initiatorId)->exists()) {
-                throw $this->alreadyInCall();
+                throw $this->alreadyInCall($initiatorId);
             }
 
             // Group only: a block between a member and the caller means that member is not rung.
@@ -133,6 +142,11 @@ class CallService
 
             if ($ringIds === [] && $busyIds === []) {
                 throw new CallException('CALL_NO_PARTICIPANTS', 'There is nobody to call in this chat.', 422);
+            }
+
+            // The caller plus everyone who is actually rung (not the hidden or busy members).
+            if ($conversation->isGroup() && count($ringIds) + 1 > self::maxGroupParticipants()) {
+                throw new CallException('CALL_GROUP_TOO_LARGE', 'This group is too large for a call.', 422);
             }
 
             $now = now();
@@ -165,7 +179,7 @@ class CallService
                     'left_at' => $rings ? null : $now,
                 ]);
             } catch (UniqueConstraintViolationException) {
-                throw $this->alreadyInCall();
+                throw $this->alreadyInCall($initiatorId);
             }
 
             foreach ($calleeIds as $calleeId) {
@@ -198,6 +212,56 @@ class CallService
 
             return $call;
         });
+
+        // Before the first token: the room gets our size cap and closes soon when nobody comes.
+        if ($call->isLive()) {
+            $this->media->createRoom(
+                (string) $call->room_name,
+                $conversation->isGroup() ? self::maxGroupParticipants() : 2,
+                self::ringTimeoutSeconds() + 15,
+            );
+        }
+
+        return $call;
+    }
+
+    /**
+     * A fresh join token for someone who is in the call, after their
+     * connection dropped (POST /calls/{id}/token). The same rules as accept:
+     * still a member, no block, the call is live, and only the device that
+     * answered.
+     */
+    public function rejoin(Call $call, User $user, string $device): Call
+    {
+        $call->refresh();
+        $userId = (int) $user->id;
+        $conversation = $call->conversation()->first();
+        $row = $this->participant($call, $userId);
+
+        if ($conversation === null || ! $conversation->allowsParticipant($user) || $row === null) {
+            throw $this->forbidden();
+        }
+
+        if (! $call->isLive()) {
+            throw $this->over($call);
+        }
+
+        if ($conversation->isDirectMessage()) {
+            $otherId = (int) CallParticipant::query()->where('call_id', $call->id)->where('user_id', '!=', $userId)->value('user_id');
+            if (UserBlock::existsBetween($userId, $otherId)) {
+                throw $this->blocked();
+            }
+        }
+
+        if ($row->state !== CallParticipantState::ACCEPTED) {
+            throw new CallException('CALL_NOT_JOINED', 'You are not in this call.', 409, $this->ids($call));
+        }
+
+        if ($row->accepted_device !== $device) {
+            throw $this->answeredElsewhere($call);
+        }
+
+        return $call;
     }
 
     /**
@@ -240,7 +304,7 @@ class CallService
             }
 
             if (CallParticipant::query()->where('active_user_id', $userId)->exists()) {
-                throw $this->alreadyInCall();
+                throw $this->alreadyInCall($userId);
             }
 
             // A member who was added to the group after the call started.
@@ -263,7 +327,7 @@ class CallService
                         'left_at' => null,
                     ]);
             } catch (UniqueConstraintViolationException) {
-                throw $this->alreadyInCall();
+                throw $this->alreadyInCall($userId);
             }
 
             if ($changed !== 1) {
@@ -467,8 +531,7 @@ class CallService
                 return false;
             }
 
-            $maxMinutes = max(1, (int) config('gocha.calls.max_call_minutes', 720));
-            if ($call->started_at->copy()->addMinutes($maxMinutes)->isFuture()) {
+            if ($call->started_at->copy()->addMinutes($this->maxCallMinutes())->isFuture()) {
                 return false;
             }
 
@@ -482,10 +545,20 @@ class CallService
      * Run the ring timeouts that are due and close stale calls. The safety net
      * behind the delayed job (`gocha:calls-sweep`, every minute).
      *
-     * @return array{expired: int, stale: int}
+     * @return array{expired: int, stale: int, dropped: int}
      */
     public function sweep(): array
     {
+        $droppedRows = CallParticipant::query()
+            ->where('state', CallParticipantState::ACCEPTED)
+            ->where('provider_left_at', '<=', now()->subSeconds(self::reconnectGraceSeconds()))
+            ->get(['call_id', 'user_id']);
+
+        $dropped = 0;
+        foreach ($droppedRows as $row) {
+            $dropped += $this->endDropped((int) $row->call_id, (int) $row->user_id) ? 1 : 0;
+        }
+
         $rungOut = Call::query()
             ->live()
             ->where('started_at', '<=', now()->subSeconds(self::ringTimeoutSeconds()))
@@ -502,7 +575,7 @@ class CallService
 
         $old = Call::query()
             ->live()
-            ->where('started_at', '<=', now()->subMinutes(max(1, (int) config('gocha.calls.max_call_minutes', 720))))
+            ->where('started_at', '<=', now()->subMinutes($this->maxCallMinutes()))
             ->pluck('id');
 
         $stale = 0;
@@ -510,7 +583,104 @@ class CallService
             $stale += $this->endStale((int) $callId) ? 1 : 0;
         }
 
-        return ['expired' => $expired, 'stale' => $stale];
+        return ['expired' => $expired, 'stale' => $stale, 'dropped' => $dropped];
+    }
+
+    /**
+     * How long a call may stay live before the sweep closes it. With the null
+     * provider there is no media and no webhook to say that someone left, so
+     * nobody can still be in the call after a few hours: the limit is shorter.
+     */
+    private function maxCallMinutes(): int
+    {
+        $key = $this->media->name() === NullMediaProvider::NAME ? 'max_call_minutes_without_provider' : 'max_call_minutes';
+
+        return max(1, (int) config('gocha.calls.'.$key, 720));
+    }
+
+    /**
+     * The reconnect grace is over: a participant whose connection dropped and
+     * who did not come back leaves the call (a 1:1 call ends). Does nothing
+     * when they came back, so it is safe early, late or twice.
+     */
+    public function endDropped(int $callId, int $userId): bool
+    {
+        return $this->transaction(function () use ($callId, $userId) {
+            $call = Call::query()->whereKey($callId)->lockForUpdate()->first();
+            $row = $call !== null ? $this->participant($call, $userId) : null;
+            if ($call === null || ! $call->isLive() || $row === null || $row->state !== CallParticipantState::ACCEPTED
+                || $row->provider_left_at === null
+                || $row->provider_left_at->copy()->addSeconds(self::reconnectGraceSeconds())->isFuture()) {
+                return false;
+            }
+
+            $this->leaveLocked($call, $row, CallEndReason::HANGUP);
+
+            return true;
+        });
+    }
+
+    /**
+     * Calls were switched off: close every live call (reason `disabled`), so
+     * nobody stays "in a call" and blocked by ALREADY_IN_CALL.
+     *
+     * @return int how many calls were closed
+     */
+    public function closeAllLive(): int
+    {
+        $closed = 0;
+        foreach (Call::query()->live()->pluck('id') as $callId) {
+            $closed += $this->closeDisabled((int) $callId) ? 1 : 0;
+        }
+
+        return $closed;
+    }
+
+    /** Close one live call because calls are switched off. Harmless on a call that is over. */
+    public function closeDisabled(int $callId): bool
+    {
+        return $this->transaction(function () use ($callId) {
+            $call = Call::query()->whereKey($callId)->lockForUpdate()->first();
+            if ($call === null || ! $call->isLive()) {
+                return false;
+            }
+
+            $this->close($call, CallEndReason::DISABLED);
+
+            return true;
+        });
+    }
+
+    /**
+     * A block was made between two users: end a live 1:1 call between them.
+     * Ending deletes the room, which takes both out of the media too.
+     *
+     * @return int how many calls were ended
+     */
+    public function endForBlock(int $userA, int $userB): int
+    {
+        $callIds = Call::query()
+            ->live()
+            ->whereHas('conversation', fn ($conversations) => $conversations->where('type', ConversationType::DM))
+            ->whereHas('participants', fn ($rows) => $rows->where('user_id', $userA))
+            ->whereHas('participants', fn ($rows) => $rows->where('user_id', $userB))
+            ->pluck('id');
+
+        $ended = 0;
+        foreach ($callIds as $callId) {
+            $ended += $this->transaction(function () use ($callId) {
+                $call = Call::query()->whereKey($callId)->lockForUpdate()->first();
+                if ($call === null || ! $call->isLive()) {
+                    return 0;
+                }
+
+                $this->close($call, CallEndReason::BLOCKED);
+
+                return 1;
+            });
+        }
+
+        return $ended;
     }
 
     /**
@@ -531,9 +701,33 @@ class CallService
         }
 
         $userId = $event->identity !== null && ctype_digit($event->identity) ? (int) $event->identity : null;
+        $kick = false;
 
-        return $this->transaction(function () use ($callId, $userId, $event) {
+        $changed = $this->transaction(function () use ($callId, $userId, $event, &$kick) {
+            $kick = false;
             $call = Call::query()->whereKey($callId)->lockForUpdate()->first();
+            $row = $call !== null && $userId !== null ? $this->participant($call, $userId) : null;
+            $inCall = $call !== null && $call->isLive() && $row !== null && $row->state === CallParticipantState::ACCEPTED;
+
+            if ($event->type === CallWebhookEvent::PARTICIPANT_JOINED) {
+                // In the room but not in the call (declined, left, call over, never
+                // rung): a token outlived their place, so they are taken out.
+                if (! $inCall) {
+                    $kick = $event->identity !== null;
+
+                    return false;
+                }
+
+                // This visit's session is now the current one; only its own leave counts,
+                // and coming back within the grace cancels a pending drop.
+                if ($event->participantSid === null || $row->provider_session_id === $event->participantSid) {
+                    return false;
+                }
+                $row->forceFill(['provider_session_id' => $event->participantSid, 'provider_left_at' => null])->save();
+
+                return true;
+            }
+
             if ($call === null || ! $call->isLive()) {
                 return false;
             }
@@ -544,37 +738,59 @@ class CallService
                 return true;
             }
 
-            $row = $userId !== null ? $this->participant($call, $userId) : null;
-            if ($row === null || $row->state !== CallParticipantState::ACCEPTED) {
+            if (! $inCall) {
                 return false;
-            }
-
-            if ($event->type === CallWebhookEvent::PARTICIPANT_JOINED) {
-                if ($row->joined_at !== null) {
-                    return false;
-                }
-                $row->forceFill(['joined_at' => now()])->save();
-
-                return true;
             }
 
             // participant_left. While the call still rings only the caller is in the room,
             // and a dropped connection there must not cancel the call: the ring timeout
             // or room_finished ends it.
-            if ($call->state === CallState::RINGING) {
+            if ($call->state === CallState::RINGING || $row->provider_left_at !== null) {
                 return false;
             }
 
-            // One that is older than the user's latest join belongs to an earlier visit
-            // to the room (left, then joined again) and must not end this one.
-            if ($event->occurredAt !== null && $row->joined_at !== null && $event->occurredAt->lt($row->joined_at)) {
+            if (! $this->isCurrentVisit($call, $row, $event)) {
                 return false;
             }
 
-            $this->leaveLocked($call, $row, CallEndReason::HANGUP);
+            // A reconnect is a leave and a join 0.1 s apart, so the leave only
+            // counts if no new join comes within the grace (endDropped).
+            $row->forceFill(['provider_left_at' => now()])->save();
+            $this->scheduleDropCheck((int) $call->id, (int) $row->user_id);
 
             return true;
         });
+
+        if ($kick) {
+            $this->media->removeParticipant((string) $event->room, (string) $event->identity);
+        }
+
+        return $changed;
+    }
+
+    /**
+     * Whether a participant_left belongs to the user's current visit to the
+     * room. Once a join was seen, only a leave with that join's session id
+     * counts. Before that, a leave from before the answer (the caller's ringing
+     * phase) or from before the user's latest join is a late one and is ignored.
+     */
+    private function isCurrentVisit(Call $call, CallParticipant $row, CallWebhookEvent $event): bool
+    {
+        if ($row->provider_session_id !== null) {
+            return $event->participantSid !== null && hash_equals($row->provider_session_id, $event->participantSid);
+        }
+
+        if ($event->occurredAt === null) {
+            return true;
+        }
+
+        foreach ([$call->answered_at, $row->joined_at] as $since) {
+            if ($since !== null && $event->occurredAt->lt($since)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**
@@ -593,7 +809,7 @@ class CallService
             (string) $call->room_name,
             (string) $user->id,
             $user->chatDisplayName(),
-            max(30, (int) config('gocha.calls.join_token_ttl_seconds', 600)),
+            max(30, (int) config('gocha.calls.join_token_ttl_seconds', 60)),
         );
     }
 
@@ -699,6 +915,12 @@ class CallService
         $call->refresh();
         $this->log->write($call);
 
+        // Disconnects everyone still in the media. A failure never blocks the end.
+        if ($reason !== CallEndReason::ROOM_FINISHED) {
+            $room = (string) $call->room_name;
+            DB::afterCommit(fn () => $this->media->deleteRoom($room));
+        }
+
         return $call;
     }
 
@@ -712,6 +934,21 @@ class CallService
                 // On a sync queue this runs at once and does nothing (not due yet);
                 // the sweep command then ends the ring.
                 ExpireCallRing::dispatch($callId)->delay(now()->addSeconds($delay));
+            } catch (Throwable $e) {
+                report($e);
+            }
+        });
+    }
+
+    private function scheduleDropCheck(int $callId, int $userId): void
+    {
+        $delay = self::reconnectGraceSeconds();
+
+        DB::afterCommit(function () use ($callId, $userId, $delay) {
+            try {
+                // On a sync queue this runs at once and does nothing (not due yet);
+                // the sweep command then ends it.
+                EndDroppedParticipant::dispatch($callId, $userId)->delay(now()->addSeconds($delay));
             } catch (Throwable $e) {
                 report($e);
             }
@@ -782,9 +1019,21 @@ class CallService
         );
     }
 
-    private function alreadyInCall(): CallException
+    /** Carries the user's current call, so the app can offer to go back to it or hang it up. */
+    private function alreadyInCall(int $userId): CallException
     {
-        return new CallException('ALREADY_IN_CALL', 'You are already in a call.', 409);
+        $current = Call::query()
+            ->whereIn('id', CallParticipant::query()->where('active_user_id', $userId)->select('call_id'))
+            ->first();
+
+        return new CallException(
+            'ALREADY_IN_CALL',
+            'You are already in a call.',
+            409,
+            $current !== null
+                ? ['callId' => (int) $current->id, 'conversationId' => (int) $current->conversation_id, 'state' => $current->state]
+                : [],
+        );
     }
 
     private function blocked(): CallException

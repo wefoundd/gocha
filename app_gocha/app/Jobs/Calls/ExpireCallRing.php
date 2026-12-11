@@ -31,7 +31,10 @@ class ExpireCallRing implements ShouldQueue
 
     public function handle(CallService $calls): void
     {
+        // Switched off while it rang: close it now rather than leave it live.
         if (! CallService::enabled()) {
+            $calls->closeDisabled($this->callId);
+
             return;
         }
 

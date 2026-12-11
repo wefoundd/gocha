@@ -55,6 +55,12 @@ return new class extends Migration
                 $table->string('accepted_device', 140)->nullable();
                 $table->timestamp('joined_at')->nullable();
                 $table->timestamp('left_at')->nullable();
+                // The provider's session of this user's current visit to the room
+                // (LiveKit participant.sid). Only its own participant_left counts.
+                $table->string('provider_session_id', 64)->nullable();
+                // When the provider said that session left; cleared by a new join.
+                // The user leaves the call when the reconnect grace passes first.
+                $table->timestamp('provider_left_at')->nullable();
                 $table->timestamps();
 
                 $table->unique(['call_id', 'user_id'], 'call_participants_call_user_unique');

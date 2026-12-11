@@ -3,11 +3,15 @@
 namespace Tests\Feature;
 
 use App\Events\Calls\CallEnded;
+use App\Jobs\Calls\EndDroppedParticipant;
 use App\Models\Call;
 use App\Models\Message;
 use App\Models\User;
+use App\Services\Calls\CallService;
 use Firebase\JWT\JWT;
+use Firebase\JWT\Key;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Testing\TestResponse;
 use Tests\Support\InteractsWithCalls;
 use Tests\TestCase;
@@ -105,43 +109,124 @@ class CallWebhookTest extends TestCase
         $this->assertSame('missed', $this->participantOf($call->id, $bob)->state);
     }
 
-    public function test_participant_left_hangs_up_once_and_a_stale_one_is_ignored(): void
+    public function test_participant_left_hangs_up_after_the_grace_and_a_wrong_sid_is_ignored(): void
     {
-        [$call, $alice, $bob] = $this->activeCall();
-        $joinedAt = $this->participantOf($call->id, $bob)->joined_at;
+        [$call, , $bob] = $this->activeCall();
+        $this->travelTo(now()->startOfSecond());
 
-        // Joined is only a confirmation: the accept already recorded it.
-        $joined = $this->body('participant_joined', $call, ['participant' => ['identity' => (string) $bob->id]]);
-        $this->webhook($joined, $this->sign($joined))->assertOk()->assertJsonPath('changed', false);
+        $this->participantEvent('participant_joined', $call, $bob, 'PA_bob_1')->assertJsonPath('changed', true);
 
-        // A "left" from before the user's current join (left and came back) ends nothing.
-        $stale = $this->body('participant_left', $call, [
-            'participant' => ['identity' => (string) $bob->id],
-            'createdAt' => (string) $joinedAt->copy()->subSeconds(30)->getTimestamp(),
-        ]);
-        $this->webhook($stale, $this->sign($stale))->assertOk()->assertJsonPath('changed', false);
-        $this->assertSame('active', $this->callState($call->id));
-
-        // Someone who is not in the call, or an identity that is not ours.
+        // Someone who is not in the call, an identity that is not ours, or a session
+        // that is not Bob's current one: nothing ends.
         foreach (['999999', 'not-a-user'] as $identity) {
-            $unknown = $this->body('participant_left', $call, ['participant' => ['identity' => $identity]]);
+            $unknown = $this->body('participant_left', $call, ['participant' => ['identity' => $identity, 'sid' => 'PA_x']]);
             $this->webhook($unknown, $this->sign($unknown))->assertOk()->assertJsonPath('changed', false);
         }
+        $this->participantEvent('participant_left', $call, $bob, 'PA_bob_old')->assertJsonPath('changed', false);
+        $this->participantEvent('participant_left', $call, $bob)->assertJsonPath('changed', false);
         $this->assertSame('active', $this->callState($call->id));
 
-        $left = $this->body('participant_left', $call, [
-            'participant' => ['identity' => (string) $bob->id],
-            'createdAt' => (string) $joinedAt->copy()->addSeconds(30)->getTimestamp(),
-        ]);
-        $this->webhook($left, $this->sign($left))->assertOk()->assertJsonPath('changed', true);
-        $this->webhook($left, $this->sign($left))->assertOk()->assertJsonPath('changed', false);
+        // His real session drops (an aborted connection counts as a leave). The call
+        // waits out the grace for him to come back.
+        $this->participantEvent('participant_connection_aborted', $call, $bob, 'PA_bob_1')->assertJsonPath('changed', true);
+        $this->travel(14)->seconds();
+        $this->artisan('gocha:calls-sweep')->expectsOutput('calls_ring_expired=0 calls_stale_closed=0 calls_dropped_left=0');
+        $this->assertSame('active', $this->callState($call->id));
+
+        $this->travel(1)->seconds();
+        $this->artisan('gocha:calls-sweep')->expectsOutput('calls_ring_expired=0 calls_stale_closed=0 calls_dropped_left=1');
 
         $call->refresh();
         $this->assertSame(['ended', 'hangup'], [$call->state, $call->end_reason]);
         $this->assertSame(1, Message::query()->where('type', 'call')->count());
 
-        // The app's own "leave" arriving after the webhook is harmless too.
+        // The app's own "leave" arriving after that is harmless too.
         $this->callAction($bob, $call->id, 'leave')->assertOk()->assertJsonPath('call.state', 'ended');
+    }
+
+    public function test_a_reconnect_does_not_end_the_call(): void
+    {
+        [$call, , $bob] = $this->activeCall();
+
+        // Measured in the 1B-01 spike: the old session leaves, a new one joins 0.1 s later.
+        $this->participantEvent('participant_joined', $call, $bob, 'PA_bob_1');
+        $this->participantEvent('participant_left', $call, $bob, 'PA_bob_1')->assertJsonPath('changed', true);
+        $this->participantEvent('participant_joined', $call, $bob, 'PA_bob_2')->assertJsonPath('changed', true);
+
+        $this->travel(1)->minutes();
+        (new EndDroppedParticipant($call->id, $bob->id))->handle(app(CallService::class));
+        $this->artisan('gocha:calls-sweep')->expectsOutput('calls_ring_expired=0 calls_stale_closed=0 calls_dropped_left=0');
+        $this->assertSame('active', $this->callState($call->id));
+
+        // The first session's leave arriving late changes nothing either.
+        $this->participantEvent('participant_left', $call, $bob, 'PA_bob_1')->assertJsonPath('changed', false);
+        $this->assertSame('active', $this->callState($call->id));
+    }
+
+    public function test_a_late_leave_from_the_ringing_phase_does_not_end_the_answered_call(): void
+    {
+        [$alice, $bob, $conversationId] = $this->directChat();
+        $this->travelTo(now()->startOfSecond());
+        $call = Call::query()->findOrFail($this->startCall($alice, $conversationId)->json('call.id'));
+        $droppedAt = now()->addSeconds(5);
+        $this->travel(10)->seconds();
+        $this->callAction($bob, $call->id, 'accept', 'device-bob-phone')->assertOk();
+
+        // Alice's connection dropped while it rang; the event arrives after Bob answered.
+        // No join was seen yet, so its time decides: before the answer means stale.
+        $late = $this->body('participant_left', $call, [
+            'participant' => ['identity' => (string) $alice->id, 'sid' => 'PA_alice_1'],
+            'createdAt' => (string) $droppedAt->getTimestamp(),
+        ]);
+        $this->webhook($late, $this->sign($late))->assertOk()->assertJsonPath('changed', false);
+
+        $this->travel(1)->minutes();
+        $this->artisan('gocha:calls-sweep')->assertSuccessful();
+        $this->assertSame('active', $this->callState($call->id));
+    }
+
+    public function test_a_repeated_event_id_is_handled_once(): void
+    {
+        [$call, , $bob] = $this->activeCall();
+
+        $firstJoin = $this->body('participant_joined', $call, ['id' => 'EV_once', 'participant' => ['identity' => (string) $bob->id, 'sid' => 'PA_bob_1']]);
+        $this->webhook($firstJoin, $this->sign($firstJoin))->assertOk()->assertJsonPath('changed', true);
+
+        // Bob reconnects; then the provider delivers the first join again. Handled a
+        // second time it would make the old session current and the new one's leave
+        // would be ignored.
+        $this->participantEvent('participant_joined', $call, $bob, 'PA_bob_2');
+        $this->webhook($firstJoin, $this->sign($firstJoin))->assertOk()->assertJsonPath('changed', false);
+        $this->assertSame('PA_bob_2', $this->participantOf($call->id, $bob)->provider_session_id);
+    }
+
+    public function test_someone_in_the_room_who_is_not_in_the_call_is_removed(): void
+    {
+        [$alice, $bob, $carol, $conversationId] = $this->groupChat();
+        $call = Call::query()->findOrFail($this->startCall($alice, $conversationId)->json('call.id'));
+        $this->callAction($bob, $call->id, 'accept', 'device-bob-phone')->assertOk();
+        $this->callAction($carol, $call->id, 'decline')->assertOk();
+        Http::fake(['calls.example.test/*' => Http::response([], 200)]);
+
+        // Carol said no but holds an old token, or someone guessed an identity.
+        $this->participantEvent('participant_joined', $call, $carol, 'PA_carol_1')->assertJsonPath('changed', false);
+
+        Http::assertSent(fn ($request) => str_ends_with($request->url(), '/twirp/livekit.RoomService/RemoveParticipant')
+            && str_starts_with($request->url(), 'https://calls.example.test/')
+            && $request['room'] === $call->room_name
+            && $request['identity'] === (string) $carol->id
+            && JWT::decode(substr($request->header('Authorization')[0], 7), new Key(self::LIVEKIT_SECRET, 'HS256'))->video->roomAdmin === true);
+
+        // Bob is in the call: his join is recorded, nobody is removed.
+        $this->participantEvent('participant_joined', $call, $bob, 'PA_bob_1')->assertJsonPath('changed', true);
+        Http::assertSentCount(1);
+    }
+
+    private function participantEvent(string $event, Call $call, User $user, ?string $sid = null): TestResponse
+    {
+        $body = $this->body($event, $call, ['participant' => array_filter(['identity' => (string) $user->id, 'sid' => $sid])]);
+
+        return $this->webhook($body, $this->sign($body))->assertOk();
     }
 
     public function test_the_callers_connection_dropping_while_it_rings_does_not_cancel_the_call(): void
@@ -187,7 +272,7 @@ class CallWebhookTest extends TestCase
         return (string) json_encode([
             'event' => $event,
             'room' => ['name' => $call->room_name, 'sid' => 'RM_test'],
-            'id' => 'EV_test',
+            'id' => uniqid('EV_', true),
             'createdAt' => (string) now()->getTimestamp(),
             ...$extra,
         ]);

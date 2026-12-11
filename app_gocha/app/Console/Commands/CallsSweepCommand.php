@@ -9,18 +9,19 @@ class CallsSweepCommand extends Command
 {
     protected $signature = 'gocha:calls-sweep';
 
-    protected $description = 'End calls that rang past the ring timeout and close calls left open for too long.';
+    protected $description = 'End calls that rang past the ring timeout and close calls left open for too long; close every live call while calls are off.';
 
     public function handle(CallService $calls): int
     {
+        // Switched off: nothing may stay live and keep users "in a call".
         if (! CallService::enabled()) {
-            $this->info('calls_disabled');
+            $this->info('calls_disabled calls_closed='.$calls->closeAllLive());
 
             return self::SUCCESS;
         }
 
         $result = $calls->sweep();
-        $this->info('calls_ring_expired='.$result['expired'].' calls_stale_closed='.$result['stale']);
+        $this->info('calls_ring_expired='.$result['expired'].' calls_stale_closed='.$result['stale'].' calls_dropped_left='.$result['dropped']);
 
         return self::SUCCESS;
     }
