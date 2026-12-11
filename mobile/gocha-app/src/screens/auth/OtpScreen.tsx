@@ -1,23 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
-import {
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  TextInput,
-  View,
-  StyleSheet,
-} from 'react-native';
+import { useEffect, useRef, useState, type ComponentRef } from 'react';
+import type { TextInput } from 'react-native';
 
 import { ApiError, fetchAppMeta, type AccountChannel, type OtpAuthMode } from '../../api/client';
 import { confirmPhoneSms, sendPhoneSms } from '../../auth/phoneFirebase';
 import { RecaptchaLegalNote } from '../../components/auth/RecaptchaLegalNote';
 import { RecaptchaSlot } from '../../components/auth/RecaptchaSlot';
-import { CtaButton } from '../../components/brand/CtaButton';
-import { BrandText } from '../../components/brand/BrandText';
-import { ScreenContainer } from '../../components/app/ScreenContainer';
+import { AuthLayout } from '../../components/auth/AuthLayout';
+import { Banner, Button, TextField } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { detectSignupLocale } from '../../i18n/languages';
-import { useGochaTheme } from '../../theme';
+import { useLanguage } from '../../i18n/LanguageContext';
 
 type Props = {
   email: string;
@@ -27,9 +19,9 @@ type Props = {
 };
 
 export function OtpScreen({ email, channel = 'email', mode, onBack }: Props) {
-  const { theme } = useGochaTheme();
+  const { t } = useLanguage();
   const { verifyWithOtp, requestAuthCode } = useAuth();
-  const inputRef = useRef<TextInput>(null);
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const [code, setCode] = useState('');
   const [loading, setLoading] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -73,7 +65,7 @@ export function OtpScreen({ email, channel = 'email', mode, onBack }: Props) {
           ? err.message
           : err instanceof Error
             ? err.message
-            : 'Could not verify the code.',
+            : t('auth.verifyFailed'),
       );
     } finally {
       setLoading(false);
@@ -104,7 +96,7 @@ export function OtpScreen({ email, channel = 'email', mode, onBack }: Props) {
       if (channel === 'phone') {
         const meta = await fetchAppMeta();
         if (!meta.auth.firebase) {
-          throw new Error('Phone sign-in is not configured yet.');
+          throw new Error(t('auth.phoneNotConfigured'));
         }
         await sendPhoneSms(meta.auth.firebase, email);
       }
@@ -115,7 +107,7 @@ export function OtpScreen({ email, channel = 'email', mode, onBack }: Props) {
           ? err.message
           : err instanceof Error
             ? err.message
-            : 'Could not resend the code.',
+            : t('auth.resendFailed'),
       );
       if (err instanceof ApiError && err.body.code === 'RATE_LIMITED' && err.body.retryAfterSeconds) {
         setCooldown(err.body.retryAfterSeconds);
@@ -134,90 +126,55 @@ export function OtpScreen({ email, channel = 'email', mode, onBack }: Props) {
     }
   }
 
-  const errorMessage = showFormatError
-    ? 'Enter the 6-digit code.'
-    : submitError;
+  const errorMessage = showFormatError ? t('auth.enterSixDigitCode') : submitError;
+  const sentTo = (
+    mode === 'signup' || mode === 'link' ? t('auth.verificationCodeSent') : t('auth.signInCodeSent')
+  ).replace('{target}', email);
 
   return (
-    <ScreenContainer edges={['top', 'left', 'right', 'bottom']}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.flex}>
-        <View style={styles.content}>
-          <BrandText variant="title">Enter your code</BrandText>
-          <BrandText muted>
-            {mode === 'signup' || mode === 'link'
-              ? `Verification code sent to ${email}`
-              : `Sign-in code sent to ${email}`}
-          </BrandText>
+    <AuthLayout title={t('auth.enterCodeTitle')} subtitle={sentTo} onBack={onBack}>
+      <TextField
+        ref={inputRef}
+        autoFocus
+        autoComplete="one-time-code"
+        keyboardType="number-pad"
+        textContentType="oneTimeCode"
+        textAlign="center"
+        accessibilityLabel={t('auth.codeLabel')}
+        placeholder={t('auth.codeLabel')}
+        value={code}
+        onChangeText={handleCodeChange}
+        maxLength={6}
+      />
 
-          <TextInput
-            ref={inputRef}
-            autoFocus
-            autoComplete="one-time-code"
-            keyboardType="number-pad"
-            textContentType="oneTimeCode"
-            value={code}
-            onChangeText={handleCodeChange}
-            maxLength={6}
-            style={[
-              styles.codeInput,
-              {
-                color: theme.colors.cardForeground,
-                borderColor: theme.colors.border,
-                fontFamily: theme.typography.mono,
-              },
-            ]}
-          />
+      {channel === 'phone' ? <RecaptchaSlot /> : null}
 
-          {channel === 'phone' ? <RecaptchaSlot /> : null}
+      {errorMessage ? <Banner tone="error" message={errorMessage} /> : null}
 
-          {errorMessage ? (
-            <BrandText style={{ color: theme.colors.destructive }}>
-              {errorMessage}
-            </BrandText>
-          ) : null}
+      <Button fullWidth label={t('auth.verify')} loading={loading} onPress={handleVerifyPress} />
 
-          <CtaButton label="Verify" loading={loading} onPress={handleVerifyPress} />
+      <Button
+        fullWidth
+        variant="ghost"
+        disabled={cooldown > 0}
+        label={
+          cooldown > 0
+            ? t('auth.resendIn').replace('{seconds}', String(cooldown))
+            : t('auth.resendCode')
+        }
+        onPress={() => {
+          void handleResend();
+        }}
+      />
 
-          <Pressable onPress={handleResend} disabled={cooldown > 0}>
-            <BrandText
-              style={{
-                color: cooldown > 0 ? theme.colors.mutedForeground : theme.colors.primary,
-                textAlign: 'center',
-              }}>
-              {cooldown > 0 ? `Resend code in ${cooldown}s` : 'Resend code'}
-            </BrandText>
-          </Pressable>
+      <Button
+        fullWidth
+        variant="ghost"
+        label={channel === 'phone' ? t('auth.differentPhone') : t('auth.differentEmail')}
+        onPress={onBack}
+      />
 
-          <Pressable onPress={onBack}>
-            <BrandText muted style={{ textAlign: 'center' }}>
-              {channel === 'phone' ? 'Use a different phone' : 'Use a different email'}
-            </BrandText>
-          </Pressable>
-
-          {channel === 'phone' ? <RecaptchaLegalNote /> : null}
-        </View>
-      </KeyboardAvoidingView>
-    </ScreenContainer>
+      {channel === 'phone' ? <RecaptchaLegalNote /> : null}
+    </AuthLayout>
   );
 }
-
-const styles = StyleSheet.create({
-  flex: { flex: 1 },
-  content: {
-    flex: 1,
-    padding: 24,
-    justifyContent: 'center',
-    gap: 12,
-  },
-  codeInput: {
-    borderWidth: 1,
-    borderRadius: 12,
-    fontSize: 28,
-    letterSpacing: 12,
-    textAlign: 'center',
-    paddingVertical: 14,
-    marginVertical: 8,
-  },
-});

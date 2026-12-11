@@ -1,6 +1,7 @@
-import { Pressable, View, Text, StyleSheet } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import type { Business } from '../../data/mock';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
 
 type Props = {
@@ -10,101 +11,54 @@ type Props = {
 
 export function BusinessCard({ business, onPress }: Props) {
   const { theme } = useGochaTheme();
+  const { t } = useLanguage();
+  const { colors, spacing, radii, sizes } = theme;
+  const font = { fontFamily: theme.typography.sans };
+  const secondary = [theme.text.caption, font, { color: colors.textSecondary }];
+  const reviews = t('businesses.ratingLine')
+    .replace('{rating}', String(business.rating))
+    .replace('{count}', String(business.reviewCount));
 
   return (
     <Pressable
+      accessibilityRole="button"
       onPress={onPress}
-      style={[
+      style={({ pressed }) => [
         styles.card,
         {
-          borderColor: theme.colors.border,
-          borderRadius: theme.radii.card,
-          backgroundColor: theme.colors.card,
+          gap: spacing.md,
+          padding: spacing.md,
+          borderColor: colors.border,
+          borderRadius: radii.card,
+          backgroundColor: pressed ? colors.surfaceAlt : colors.surface,
         },
       ]}>
+      {/* The listing's own colour stands in for a photo (mock data). */}
       <View
-        style={[
-          styles.thumb,
-          { backgroundColor: business.imageColor, borderRadius: theme.radii.card },
-        ]}
+        style={{
+          width: sizes.avatarLg,
+          height: sizes.avatarLg,
+          backgroundColor: business.imageColor,
+          borderRadius: radii.control,
+        }}
       />
-      <View style={styles.body}>
-        <Text
-          style={{
-            color: theme.colors.cardForeground,
-            fontFamily: theme.typography.sans,
-            fontSize: 17,
-            fontWeight: '600',
-          }}>
-          {business.name}
+      <View style={[styles.body, { gap: spacing.xs }]}>
+        <Text style={[theme.text.title, font, { color: colors.text }]}>{business.name}</Text>
+        <Text style={secondary}>
+          {reviews} · {business.priceLevel}
         </Text>
-        <Text
-          style={{
-            color: theme.colors.mutedForeground,
-            fontFamily: theme.typography.sans,
-            fontSize: 13,
-          }}>
-          ★ {business.rating} ({business.reviewCount}) · {business.priceLevel}
-        </Text>
-        <Text
-          style={{
-            color: theme.colors.mutedForeground,
-            fontFamily: theme.typography.sans,
-            fontSize: 13,
-          }}>
+        <Text style={secondary}>
           {business.etaLabel} · {business.feeLabel}
         </Text>
-        <View style={styles.tags}>
-          {business.tags.map((tag) => (
-            <View
-              key={tag}
-              style={[
-                styles.tag,
-                {
-                  backgroundColor: theme.colors.muted,
-                  borderRadius: theme.radii.pill,
-                },
-              ]}>
-              <Text
-                style={{
-                  color: theme.colors.primary,
-                  fontFamily: theme.typography.sans,
-                  fontSize: 12,
-                }}>
-                {tag}
-              </Text>
-            </View>
-          ))}
-        </View>
+        <Text style={secondary} numberOfLines={1}>
+          {business.tags.join(' · ')}
+        </Text>
       </View>
     </Pressable>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    flexDirection: 'row',
-    gap: 12,
-    padding: 12,
-    borderWidth: 1,
-    marginBottom: 12,
-  },
-  thumb: {
-    width: 72,
-    height: 72,
-  },
-  body: {
-    flex: 1,
-    gap: 4,
-  },
-  tags: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-    marginTop: 4,
-  },
-  tag: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
+  card: { flexDirection: 'row', borderWidth: StyleSheet.hairlineWidth },
+  body: { flex: 1 },
 });

@@ -1,13 +1,5 @@
 import { useEffect, useState } from 'react';
-import {
-  Image,
-  KeyboardAvoidingView,
-  Platform,
-  Pressable,
-  ScrollView,
-  View,
-  StyleSheet,
-} from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { fetchAppMeta, type AccountChannel } from '../../api/client';
 import { formatApiError } from '../../api/formatApiError';
@@ -15,18 +7,17 @@ import { normalizeIdentifier } from '../../auth/accountChannel';
 import { confirmPhoneSms, sendPhoneSms } from '../../auth/phoneFirebase';
 import { PHONE_SIGN_IN_SUPPORTED } from '../../auth/phoneSupport';
 import { MEDIA_PICKING_SUPPORTED, pickImage, toUploadFile } from '../../chat/pickMedia';
-import { ProfileAvatar, SettingsToggleRow } from '../../components/app';
+import { AuthLayout } from '../../components/auth/AuthLayout';
 import { RecaptchaLegalNote } from '../../components/auth/RecaptchaLegalNote';
 import { RecaptchaSlot } from '../../components/auth/RecaptchaSlot';
-import { CtaButton } from '../../components/brand/CtaButton';
-import { BrandInput } from '../../components/brand/BrandInput';
-import { BrandText } from '../../components/brand/BrandText';
-import { ScreenContainer } from '../../components/app/ScreenContainer';
+import { Avatar, Banner, Button, ListRow, Switch, TextField } from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
 
 export function OnboardingScreen() {
   const { theme } = useGochaTheme();
+  const { t } = useLanguage();
   const { user, finishOnboarding, uploadProfileAvatar, requestAuthCode, verifyWithOtp } = useAuth();
   const [displayName, setDisplayName] = useState(user?.displayName ?? '');
   const [username, setUsername] = useState(user?.username ?? '');
@@ -78,7 +69,7 @@ export function OnboardingScreen() {
     if (optionalChannel === 'phone') {
       const meta = await fetchAppMeta();
       if (!meta.auth.firebase) {
-        throw new Error('Phone verification is not configured yet.');
+        throw new Error(t('onboarding.phoneNotConfigured'));
       }
       await sendPhoneSms(meta.auth.firebase, identifier);
     }
@@ -106,7 +97,7 @@ export function OnboardingScreen() {
   async function handleSubmit() {
     const trimmedName = displayName.trim();
     if (!trimmedName) {
-      setError('Your name is required.');
+      setError(t('onboarding.nameRequired'));
       return;
     }
 
@@ -114,11 +105,11 @@ export function OnboardingScreen() {
     if (optional && !linkStep) {
       const normalized = normalizeIdentifier(optionalChannel, optional);
       if (optionalChannel === 'email' && !normalized.includes('@')) {
-        setError('Enter a valid email.');
+        setError(t('auth.invalidEmail'));
         return;
       }
       if (optionalChannel === 'phone' && normalized.length < 9) {
-        setError('Enter a valid phone number.');
+        setError(t('onboarding.invalidPhone'));
         return;
       }
 
@@ -129,7 +120,7 @@ export function OnboardingScreen() {
         setOptionalContact(normalized);
         setLinkStep(true);
       } catch (err) {
-        setError(formatApiError(err, 'Could not send a verification code.'));
+        setError(formatApiError(err, t('onboarding.sendCodeFailed')));
       } finally {
         setLoading(false);
       }
@@ -142,7 +133,7 @@ export function OnboardingScreen() {
       if (linkStep) {
         const digits = linkCode.replace(/\D/g, '');
         if (digits.length !== 6) {
-          setError('Enter the 6-digit code.');
+          setError(t('auth.enterSixDigitCode'));
           setLoading(false);
           return;
         }
@@ -158,7 +149,7 @@ export function OnboardingScreen() {
       }
       await saveProfileAndAvatar();
     } catch (err) {
-      setError(formatApiError(err, 'Could not save your profile.'));
+      setError(formatApiError(err, t('onboarding.saveFailed')));
     } finally {
       setLoading(false);
     }
@@ -167,7 +158,7 @@ export function OnboardingScreen() {
   async function handleSkipOptional() {
     const trimmedName = displayName.trim();
     if (!trimmedName) {
-      setError('Your name is required.');
+      setError(t('onboarding.nameRequired'));
       return;
     }
 
@@ -176,160 +167,129 @@ export function OnboardingScreen() {
     try {
       await saveProfileAndAvatar();
     } catch (err) {
-      setError(formatApiError(err, 'Could not save your profile.'));
+      setError(formatApiError(err, t('onboarding.saveFailed')));
     } finally {
       setLoading(false);
     }
   }
 
+  const { colors, spacing, radii } = theme;
+  const font = { fontFamily: theme.typography.sans };
+  const caption = [theme.text.caption, font, { color: colors.textSecondary }];
+  const optionalLabel =
+    optionalChannel === 'email' ? t('onboarding.emailOptional') : t('onboarding.phoneOptional');
+
   return (
-    <ScreenContainer edges={['top', 'left', 'right', 'bottom']}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.flex}>
-        <ScrollView contentContainerStyle={styles.content}>
-          <BrandText variant="title">Set up your profile</BrandText>
-          <BrandText muted>
-            {user?.needsOnboarding
-              ? 'Finish your profile to start using Gocha. Your progress is saved when you continue.'
-              : 'Tell people who you are on Gocha.'}
-          </BrandText>
-
-          <Pressable onPress={pickAvatar} disabled={!MEDIA_PICKING_SUPPORTED} style={styles.avatarRow}>
-            {pendingAvatar && avatarPreview ? (
-              <Image source={{ uri: avatarPreview }} style={styles.avatar} />
-            ) : (
-              <ProfileAvatar
-                avatarUrl={user?.avatarUrl}
-                displayName={displayName || user?.displayName}
-                email={user?.email}
-                userId={user?.id}
-                size={96}
-                style={styles.avatar}
-              />
-            )}
-            {MEDIA_PICKING_SUPPORTED ? (
-              <BrandText style={{ color: theme.colors.primary }}>Add avatar (optional)</BrandText>
-            ) : null}
-          </Pressable>
-          <BrandText muted>
-            {MEDIA_PICKING_SUPPORTED
-              ? 'Skip avatar and we generate a character icon for you.'
-              : "We'll create a character icon for you. You can change it later on app.gocha.ai."}
-          </BrandText>
-
-          <BrandInput
-            placeholder="Name"
-            value={displayName}
-            onChangeText={setDisplayName}
-            autoComplete="name"
-          />
-          <BrandInput
-            placeholder="Username (optional, for @tags)"
-            value={username}
-            onChangeText={(text) => setUsername(text.toLowerCase())}
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-          <BrandInput
-            placeholder="Status"
-            value={status}
-            onChangeText={setStatus}
-          />
-          <BrandInput
-            placeholder="Bio"
-            value={bio}
-            onChangeText={setBio}
-            multiline
-            style={styles.bio}
-          />
-          {linkStep ? (
-            <BrandInput
-              placeholder="6-digit code"
-              value={linkCode}
-              onChangeText={(text) => setLinkCode(text.replace(/\D/g, '').slice(0, 6))}
-              keyboardType="number-pad"
-              autoComplete="one-time-code"
-            />
-          ) : showOptionalContact ? (
-            <BrandInput
-              placeholder={optionalChannel === 'email' ? 'Email (optional)' : 'Phone (optional)'}
-              value={optionalContact}
-              onChangeText={setOptionalContact}
-              autoCapitalize="none"
-              keyboardType={optionalChannel === 'email' ? 'email-address' : 'phone-pad'}
-              autoComplete={optionalChannel === 'email' ? 'email' : 'tel'}
-            />
+    <AuthLayout
+      title={t('onboarding.title')}
+      subtitle={user?.needsOnboarding ? t('onboarding.subtitleRequired') : t('onboarding.subtitle')}>
+      <Pressable
+        onPress={pickAvatar}
+        disabled={!MEDIA_PICKING_SUPPORTED}
+        accessibilityRole={MEDIA_PICKING_SUPPORTED ? 'button' : undefined}
+        style={[styles.avatarRow, { gap: spacing.md }]}>
+        <Avatar
+          name={displayName || user?.displayName || ''}
+          uri={avatarPreview}
+          size="large"
+          decorative
+        />
+        <View style={styles.flex}>
+          {MEDIA_PICKING_SUPPORTED ? (
+            <Text style={[theme.text.label, font, { color: colors.primaryText }]}>
+              {t('onboarding.addAvatar')}
+            </Text>
           ) : null}
+          <Text style={caption}>
+            {MEDIA_PICKING_SUPPORTED ? t('onboarding.avatarHint') : t('onboarding.avatarHintWeb')}
+          </Text>
+        </View>
+      </Pressable>
 
-          <View
-            style={[
-              styles.toggleCard,
-              {
-                backgroundColor: theme.colors.card,
-                borderColor: theme.colors.border,
-                borderRadius: theme.radii.card,
-              },
-            ]}>
-            <SettingsToggleRow
-              icon="search-outline"
-              label="Discoverable in search"
+      <TextField
+        label={t('onboarding.name')}
+        value={displayName}
+        onChangeText={setDisplayName}
+        autoComplete="name"
+      />
+      <TextField
+        label={t('onboarding.username')}
+        helperText={t('onboarding.usernameHint')}
+        value={username}
+        onChangeText={(text) => setUsername(text.toLowerCase())}
+        autoCapitalize="none"
+        autoCorrect={false}
+      />
+      <TextField label={t('onboarding.status')} value={status} onChangeText={setStatus} />
+      <TextField label={t('onboarding.bio')} value={bio} onChangeText={setBio} multiline />
+      {linkStep ? (
+        <TextField
+          label={t('auth.codeLabel')}
+          value={linkCode}
+          onChangeText={(text) => setLinkCode(text.replace(/\D/g, '').slice(0, 6))}
+          keyboardType="number-pad"
+          autoComplete="one-time-code"
+        />
+      ) : showOptionalContact ? (
+        <TextField
+          label={optionalLabel}
+          value={optionalContact}
+          onChangeText={setOptionalContact}
+          autoCapitalize="none"
+          keyboardType={optionalChannel === 'email' ? 'email-address' : 'phone-pad'}
+          autoComplete={optionalChannel === 'email' ? 'email' : 'tel'}
+        />
+      ) : null}
+
+      <View
+        style={[
+          styles.card,
+          { backgroundColor: colors.surface, borderColor: colors.border, borderRadius: radii.card },
+        ]}>
+        <ListRow
+          icon="search-outline"
+          title={t('onboarding.discoverable')}
+          subtitle={t('onboarding.discoverableHint')}
+          divider={false}
+          right={
+            <Switch
               value={discoverable}
               onValueChange={setDiscoverable}
+              accessibilityLabel={t('onboarding.discoverable')}
             />
-          </View>
-          <BrandText muted>
-            When off, global search will not return your profile by name or email.
-          </BrandText>
+          }
+        />
+      </View>
 
-          {optionalChannel === 'phone' && showOptionalContact ? <RecaptchaSlot /> : null}
+      {optionalChannel === 'phone' && showOptionalContact ? <RecaptchaSlot /> : null}
 
-          {error ? (
-            <BrandText style={{ color: theme.colors.destructive }}>{error}</BrandText>
-          ) : null}
+      {error ? <Banner tone="error" message={error} /> : null}
 
-          <CtaButton
-            label={linkStep ? 'Verify and continue' : 'Continue'}
-            loading={loading}
-            onPress={handleSubmit}
-          />
-          {optionalChannel === 'phone' && showOptionalContact ? <RecaptchaLegalNote /> : null}
-          {optionalContact.trim() || linkStep ? (
-            <Pressable onPress={() => { void handleSkipOptional(); }}>
-              <BrandText muted style={{ textAlign: 'center' }}>
-                Skip {optionalChannel === 'email' ? 'email' : 'phone'}
-              </BrandText>
-            </Pressable>
-          ) : null}
-        </ScrollView>
-      </KeyboardAvoidingView>
-    </ScreenContainer>
+      <Button
+        fullWidth
+        label={linkStep ? t('onboarding.verifyAndContinue') : t('consent.continue')}
+        loading={loading}
+        onPress={() => {
+          void handleSubmit();
+        }}
+      />
+      {optionalChannel === 'phone' && showOptionalContact ? <RecaptchaLegalNote /> : null}
+      {optionalContact.trim() || linkStep ? (
+        <Button
+          fullWidth
+          variant="ghost"
+          label={optionalChannel === 'email' ? t('onboarding.skipEmail') : t('onboarding.skipPhone')}
+          onPress={() => {
+            void handleSkipOptional();
+          }}
+        />
+      ) : null}
+    </AuthLayout>
   );
 }
 
 const styles = StyleSheet.create({
+  avatarRow: { flexDirection: 'row', alignItems: 'center' },
   flex: { flex: 1 },
-  content: {
-    padding: 24,
-    gap: 12,
-  },
-  avatarRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    marginTop: 8,
-  },
-  avatar: {
-    width: 72,
-    height: 72,
-    borderRadius: 20,
-  },
-  bio: {
-    minHeight: 88,
-    textAlignVertical: 'top',
-  },
-  toggleCard: {
-    borderWidth: 1,
-    paddingHorizontal: 12,
-  },
+  card: { borderWidth: StyleSheet.hairlineWidth, overflow: 'hidden' },
 });
