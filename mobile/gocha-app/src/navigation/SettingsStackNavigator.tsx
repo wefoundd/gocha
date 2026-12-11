@@ -13,6 +13,8 @@ import { LanguageSettingsScreen } from '../screens/settings/LanguageSettingsScre
 import { BusinessListingFormScreen } from '../screens/businesses/BusinessListingFormScreen';
 import { BusinessPhotosScreen } from '../screens/businesses/BusinessPhotosScreen';
 import { CatalogEditorScreen } from '../screens/businesses/CatalogEditorScreen';
+import { OrdersScreen } from '../screens/businesses/OrdersScreen';
+import { OrderDetailScreen } from '../screens/businesses/OrderDetailScreen';
 import { BlockedChatsScreen } from '../screens/chats/BlockedChatsScreen';
 import { ChatLabelsSettingsScreen } from '../screens/chats/ChatLabelsSettingsScreen';
 import { ChatListsSettingsScreen } from '../screens/chats/ChatListsSettingsScreen';
@@ -41,6 +43,9 @@ export function SettingsStackNavigator() {
       <Stack.Screen name="BusinessVerification" component={BusinessVerificationScreen} />
       <Stack.Screen name="BusinessCatalog" component={CatalogEditorScreen} />
       <Stack.Screen name="BusinessPhotos" component={BusinessPhotosScreen} />
+      <Stack.Screen name="BusinessOrders" component={OrdersScreen} />
+      <Stack.Screen name="OrderHistory" component={OrdersScreen} />
+      <Stack.Screen name="OrderDetail" component={OrderDetailScreen} />
       <Stack.Screen name="UsernameSettings" component={UsernameSettingsScreen} />
       <Stack.Screen name="LanguageSettings" component={LanguageSettingsScreen} />
       <Stack.Screen name="BlockedChats" component={BlockedChatsScreen} />

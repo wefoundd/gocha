@@ -154,7 +154,7 @@ All under `auth:sanctum`. Creation is limited to `orders.create_per_minute` (10)
 | Method | Path | Who | Notes |
 |---|---|---|---|
 | POST | `/businesses/{id}/orders` | customer | `{idempotencyKey, fulfilment, address?, pickupNote?, note?, conversationId?, draft?, lines[{itemId, quantity, options[valueId]}]}` → 201 `{order}` (200 on a replay) |
-| GET | `/orders` | customer | own orders, newest first; `status`, `limit` (max 50), `before` (id) → `{orders, paging{nextBefore}}` |
+| GET | `/orders` | customer | own orders, newest first; `status`, `group` (3-12), `limit` (max 50), `before` (id) → `{orders, paging{nextBefore}}` |
 | GET | `/orders/{id}` | customer | `{order}` with `history` |
 | POST | `/orders/{id}/submit`, `/orders/{id}/cancel` | customer | cancel takes `reason?` |
 | GET | `/businesses/mine/{id}/orders`, `.../orders/{order}` | owner | drafts are left out |
@@ -176,6 +176,8 @@ Payloads are per viewer and carry flags like `message.post`: `nextStatuses` (whe
 **3-11 (chat cards).** Create through `CommerceService::placeOrder` / `requestReservation` with the business chat's `conversationId`; never insert orders directly. Build the card from the order payload; show actions from `nextStatuses` / `canCancel`; send actions to the routes above. Treat 409 `ALREADY_IN_STATUS` / `INVALID_TRANSITION` as "refresh the card" (the body has the current `status`). 3-10 sends no realtime event or push: add them after commit at the two places a status is written, `moveOrder` and `moveReservation`.
 
 **3-12 (business screen).** The business list and transition routes above. One-tap buttons come from `nextStatuses`. A reservation's payment order is not in the order list; it is `reservation.payment`.
+
+**Built in 3-12.** Every list route (orders and reservations, owner and customer) takes `group`, a list filter of several statuses: orders `active` (`paid` to `ready`), `awaiting_payment` (`draft`, `awaiting_payment`; a business never sees drafts), `done` (`delivered`, `completed`), `cancelled` (`cancelled`, `expired`, `refunded`); reservations `active` (`requested`, `confirmed`), `done` (`completed`, `no_show`), `cancelled` (`declined`, `cancelled`). `OrderStatus::listGroups()` / `ReservationStatus::listGroups()`; `OrderListFilterTest` pins that every status is in one group and that nothing crosses businesses. The app's rules (next step, refund choices) are in `mobile/gocha-app/src/business/orderActions.ts`. A business cancelling a paid reservation always refunds in the app: it never sends `refund: false` for a reservation (section 10 leaves that open).
 
 **3-14 (Stripe).**
 - Create the PaymentIntent for an `awaiting_payment` order with a Stripe idempotency key built from the order id, then `attachPaymentIntent(orderId, intentId)`: one intent per order, a second call returns the first id.
