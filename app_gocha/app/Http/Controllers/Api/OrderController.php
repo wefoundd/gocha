@@ -169,13 +169,17 @@ class OrderController extends Controller
 
     /**
      * Newest first. `before` is the id of the last order of the previous page.
+     * `status` is one status, `group` one of OrderStatus::listGroups().
      *
      * @param  list<string>  $statuses
      */
     private function page(Request $request, Builder $query, string $viewer, array $statuses): JsonResponse
     {
+        $groups = OrderStatus::listGroups();
         $data = $request->validate([
             'status' => ['sometimes', Rule::in($statuses)],
+            // A list filter of the order screens (3-12): several statuses at once.
+            'group' => ['sometimes', Rule::in(array_keys($groups))],
             'limit' => ['sometimes', 'integer', 'min:1', 'max:50'],
             'before' => ['sometimes', 'integer', 'min:1'],
         ]);
@@ -183,6 +187,7 @@ class OrderController extends Controller
 
         $rows = $query
             ->when(isset($data['status']), fn (Builder $q) => $q->where('status', $data['status']))
+            ->when(isset($data['group']), fn (Builder $q) => $q->whereIn('status', $groups[$data['group']]))
             ->when(isset($data['before']), fn (Builder $q) => $q->where('id', '<', (int) $data['before']))
             ->with(['lines', 'customer'])
             ->orderByDesc('id')

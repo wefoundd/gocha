@@ -72,4 +72,21 @@ final class OrderStatus
     {
         return [self::DRAFT, self::AWAITING_PAYMENT, self::PAID, self::RECEIVED];
     }
+
+    /**
+     * The list filters of the order screens (3-12): `group` on the order list
+     * routes. Every status is in exactly one group. A business never sees a
+     * draft, whatever the group.
+     *
+     * @return array<string, list<string>>
+     */
+    public static function listGroups(): array
+    {
+        return [
+            'active' => [self::PAID, self::RECEIVED, self::PREPARING, self::OUT_FOR_DELIVERY, self::READY],
+            'awaiting_payment' => [self::DRAFT, self::AWAITING_PAYMENT],
+            'done' => [self::DELIVERED, self::COMPLETED],
+            'cancelled' => [self::CANCELLED, self::EXPIRED, self::REFUNDED],
+        ];
+    }
 }
