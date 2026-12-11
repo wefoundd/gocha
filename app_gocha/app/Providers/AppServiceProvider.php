@@ -7,6 +7,8 @@ use App\Services\Calls\CallMediaProviderFactory;
 use App\Services\Calls\CallRealtime;
 use App\Services\Chat\ChatRealtime;
 use App\Services\Chat\MessageSequencer;
+use App\Services\Payments\StripeGateway;
+use App\Services\Payments\StripeSdkGateway;
 use App\Services\Push\PushSender;
 use App\Services\Push\PushSenderFactory;
 use App\Services\WebsiteReader\DnsHostResolver;
@@ -30,6 +32,22 @@ class AppServiceProvider extends ServiceProvider
 
         // Website reader (3-04): the real DNS lookup; tests bind a fake.
         $this->app->bind(HostResolver::class, DnsHostResolver::class);
+
+        // Stripe (3-14): every Stripe call goes through this; tests bind a fake.
+        // Built only when first used, so a server without keys still boots.
+        $this->app->singleton(StripeGateway::class, function () {
+            $curl = new \Stripe\HttpClient\CurlClient();
+            $curl->setTimeout((int) config('payments.stripe.timeout_seconds', 20));
+            $curl->setConnectTimeout(10);
+            \Stripe\ApiRequestor::setHttpClient($curl);
+
+            return new StripeSdkGateway(
+                (string) config('payments.stripe.secret_key'),
+                (string) config('payments.stripe.api_version'),
+                (string) config('payments.stripe.account_api'),
+                (int) config('payments.stripe.max_network_retries', 2),
+            );
+        });
 
         // livekit or null, from config (docs/design/calls-backend.md).
         $this->app->singleton(CallMediaProvider::class, fn () => CallMediaProviderFactory::make());

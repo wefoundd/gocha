@@ -43,6 +43,12 @@ class Kernel extends ConsoleKernel
         $schedule->command('gocha:orders-expire')
             ->everyMinute()
             ->withoutOverlapping(2);
+
+        // The payment ledger against Stripe, previous three UTC days
+        // (docs/design/payments-stripe.md section 10). Does nothing without a Stripe key.
+        $schedule->command('gocha:payments-reconcile')
+            ->dailyAt('03:20')
+            ->withoutOverlapping(60);
     }
 
     /**

@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\SafetyController;
 use App\Http\Controllers\Api\AccountLinkController;
 use App\Http\Controllers\Api\AccountSettingsController;
 use App\Http\Controllers\Api\Admin\AdminBusinessListingController;
+use App\Http\Controllers\Api\Admin\AdminPaymentSettingsController;
 use App\Http\Controllers\Api\Admin\AdminVerificationController;
 use App\Http\Controllers\Api\AuthOtpController;
 use App\Http\Controllers\Api\AuthReviewLoginController;
@@ -16,6 +17,10 @@ use App\Http\Controllers\Api\BusinessPhotoController;
 use App\Http\Controllers\Api\BusinessWebsiteReadController;
 use App\Http\Controllers\Api\CatalogController;
 use App\Http\Controllers\Api\OrderController;
+use App\Http\Controllers\Api\OrderPaymentController;
+use App\Http\Controllers\Api\PaymentAccountController;
+use App\Http\Controllers\Api\StripeWebhookController;
+use App\Services\Payments\Payments;
 use App\Http\Controllers\Api\ReservationController;
 use App\Http\Controllers\Api\CallController;
 use App\Http\Controllers\Api\CallWebhookController;
@@ -82,6 +87,8 @@ Route::get('/meta', function (FirebasePhoneAuthService $firebasePhone, ReviewLog
             : null,
         // False: the apps hide the call buttons and the call endpoints answer 404.
         'calls' => ['enabled' => CallService::enabled()],
+        // False: the apps hide paying by card and the payment endpoints answer 404 (3-14).
+        'payments_enabled' => Payments::enabled(),
         'languages' => AppLanguage::options(),
         'defaultLanguage' => AppLanguage::DEFAULT,
     ]);
@@ -130,6 +137,27 @@ Route::post('/auth/switch', [AuthOtpController::class, 'switchSession'])
 // POST is the supported method; GET stays for shipped builds.
 Route::match(['get', 'post'], '/auth/clear-session', [AuthOtpController::class, 'clearSession']);
 Route::post('/auth/logout', [AuthOtpController::class, 'logout']);
+
+// Stripe (3-14, docs/design/payments-stripe.md). No session: Stripe's signature
+// over the raw body is the credential, one secret per endpoint. Outside the
+// shared `api` limit (Stripe sends bursts) and not behind the payments switch.
+Route::withoutMiddleware([ThrottleRequests::class.':api'])->group(function () {
+    Route::post('/webhooks/stripe/connect', [StripeWebhookController::class, 'connect'])
+        ->middleware('throttle:stripe-webhook');
+    Route::post('/webhooks/stripe/platform', [StripeWebhookController::class, 'platform'])
+        ->middleware('throttle:stripe-webhook');
+});
+
+// Where Stripe sends the owner's browser during hosted onboarding. No session
+// there either: the link is signed by us and expires.
+Route::middleware(['signed', 'throttle:20,1'])->group(function () {
+    Route::get('/payments/onboarding/{businessListing}/refresh', [PaymentAccountController::class, 'onboardingRefresh'])
+        ->whereNumber('businessListing')
+        ->name('payments.onboarding.refresh');
+    Route::get('/payments/onboarding/{businessListing}/return', [PaymentAccountController::class, 'onboardingReturn'])
+        ->whereNumber('businessListing')
+        ->name('payments.onboarding.return');
+});
 
 // Calls (1B-02, docs/design/calls-backend.md). These routes have their own limits
 // instead of the shared `api` one, so chat traffic cannot stop someone answering
@@ -296,6 +324,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/orders/{order}', [OrderController::class, 'show'])->whereNumber('order');
     Route::post('/orders/{order}/submit', [OrderController::class, 'submit'])->whereNumber('order');
     Route::post('/orders/{order}/cancel', [OrderController::class, 'cancel'])->whereNumber('order');
+    // 3-14: what the payment sheet needs. Never marks the order paid.
+    Route::post('/orders/{order}/payment', [OrderPaymentController::class, 'start'])->whereNumber('order')
+        ->middleware('throttle:payments-start');
     Route::get('/reservations', [ReservationController::class, 'index']);
     Route::get('/reservations/{reservation}', [ReservationController::class, 'show'])->whereNumber('reservation');
     Route::post('/reservations/{reservation}/cancel', [ReservationController::class, 'cancel'])->whereNumber('reservation');
@@ -305,9 +336,19 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/orders', [OrderController::class, 'businessIndex']);
         Route::get('/orders/{order}', [OrderController::class, 'businessShow'])->whereNumber('order');
         Route::post('/orders/{order}/transition', [OrderController::class, 'businessTransition'])->whereNumber('order');
+        Route::post('/orders/{order}/refunds', [OrderPaymentController::class, 'refund'])->whereNumber('order')
+            ->middleware('throttle:20,1');
         Route::get('/reservations', [ReservationController::class, 'businessIndex']);
         Route::get('/reservations/{reservation}', [ReservationController::class, 'businessShow'])->whereNumber('reservation');
         Route::post('/reservations/{reservation}/transition', [ReservationController::class, 'businessTransition'])->whereNumber('reservation');
+
+        // The business's Stripe account (3-14). 404 while payments are off.
+        Route::get('/payments', [PaymentAccountController::class, 'show']);
+        Route::get('/payments/payouts', [PaymentAccountController::class, 'payouts']);
+        Route::middleware('throttle:10,1')->group(function () {
+            Route::post('/payments/account', [PaymentAccountController::class, 'store']);
+            Route::post('/payments/onboarding-link', [PaymentAccountController::class, 'onboardingLink']);
+        });
     });
 
     Route::get('/groups/mine', [CommunityGroupController::class, 'mine']);
@@ -328,6 +369,9 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/business-listings', [AdminBusinessListingController::class, 'index']);
         Route::post('/business-listings/{businessListing}/approve', [AdminBusinessListingController::class, 'approve']);
         Route::post('/business-listings/{businessListing}/reject', [AdminBusinessListingController::class, 'reject']);
+
+        Route::get('/payments/fee', [AdminPaymentSettingsController::class, 'show']);
+        Route::put('/payments/fee', [AdminPaymentSettingsController::class, 'update']);
 
         Route::get('/verifications', [AdminVerificationController::class, 'index']);
         Route::post('/verifications/{verificationSubmission}/approve', [AdminVerificationController::class, 'approve']);

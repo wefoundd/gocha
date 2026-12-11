@@ -27,6 +27,12 @@ class OrderPolicy
         return $this->isCustomer($user, $order);
     }
 
+    /** Start the payment of the order (3-14). */
+    public function pay(User $user, Order $order): bool
+    {
+        return $this->isCustomer($user, $order);
+    }
+
     private function isCustomer(User $user, Order $order): bool
     {
         return $order->customer_user_id !== null && (int) $order->customer_user_id === (int) $user->id;
