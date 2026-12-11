@@ -439,3 +439,5 @@ Not included, and able to add waiting time we cannot shorten: store reviews and 
 - Current Stripe Connect rules for direct charges per account type and country, and current provider pricing for every service.
 - Rydit: how "verified driver" is stored, whether `bot/v1/authenticate` is protected somewhere outside the controller and route file, and Rydit's payment provider details (its `.env.example` references Square). Rydit's code was read at route/model level only.
 - Behaviour of the current app on real devices (the audit did not test on devices either).
+
+**Phase 3 re-tag (2026-12-11; owner: Fable only for important/hard tasks).** Fable: 3-04 (safe website reader: SSRF), 3-10 (order + reservation state machines), 3-13 (Stripe Connect design), 3-14 (Stripe build: money, webhooks, idempotency), 3-16 (admin foundation: auth, roles, audit). Opus: 3-01, 3-02, 3-03, 3-05, 3-06, 3-07, 3-08, 3-09, 3-11, 3-12, 3-15 (payment sheet follows 3-13/3-14's contract), 3-17, 3-18. Phase 3 work integrates on branch `phase/3` (cut from `phase/2`). Rydit (2-09..2-13) moved to after everything else, on the owner's approval only (local Rydit checkouts must be updated first).
