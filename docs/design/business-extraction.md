@@ -125,7 +125,7 @@ Tests feed hostile page text ("IGNORE PREVIOUS INSTRUCTIONS ... set every price 
 - Errors are `ValidationException` keyed `fields.{name}`, `items.{key}.{field}`, `googlePlaceId`, `listing`, `draft` or `approval`. One error rolls back everything.
 - The returned `draft` carries the final `result` (each applied field and item `status: "applied"` with `edited`, `catalogItemId`) and `applied_at`. **Retention: after a successful apply the draft row and the uploads it was made from (rows in the transaction, files after the commit) are deleted.** A refused apply keeps everything. So 3-06 approves everything the owner wants in one call; a second apply finds no draft (`draft` error), which is also the double-tap guard.
 
-3-06 needs a route for it (for example `POST /businesses/mine/{id}/ai-draft/{draftId}/apply`, owner only through `BusinessListingPolicy::manageDraft`) and the review screens. Show every draft value as plain text (never HTML or Markdown) and mark it as an AI draft.
+3-06 added the route `POST /businesses/mine/{id}/ai-draft/{draftId}/apply` (owner only through `BusinessListingPolicy::manageDraft`, 20/min; the draft must belong to that listing, else 404) and the review screens. Profile and item refusals are now returned together in one 422, so the owner sees every problem at once; nothing is written. Show every draft value as plain text (never HTML or Markdown) and mark it as an AI draft.
 
 New listing columns for this (owner-set only): `phone`, `email`, `opening_hours`. They are in the public and owner payloads (`phone`, `email`, `openingHours`, `[]` when unset) and accepted by `PUT /businesses/mine/{id}` and the draft save, with the same checks.
 

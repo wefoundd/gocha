@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\BusinessListing;
 use App\Models\VerificationSubmission;
+use App\Rules\SniffedUpload;
 use App\Services\Media\PrivateMedia;
 use App\Services\Verification\VerificationService;
 use App\Support\VerificationStatus;
@@ -38,7 +39,7 @@ class VerificationController extends Controller
     public function submitUserIdentity(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'document' => ['required', 'file', 'image', 'max:5120'],
+            'document' => SniffedUpload::image(5120),
         ]);
 
         $path = $validated['document']->store('verification/user', $this->media->diskName());
@@ -82,7 +83,7 @@ class VerificationController extends Controller
         // A photo or a PDF. `mimes` checks the file's content, not its name, and
         // store() names it with the extension that content implies.
         $validated = $request->validate([
-            'document' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,heic,heif,pdf', 'max:10240'],
+            'document' => SniffedUpload::image(10240, ['jpg', 'jpeg', 'png', 'webp', 'heic', 'heif', 'pdf']),
         ]);
 
         $path = $validated['document']->store('verification/business', $this->media->diskName());

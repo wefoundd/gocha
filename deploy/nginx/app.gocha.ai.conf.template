@@ -11,11 +11,50 @@ server {
     add_header X-Content-Type-Options "nosniff";
     charset utf-8;
 
+    # User uploads (docs/ops/security-hotfix-svg.md). Served as files only: never the SPA
+    # shell and never PHP. If a stored file is opened directly it runs nothing: the
+    # policy below applies to navigation, not to <img>/<video>/<audio> in the app.
+    # add_header here replaces the server-level ones, so nosniff is repeated.
+    location ^~ /storage/ {
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Content-Security-Policy "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'" always;
+
+        location ~ /\. {
+            deny all;
+        }
+
+        # Documents that a browser would render as a page download instead.
+        location ~* \.(svgz?|html?|xhtml|xht|xml|xsl|xslt)$ {
+            add_header X-Content-Type-Options "nosniff" always;
+            add_header Content-Security-Policy "sandbox; default-src 'none'; img-src 'self' data:; media-src 'self'; style-src 'unsafe-inline'" always;
+            add_header Content-Disposition "attachment" always;
+            try_files $uri =404;
+        }
+
+        try_files $uri =404;
+    }
+
     location ^~ /api {
         try_files $uri $uri/ /index.php?$query_string;
     }
 
     location ^~ /sanctum {
+        try_files $uri $uri/ /index.php?$query_string;
+    }
+
+    # Web admin (3-16, docs/ops/admin.md): /admin is server-rendered by Laravel, not the SPA.
+    # Without these blocks /admin falls through to `location /` and shows the app shell.
+    # Only /admin and /admin/... match (not /administrator or /admin.php). The admin has
+    # no asset files (styles are inline). `^~` skips the regex blocks below, so the
+    # dotfile deny is repeated inside.
+    location = /admin {
+        try_files $uri /index.php?$query_string;
+    }
+
+    location ^~ /admin/ {
+        location ~ /\. {
+            deny all;
+        }
         try_files $uri $uri/ /index.php?$query_string;
     }
 

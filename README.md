@@ -10,6 +10,7 @@ Development rules live in the personal-playbook skills (`ship-and-deploy`, `secu
 - `mobile/gocha-app/` — React Native app (Chats, Catch Up, Discover, Calls, Settings)
 - `scripts/` — Infisical pull and Contabo deploy helpers
 - `deploy/nginx/app.gocha.ai.conf.template` — nginx vhost for the app host
+- Web admin at `/admin` (staff sign-in with 2FA, roles, audit log): `docs/design/admin.md`, server steps in `docs/ops/admin.md`
 - `PLATFORM_MAP.txt` — server and stack map
 
 Production app hostname: `app.gocha.ai` (nginx + Let’s Encrypt on Contabo). Marketing site: `gocha.ai` (separate host).

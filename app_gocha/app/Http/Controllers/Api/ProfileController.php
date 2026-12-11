@@ -8,6 +8,7 @@ use App\Models\BusinessListing;
 use App\Models\CatchUpBrief;
 use App\Models\User;
 use App\Models\UserBlock;
+use App\Rules\SniffedUpload;
 use App\Services\Business\BusinessListingService;
 use App\Services\Business\Extraction\BusinessDraftService;
 use App\Services\Profile\CharacterAvatarService;
@@ -228,7 +229,7 @@ class ProfileController extends Controller
     public function uploadAvatar(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'avatar' => ['required', 'file', 'image', 'max:2048'],
+            'avatar' => SniffedUpload::image(2048),
         ]);
 
         $file = $validated['avatar'];

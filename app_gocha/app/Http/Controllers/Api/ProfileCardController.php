@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\ProfileCard;
 use App\Models\ProfileCardAccess;
 use App\Models\User;
+use App\Rules\SniffedUpload;
 use App\Services\Profile\ProfileCardService;
 use App\Support\ProfileCardAccessStatus;
 use App\Support\ProfileCardType;
@@ -71,7 +72,7 @@ class ProfileCardController extends Controller
         $this->cards->assertOwner($profileCard, $request->user());
 
         $request->validate([
-            'photo' => ['required', 'file', 'image', 'max:5120'],
+            'photo' => SniffedUpload::image(5120),
         ]);
 
         $path = $request->file('photo')->store('profile-cards', 'public');
