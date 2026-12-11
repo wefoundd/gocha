@@ -29,7 +29,8 @@ final class Card
 
     /**
      * @param  array<string, mixed>  $slots  any of: media, body, rows, choices, choiceMode,
-     *                                       primaryAction, secondaryAction, statusBadge, footnote, compact
+     *                                       primaryAction, secondaryAction, statusBadge, footnote, compact,
+     *                                       extraActions, subject
      * @return array<string, mixed>
      */
     public static function make(string $type, string $title, array $slots = []): array
@@ -50,6 +51,13 @@ final class Card
             'statusBadge' => $slots['statusBadge'] ?? null,
             'footnote' => $slots['footnote'] ?? null,
             'compact' => (bool) ($slots['compact'] ?? false),
+            // 3-11: more buttons after the two main ones (an owner's "No-show"
+            // next to "Completed"), drawn as secondary buttons.
+            'extraActions' => array_values(array_filter($slots['extraActions'] ?? [], fn ($action) => is_array($action))),
+            // 3-11: what an order or reservation card is about, so the app can
+            // send its buttons to the order API ({kind, id, businessId, role,
+            // ...}); null for group posts, whose buttons go to `act`.
+            'subject' => is_array($slots['subject'] ?? null) ? $slots['subject'] : null,
         ];
     }
 

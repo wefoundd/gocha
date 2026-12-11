@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\BusinessListing;
+use App\Models\Conversation;
 use App\Models\Order;
+use App\Services\Business\BusinessChatService;
 use App\Services\Commerce\CommerceService;
 use App\Support\BusinessListingStatus;
 use App\Support\IdempotencyKey;
@@ -51,6 +53,10 @@ class OrderController extends Controller
             'lines.*.options' => ['sometimes', 'array', 'max:300'],
             'lines.*.options.*' => ['integer', 'min:1'],
         ]);
+
+        // 3-11: the card goes into the business chat, so the chat must be open
+        // to the customer (BusinessChatService::assertCustomerCanSend).
+        $this->assertChatOpen($request, $data['conversationId'] ?? null);
 
         [$order, $created] = $this->commerce->placeOrder($request->user(), $businessListing, $data);
 
@@ -150,6 +156,17 @@ class OrderController extends Controller
     }
 
     // ---- Shared ----------------------------------------------------------
+
+    private function assertChatOpen(Request $request, mixed $conversationId): void
+    {
+        if ($conversationId === null) {
+            return;
+        }
+        $chat = Conversation::query()->find((int) $conversationId);
+        if ($chat !== null && $chat->isBusinessCustomer($request->user())) {
+            app(BusinessChatService::class)->assertCustomerCanSend($chat, $request->user());
+        }
+    }
 
     /** Route model binding is not scoped; a draft is not the business's to see. */
     private function assertBelongs(BusinessListing $listing, Order $order): void

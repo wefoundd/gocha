@@ -16,6 +16,7 @@ use App\Support\BusinessListingStatus;
 use App\Support\CatalogItemType;
 use App\Support\CatalogOptionSelection;
 use App\Support\CommerceReason;
+use App\Support\CommerceText;
 use App\Support\FulfilmentType;
 use App\Support\OrderActor;
 use App\Support\OrderKind;
@@ -61,7 +62,10 @@ use Throwable;
  */
 class CommerceService
 {
-    public function __construct(private readonly ContentFilter $filter) {}
+    public function __construct(
+        private readonly ContentFilter $filter,
+        private readonly CommerceCards $cards,
+    ) {}
 
     // ---------------------------------------------------------------------
     // Orders: customer
@@ -112,7 +116,7 @@ class CommerceService
         $hash = $this->requestHash('order', (int) $business->id, $input);
 
         if ($existing = $this->replayedOrder($customer, $key, $hash)) {
-            return [$existing, false];
+            return [$this->withOrderCard($existing), false];
         }
 
         $this->assertMayBuyFrom($customer, $business);
@@ -127,12 +131,12 @@ class CommerceService
             // The same key arrived twice at once: the other request won, and
             // this transaction rolled back, stock included.
             if ($existing = $this->replayedOrder($customer, $key, $hash)) {
-                return [$existing, false];
+                return [$this->withOrderCard($existing), false];
             }
             throw $e;
         }
 
-        return [$this->freshOrder($order), true];
+        return [$this->withOrderCard($this->freshOrder($order)), true];
     }
 
     /** Draft → awaiting payment. The payment window starts again. */
@@ -457,8 +461,10 @@ class CommerceService
         ];
         $hash = $this->requestHash('reservation', (int) $business->id, $input);
 
+        $offset = CommerceText::offsetOf($data['startsAt'] instanceof CarbonInterface ? $data['startsAt']->toIso8601String() : $data['startsAt']);
+
         if ($existing = $this->replayedReservation($customer, $key, $hash)) {
-            return [$existing, false];
+            return [$this->withReservationCard($existing, $offset), false];
         }
 
         $this->assertMayBuyFrom($customer, $business);
@@ -470,12 +476,12 @@ class CommerceService
             );
         } catch (UniqueConstraintViolationException $e) {
             if ($existing = $this->replayedReservation($customer, $key, $hash)) {
-                return [$existing, false];
+                return [$this->withReservationCard($existing, $offset), false];
             }
             throw $e;
         }
 
-        return [$this->freshReservation($reservation), true];
+        return [$this->withReservationCard($this->freshReservation($reservation), $offset), true];
     }
 
     /**
@@ -1057,6 +1063,9 @@ class CommerceService
 
         $order->save();
         $this->audit(CommerceTransition::ORDER, (int) $order->id, $actor, $user, $from, $to, $reason, $note);
+
+        // 3-11: the chat card follows (realtime and push go out after commit).
+        $this->cards->orderMoved($order, $to, $actor, $user);
     }
 
     /** `$reservation` must be the locked row. Leaving `requested` / `confirmed` frees the slot. */
@@ -1081,6 +1090,9 @@ class CommerceService
         $reservation->save();
 
         $this->audit(CommerceTransition::RESERVATION, (int) $reservation->id, $actor, $user, $from, $to, $reason, $note);
+
+        // 3-11: the chat card follows (realtime and push go out after commit).
+        $this->cards->reservationMoved($reservation, $to, $actor, $user);
     }
 
     private function assertReservationMove(Reservation $reservation, string $to, string $actor): void
@@ -1552,6 +1564,29 @@ class CommerceService
             'note' => $note,
             'created_at' => now(),
         ]);
+    }
+
+    /**
+     * The order's card in its chat (3-11), written once after the create
+     * committed; a replay writes it if the first request failed after the
+     * order was stored.
+     */
+    private function withOrderCard(Order $order): Order
+    {
+        if ($order->conversation_id !== null && $order->message_id === null && $this->cards->postOrderCard($order)) {
+            return $this->freshOrder($order);
+        }
+
+        return $order;
+    }
+
+    private function withReservationCard(Reservation $reservation, ?string $offset): Reservation
+    {
+        if ($reservation->conversation_id !== null && $reservation->message_id === null && $this->cards->postReservationCard($reservation, $offset)) {
+            return $this->freshReservation($reservation);
+        }
+
+        return $reservation;
     }
 
     private function freshOrder(Order $order): Order
