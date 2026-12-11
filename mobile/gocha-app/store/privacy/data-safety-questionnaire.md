@@ -23,7 +23,8 @@ the two in step.
 - AI features are off by default. When a user turns them on, message text is sent
   to OpenAI for summaries, translation and Gocha AI replies. Once voice-note
   transcription is switched on (2-08, off by default), the audio of their voice
-  messages goes to OpenAI too, to make a transcript.
+  messages goes to OpenAI too, to make a transcript. Transcripts are kept as long as
+  the voice message and deleted with it, and wiped when the user turns AI off.
 - No analytics, crash reporting or ad SDKs, no device location, no contacts, no
   push notifications yet, no advertising ID, no Firebase on Android yet.
 

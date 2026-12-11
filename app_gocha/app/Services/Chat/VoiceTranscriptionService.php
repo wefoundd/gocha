@@ -17,6 +17,7 @@ use App\Services\Media\PrivateMedia;
 use App\Support\AppLanguage;
 use App\Support\MessageType;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -37,6 +38,7 @@ class VoiceTranscriptionService
         private readonly MeteredOpenAiClient $openai,
         private readonly MessageTranslationService $translations,
         private readonly PrivateMedia $media,
+        private readonly VoiceTranscoder $transcoder,
     ) {}
 
     public function enabled(): bool
@@ -83,15 +85,21 @@ class VoiceTranscriptionService
     }
 
     /**
-     * Run by TranscribeVoiceMessage. Returns the message when its transcript
-     * changed (so the job announces it), null when there is nothing to say.
+     * Run by TranscribeVoiceMessage. Returns the message (with its transcript
+     * row set, so payloads need no query) when the transcript changed and the
+     * job should announce it; null when there is nothing to say.
      */
     public function transcribe(int $messageId): ?Message
     {
-        $row = MessageTranscript::query()
+        // Claim: only one worker moves pending -> processing and may call OpenAI.
+        $claimed = MessageTranscript::query()
             ->where('message_id', $messageId)
             ->where('status', MessageTranscript::PENDING)
-            ->first();
+            ->update(['status' => MessageTranscript::PROCESSING, 'updated_at' => now()]);
+        if ($claimed !== 1) {
+            return null;
+        }
+        $row = MessageTranscript::query()->where('message_id', $messageId)->first();
         if (! $row) {
             return null;
         }
@@ -114,21 +122,19 @@ class VoiceTranscriptionService
         }
 
         $metadata = is_array($message->metadata) ? $message->metadata : [];
-        $seconds = max(1, (int) ($metadata['durationSec'] ?? 1));
-        $dayKey = 'gocha:transcribe:seconds:'.$sender->id.':'.now()->format('Ymd');
-        $cap = (int) config('gocha.transcription.daily_seconds_per_user', 3600);
-        if ((int) Cache::get($dayKey, 0) + $seconds > $cap) {
-            return $this->finish($row, $message, MessageTranscript::UNAVAILABLE, 'daily_cap');
-        }
-
         $path = is_string($metadata['mediaPath'] ?? null) ? $metadata['mediaPath'] : '';
         // The private disk (or the legacy public copy), never a public URL.
         $local = $path !== '' && PrivateMedia::isChatPath($path) ? $this->media->resolve($path) : null;
         if ($local === null) {
             return $this->finish($row, $message, MessageTranscript::FAILED, 'no_audio');
         }
-        if ((int) @filesize($local) > (int) config('gocha.transcription.max_bytes')) {
+        $bytes = (int) @filesize($local);
+        if ($bytes > (int) config('gocha.transcription.max_bytes')) {
             return $this->finish($row, $message, MessageTranscript::FAILED, 'too_large');
+        }
+
+        if (! $this->reserveDailyAllowance((int) $sender->id, $this->measuredSeconds($local, $bytes, $metadata))) {
+            return $this->finish($row, $message, MessageTranscript::UNAVAILABLE, 'daily_cap');
         }
 
         try {
@@ -144,23 +150,23 @@ class VoiceTranscriptionService
             return $this->finish($row, $message, MessageTranscript::FAILED, 'error');
         }
 
-        Cache::add($dayKey, 0, now()->endOfDay());
-        Cache::increment($dayKey, $seconds);
-
         if ($result['text'] === '') {
             return $this->finish($row, $message, MessageTranscript::FAILED, 'empty');
         }
 
-        $row->fill([
+        $language = self::languageCode($result['language']);
+        $done = $this->finish($row, $message, MessageTranscript::DONE, null, [
             'text' => $result['text'],
-            'language' => self::languageCode($result['language']),
+            'language' => $language,
             'translations' => null,
         ]);
-        $done = $this->finish($row, $message, MessageTranscript::DONE, null);
 
+        // Unknown language: nothing to compare with, so no translation fan-out.
         // One small job per language, so each stays inside the queue timeout.
-        foreach ($this->audienceLanguages($message, $row->language) as $language) {
-            TranslateVoiceTranscript::dispatch((int) $message->id, $language);
+        if ($done !== null && $language !== null) {
+            foreach ($this->audienceLanguages($message, $language) as $target) {
+                TranslateVoiceTranscript::dispatch((int) $message->id, $target);
+            }
         }
 
         return $done;
@@ -172,6 +178,10 @@ class VoiceTranscriptionService
      */
     public function translate(int $messageId, string $language): ?Message
     {
+        if (! $this->enabled()) {
+            return null;
+        }
+
         $row = MessageTranscript::query()
             ->where('message_id', $messageId)
             ->where('status', MessageTranscript::DONE)
@@ -191,16 +201,23 @@ class VoiceTranscriptionService
             return null;
         }
 
-        // Read again: another language's job may have written meanwhile.
-        $fresh = MessageTranscript::query()->whereKey($row->id)->first();
+        // Locked re-read: another language's job, a delete or a consent purge may have run meanwhile.
+        $fresh = DB::transaction(function () use ($row, $language, $translated) {
+            $fresh = MessageTranscript::query()->whereKey($row->id)->lockForUpdate()->first();
+            if (! $fresh || $fresh->status !== MessageTranscript::DONE) {
+                return null;
+            }
+            $all = is_array($fresh->translations) ? $fresh->translations : [];
+            $all[$language] = $translated;
+            $fresh->forceFill(['translations' => $all])->save();
+
+            return $fresh;
+        });
         if (! $fresh) {
             return null;
         }
-        $all = is_array($fresh->translations) ? $fresh->translations : [];
-        $all[$language] = $translated;
-        $fresh->forceFill(['translations' => $all])->save();
 
-        return $message;
+        return $message->setRelation('transcript', $fresh);
     }
 
     /** Called by the job's failed() hook: no transcript, ids only. */
@@ -208,8 +225,45 @@ class VoiceTranscriptionService
     {
         MessageTranscript::query()
             ->where('message_id', $messageId)
-            ->where('status', MessageTranscript::PENDING)
+            ->whereIn('status', [MessageTranscript::PENDING, MessageTranscript::PROCESSING])
             ->update(['status' => MessageTranscript::FAILED, 'reason' => 'job']);
+    }
+
+    /**
+     * The sender turned AI processing off: wipe the transcripts of their notes
+     * (text and translations gone, status unavailable). Returns the ids of the
+     * messages that changed, for the caller to announce. Run by the
+     * PurgeSenderTranscripts job.
+     *
+     * @return list<int>
+     */
+    public function purgeForSender(int $userId): array
+    {
+        $ids = MessageTranscript::query()
+            ->whereIn('message_id', Message::query()->select('id')->where('sender_user_id', $userId))
+            ->where(fn ($query) => $query->where('status', '!=', MessageTranscript::UNAVAILABLE)
+                ->orWhereNotNull('text')
+                ->orWhereNotNull('translations'))
+            ->pluck('message_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        foreach (array_chunk($ids, 500) as $chunk) {
+            MessageTranscript::query()->whereIn('message_id', $chunk)->update([
+                'status' => MessageTranscript::UNAVAILABLE,
+                'reason' => 'consent',
+                'text' => null,
+                'translations' => null,
+                'language' => null,
+                'updated_at' => now(),
+            ]);
+        }
+
+        if ($ids !== []) {
+            Log::info('gocha.transcription.purged', ['user_id' => $userId, 'count' => count($ids)]);
+        }
+
+        return $ids;
     }
 
     /**
@@ -237,7 +291,8 @@ class VoiceTranscriptionService
         }
 
         if ($row->status !== MessageTranscript::DONE) {
-            return $empty;
+            // `processing` is internal; clients see it as pending.
+            return $row->status === MessageTranscript::PROCESSING ? ['status' => MessageTranscript::PENDING] + $empty : $empty;
         }
 
         $original = (string) $row->text;
@@ -259,18 +314,74 @@ class VoiceTranscriptionService
         ];
     }
 
-    private function finish(MessageTranscript $row, Message $message, string $status, ?string $reason): Message
+    /**
+     * Ends a claimed row. Written only while it is still `processing`, under a
+     * row lock: a note deleted meanwhile stays deleted (no insert), and a
+     * consent purge that ran meanwhile is not overwritten with text.
+     *
+     * @param  array<string, mixed>  $fields
+     */
+    private function finish(MessageTranscript $row, Message $message, string $status, ?string $reason, array $fields = []): ?Message
     {
-        // An update, never an insert: a note deleted meanwhile stays deleted.
-        $row->forceFill(['status' => $status, 'reason' => $reason])->save();
+        $saved = DB::transaction(function () use ($row, $status, $reason, $fields) {
+            $fresh = MessageTranscript::query()->whereKey($row->id)->lockForUpdate()->first();
+            if (! $fresh || $fresh->status !== MessageTranscript::PROCESSING) {
+                return null;
+            }
+            $fresh->forceFill([...$fields, 'status' => $status, 'reason' => $reason])->save();
+
+            return $fresh;
+        });
 
         Log::info('gocha.transcription.finished', [
             'message_id' => $message->id,
-            'status' => $status,
+            'status' => $saved ? $status : 'superseded',
             'reason' => $reason,
         ]);
 
-        return $message;
+        return $saved ? $message->setRelation('transcript', $saved) : null;
+    }
+
+    /**
+     * Seconds to count against the sender's daily cap: measured by ffprobe,
+     * else estimated from the file size; never less than the client's claim.
+     *
+     * @param  array<string, mixed>  $metadata
+     */
+    private function measuredSeconds(string $local, int $bytes, array $metadata): int
+    {
+        $measured = $this->transcoder->durationSeconds($local);
+        $estimate = $measured ?? $bytes / max(1, (int) config('gocha.transcription.estimate_bytes_per_second', 4000));
+        $claimed = is_numeric($metadata['durationSec'] ?? null) ? (int) $metadata['durationSec'] : 0;
+
+        return max(1, (int) ceil($estimate), $claimed);
+    }
+
+    /**
+     * Reserve before the call: increment first, then compare, so parallel
+     * workers cannot both pass the last slot. A refused note gives its share back.
+     */
+    private function reserveDailyAllowance(int $userId, int $seconds): bool
+    {
+        $day = now()->format('Ymd');
+        $secondsKey = 'gocha:transcribe:seconds:'.$userId.':'.$day;
+        $notesKey = 'gocha:transcribe:notes:'.$userId.':'.$day;
+        Cache::add($secondsKey, 0, now()->endOfDay());
+        Cache::add($notesKey, 0, now()->endOfDay());
+
+        $usedSeconds = (int) Cache::increment($secondsKey, $seconds);
+        $usedNotes = (int) Cache::increment($notesKey);
+        if (
+            $usedSeconds <= (int) config('gocha.transcription.daily_seconds_per_user', 3600)
+            && $usedNotes <= (int) config('gocha.transcription.daily_notes_per_user', 200)
+        ) {
+            return true;
+        }
+
+        Cache::decrement($secondsKey, $seconds);
+        Cache::decrement($notesKey);
+
+        return false;
     }
 
     /**

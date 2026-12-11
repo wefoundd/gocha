@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Jobs\Chat\PurgeSenderTranscripts;
 use App\Models\BusinessListing;
 use App\Models\CatchUpBrief;
 use App\Models\User;
@@ -299,6 +300,8 @@ class ProfileController extends Controller
         if (! $validated['enabled']) {
             // Turning AI off also removes the summaries it already produced.
             CatchUpBrief::query()->where('user_id', $user->id)->delete();
+            // ...and the transcripts of their voice notes (2-08).
+            PurgeSenderTranscripts::dispatch((int) $user->id)->afterCommit();
         }
 
         return response()->json([

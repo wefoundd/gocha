@@ -191,6 +191,7 @@ return [
     'voice' => [
         'transcode' => env('GOCHA_VOICE_TRANSCODE', true),
         'ffmpeg_path' => env('GOCHA_FFMPEG_PATH', 'ffmpeg'),
+        'ffprobe_path' => env('GOCHA_FFPROBE_PATH', 'ffprobe'),
         'transcode_timeout_seconds' => 20,
     ],
 
@@ -206,8 +207,15 @@ return [
         'timeout' => 60,
         // Own budget, separate from the chat completions one.
         'hourly_budget' => (int) env('GOCHA_TRANSCRIPTION_HOURLY_BUDGET', 120),
-        // Seconds of audio one sender may have transcribed per day.
+        // Per sender per day: seconds of audio (measured on the server with
+        // ffprobe, or estimated from the file size) and number of notes.
         'daily_seconds_per_user' => (int) env('GOCHA_TRANSCRIPTION_DAILY_SECONDS', 3600),
+        'daily_notes_per_user' => (int) env('GOCHA_TRANSCRIPTION_DAILY_NOTES', 200),
+        // Without ffprobe the duration is estimated at this many bytes per second
+        // (32 kbps; phone and browser voice notes are 32-64 kbps, so this overestimates).
+        'estimate_bytes_per_second' => 4000,
+        // Translations of transcripts: own hourly budget, never opens the shared circuit.
+        'translation_hourly_budget' => (int) env('GOCHA_TRANSCRIPTION_TRANSLATION_HOURLY_BUDGET', 120),
         // OpenAI refuses files above 25 MB; voice notes are capped at 10 MB anyway.
         'max_bytes' => 25 * 1024 * 1024,
         // Translations made ahead in the job for the audience's languages.

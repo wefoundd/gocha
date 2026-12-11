@@ -30,7 +30,9 @@ The same list is declared in the app's privacy manifest,
   summaries, translation and Gocha AI replies. No photos or files. Once voice-note
   transcription is switched on (2-08, server switch `GOCHA_TRANSCRIPTION_ENABLED`,
   off by default), the **audio of voice messages** sent by an opted-in user is
-  also sent to OpenAI to make a transcript, shown only to opted-in readers.
+  also sent to OpenAI to make a transcript, shown only to opted-in readers. A
+  transcript is kept as long as its voice message and deleted with it, and all of a
+  user's transcripts are wiped when they turn AI features off.
 - **Not present:** no analytics, crash reporting, advertising or attribution SDKs;
   no device location; no device contacts or address book; no Firebase on iPhone
   (phone sign-in is web-only for now); no push notifications yet; no device

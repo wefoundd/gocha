@@ -6,12 +6,14 @@ use App\Events\Chat\MessageUpdated;
 use App\Jobs\Chat\TranscribeVoiceMessage;
 use App\Models\MessageTranscript;
 use App\Models\User;
+use App\Services\Chat\VoiceTranscriptionService;
 use App\Services\Push\PushSender;
 use App\Services\Push\PushTokenRegistry;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Log\Events\MessageLogged;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
@@ -41,6 +43,8 @@ class VoiceTranscriptionTest extends TestCase
         Storage::fake('public');
         Storage::fake('private');
         config(['gocha.transcription.enabled' => true]);
+        // No ffprobe: the duration is estimated from the file size (4000 bytes a second).
+        config(['gocha.voice.ffprobe_path' => '/nonexistent/ffprobe']);
 
         Event::listen(MessageLogged::class, function (MessageLogged $event) {
             $this->logs[] = $event->message.' '.json_encode($event->context);
@@ -224,6 +228,86 @@ class VoiceTranscriptionTest extends TestCase
         $this->assertSame(0, MessageTranscript::query()->count());
     }
 
+    public function test_a_fake_short_duration_cannot_get_past_the_daily_cap(): void
+    {
+        $this->fakeOpenAi();
+        [$alice, , $chat] = $this->directChat();
+        config(['gocha.transcription.daily_seconds_per_user' => 30]);
+
+        // Claims 1 second; 200 KB is about 50 seconds at the estimate rate.
+        $this->sendVoice($alice, $chat, 1, 200_000)->assertCreated()
+            ->assertJsonPath('message.transcript.status', 'unavailable');
+        $this->assertSame('daily_cap', MessageTranscript::query()->value('reason'));
+
+        // The refused note gave its share back: a short one still fits.
+        $this->sendVoice($alice, $chat, 1)->assertJsonPath('message.transcript.status', 'done');
+
+        // And the number of notes is capped too.
+        config(['gocha.transcription.daily_notes_per_user' => 1]);
+        $this->sendVoice($alice, $chat, 1)->assertJsonPath('message.transcript.status', 'unavailable');
+        Http::assertSentCount(1);
+    }
+
+    public function test_a_claimed_row_is_never_transcribed_twice(): void
+    {
+        config(['gocha.transcription.enabled' => false]);
+        [$alice, , $chat] = $this->directChat();
+        $id = (int) $this->sendVoice($alice, $chat)->json('message.id');
+        config(['gocha.transcription.enabled' => true]);
+        MessageTranscript::query()->create(['message_id' => $id, 'status' => MessageTranscript::PROCESSING]);
+        $this->fakeOpenAi();
+
+        $this->assertNull(app(VoiceTranscriptionService::class)->transcribe($id));
+        Http::assertNothingSent();
+        $this->actingAs($alice)->getJson("/api/conversations/{$chat}/messages")
+            ->assertJsonPath('messages.0.transcript.status', 'pending');
+    }
+
+    public function test_transcript_translation_has_its_own_budget_and_never_opens_the_circuit(): void
+    {
+        $this->fakeOpenAi();
+        config(['gocha.transcription.translation_hourly_budget' => 0]);
+        [$alice, $bob, $chat] = $this->directChat(bobLanguage: 'es');
+
+        $this->sendVoice($alice, $chat)->assertJsonPath('message.transcript.status', 'done');
+
+        $this->actingAs($bob)->getJson("/api/conversations/{$chat}/messages")
+            ->assertJsonPath('messages.0.transcript.text', self::SPOKEN)
+            ->assertJsonPath('messages.0.transcript.isTranslated', false);
+        $this->assertNull(Cache::get('openai:circuit'));
+        Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/chat/completions'));
+    }
+
+    public function test_an_unknown_language_is_not_fanned_out_to_translation(): void
+    {
+        Http::fake([
+            'api.openai.com/v1/audio/transcriptions' => Http::response(['text' => self::SPOKEN, 'languages' => []]),
+            'api.openai.com/v1/chat/completions' => Http::response([], 500),
+        ]);
+        [$alice, , $chat] = $this->directChat(bobLanguage: 'es');
+
+        $this->sendVoice($alice, $chat)->assertJsonPath('message.transcript.status', 'done')
+            ->assertJsonPath('message.transcript.language', null);
+        Http::assertNotSent(fn (Request $request) => str_ends_with($request->url(), '/chat/completions'));
+    }
+
+    public function test_turning_ai_off_wipes_the_senders_transcripts_and_tells_the_chat(): void
+    {
+        $this->fakeOpenAi();
+        [$alice, $bob, $chat] = $this->directChat(bobLanguage: 'es');
+        $this->sendVoice($alice, $chat)->assertJsonPath('message.transcript.status', 'done');
+        Event::fake([MessageUpdated::class]);
+
+        $this->actingAs($alice)->postJson('/api/profile/ai-consent', ['enabled' => false])->assertOk();
+
+        $row = MessageTranscript::query()->first();
+        $this->assertSame(MessageTranscript::UNAVAILABLE, $row->status);
+        $this->assertNull($row->text);
+        $this->assertNull($row->translations);
+        Event::assertDispatched(MessageUpdated::class, fn (MessageUpdated $event) => $event->payload['reason'] === 'transcript'
+            && $event->payload['message']['transcript']['text'] === null);
+    }
+
     private function fakeOpenAi(): void
     {
         Http::fake([
@@ -249,10 +333,10 @@ class VoiceTranscriptionTest extends TestCase
         return [$alice, $bob, (int) $conversationId];
     }
 
-    private function sendVoice(User $user, int $conversationId, int $seconds = 12)
+    private function sendVoice(User $user, int $conversationId, int $seconds = 12, int $padBytes = 400)
     {
         $path = tempnam(sys_get_temp_dir(), 'gocha-test-');
-        file_put_contents($path, "\x00\x00\x00\x1CftypM4A \x00\x00\x00\x00M4A mp42isom".str_repeat("\x00", 400));
+        file_put_contents($path, "\x00\x00\x00\x1CftypM4A \x00\x00\x00\x00M4A mp42isom".str_repeat("\x00", $padBytes));
 
         return $this->actingAs($user)->post("/api/conversations/{$conversationId}/messages", [
             'type' => 'voice',

@@ -22,12 +22,13 @@ return new class extends Migration
         Schema::create('message_transcripts', function (Blueprint $table) {
             $table->id();
             $table->foreignId('message_id')->unique()->constrained()->cascadeOnDelete();
-            // pending | done | failed | unavailable
+            // pending | processing | done | failed | unavailable
             $table->string('status', 16);
-            $table->text('text')->nullable();
+            // longText: encryption and JSON escaping can outgrow TEXT (64 KB) under strict MariaDB.
+            $table->longText('text')->nullable();
             $table->string('language', 12)->nullable();
             // {lang: text}, made ahead by the job for the audience's languages.
-            $table->text('translations')->nullable();
+            $table->longText('translations')->nullable();
             // A short code only (budget, error, disabled...). Never content.
             $table->string('reason', 32)->nullable();
             $table->timestamps();

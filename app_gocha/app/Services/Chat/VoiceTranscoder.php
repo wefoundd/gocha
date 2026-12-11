@@ -43,6 +43,30 @@ class VoiceTranscoder
     }
 
     /**
+     * The recording's length in seconds, measured with ffprobe (2-08: the
+     * transcription cap must not trust the client's durationSec). Only local
+     * files may be opened, as for ffmpeg. Null when ffprobe is missing or fails.
+     */
+    public function durationSeconds(string $path): ?float
+    {
+        try {
+            $process = new Process([
+                (string) config('gocha.voice.ffprobe_path', 'ffprobe'),
+                '-v', 'error', '-protocol_whitelist', 'file',
+                '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1',
+                $path,
+            ]);
+            $process->setTimeout(10.0);
+            $process->run();
+            $value = trim($process->getOutput());
+
+            return $process->isSuccessful() && is_numeric($value) && (float) $value > 0 ? (float) $value : null;
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    /**
      * @param  string  $format  the container ChatUploadInspector detected: one of INPUT_FORMATS
      * @return string|null path of a temporary .m4a file the caller must delete, or null to keep the original
      */

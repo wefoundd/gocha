@@ -1,9 +1,7 @@
 # Voice-note transcription (2-08)
 
-Built, **off by default** (`GOCHA_TRANSCRIPTION_ENABLED=false`). Code:
-`App\Services\Chat\VoiceTranscriptionService`, jobs `App\Jobs\Chat\TranscribeVoiceMessage`
-and `TranslateVoiceTranscript`, table `message_transcripts`, client
-`src/chat/voiceTranscript.ts` + `components/chat/VoiceTranscriptView.tsx`.
+Built, **off by default** (`GOCHA_TRANSCRIPTION_ENABLED=false`). `VoiceTranscriptionService`, jobs in
+`app/Jobs/Chat`, table `message_transcripts`, client `chat/voiceTranscript.ts` + `VoiceTranscriptView`.
 
 ## 1. Flow
 
@@ -11,11 +9,12 @@ and `TranslateVoiceTranscript`, table `message_transcripts`, client
    (`ChatMediaMessageService::createVoice`, private disk, m4a).
 2. The controller calls `VoiceTranscriptionService::queue`. If every gate passes it writes
    a `pending` row and dispatches `TranscribeVoiceMessage($messageId)` **after commit**.
-3. The job reads the file from the private disk (`PrivateMedia::resolve`, never a URL),
-   sends it to OpenAI through `MeteredOpenAiClient::transcribe`, stores text + language,
+3. The job claims the row (`pending` -> `processing`, conditional update; only the worker
+   that changed exactly one row goes on), reads the file from the private disk
+   (`PrivateMedia::resolve`, never a URL), reserves the sender's daily allowance, sends it to OpenAI through `MeteredOpenAiClient::transcribe`, stores text + language,
    sets `done`, and broadcasts `message.updated` with `reason: transcript`
    (`ChatRealtime::messageUpdated`, built per viewer).
-4. For each app language of the audience that differs from the transcript language
+4. If a language was detected, for each app language of the audience that differs from it
    (consenting, not blocked, max 4) it queues `TranslateVoiceTranscript($id, $lang)`,
    which calls the existing `MessageTranslationService` and broadcasts again.
 
@@ -32,7 +31,8 @@ OpenAI is never called inside a request. As with push, a `sync` queue outside
 | Broadcast list | `queue` | Not transcribed (each copy is a separate message; v1 limit) |
 | Hourly budget (`gocha.transcription.hourly_budget`, 120) | client | `unavailable` (`budget`), alert mail once per hour |
 | Open shared OpenAI circuit | client | `unavailable` (`budget`) |
-| Per-sender daily cap (`daily_seconds_per_user`, 3600 s of audio) | job | `unavailable` (`daily_cap`) |
+| Per-sender daily cap: 3600 s of audio (`daily_seconds_per_user`) and 200 notes (`daily_notes_per_user`) | job | `unavailable` (`daily_cap`) |
+| Sender turns AI off (`POST /profile/ai-consent`) | `PurgeSenderTranscripts` job | Text and translations wiped, `unavailable`, `message.updated` per note in batches of 100 |
 | OpenAI error, missing file, > 25 MB, empty text | job | `failed` |
 
 **Rule:** a viewer sees transcript text only while **both** the viewer and the sender
@@ -45,20 +45,25 @@ allow AI processing. That holds for the sender viewing their own note too.
   `gpt-transcribe` is the recommended model, returns `text` and `languages[{code}]`;
   `whisper-1`, `gpt-4o-transcribe` and `gpt-4o-mini-transcribe` are deprecated
   (shutdown 2027-02-26). Limit 25 MB; m4a, webm and ogg are accepted.
+- Duration for the cap is measured on the server with `ffprobe` (`GOCHA_FFPROBE_PATH`),
+  else estimated from the file size at 4000 bytes/s; never less than the client's
+  `durationSec`. Reserved before the call (increment, then compare; a refused note gives
+  its share back).
 - `MeteredOpenAiClient::transcribe` has its **own** hourly key
   (`openai:transcribe:calls:YmdH`), separate from the chat budget, and reaching it does
-  not open the shared circuit. One HTTP attempt, 60 s timeout; job timeout 85 s, below
+  not open the shared circuit. Every budget is taken with an atomic increment, then
+  compared. One HTTP attempt, 60 s timeout; job timeout 85 s, below
   the queue's `retry_after` of 90 s, `tries = 1`, so a note is never paid for twice.
-- Translations go through `chatJson` and count against the normal chat budget.
+- Transcript translations go through `chatJson` with their **own** hourly key
+  (`openai:transcript-translate:calls:YmdH`, `translation_hourly_budget` 120) that never
+  opens the circuit, so they cannot starve Catch Up or text translation. An open
+  circuit still stops every call.
 
 ## 4. Payload
 
 Voice messages get an additive `transcript` (null when never queued):
 
-```json
-{"status": "pending|done|failed|unavailable", "text": "...", "originalText": "...",
- "isTranslated": true, "language": "en"}
-```
+`{"status": "pending|done|failed|unavailable", "text", "originalText", "isTranslated", "language"}`
 
 `text` is the viewer's language when a translation exists, else the original. Payloads
 read stored data only (no OpenAI call while listing). Old apps ignore the field.
@@ -74,23 +79,21 @@ read stored data only (no OpenAI call while listing). Old apps ignore the field.
   class name, never text or audio.
 - Delete for everyone deletes the row; the message FK cascades it when the message or
   the sender's account is deleted. Delete for me keeps it for the others.
-- A job that finishes after a delete only updates, never inserts, so nothing comes back.
+- A job writes only while the row is still `processing` (row lock): a delete or consent
+  purge meanwhile is never undone. `processing` is internal; clients see `pending`.
+- Retention: as long as the voice note. Turning AI off wipes the sender's transcripts.
 
 ## 6. Client
 
-Under the voice player (`MessageBubble`, shared by native and web): "Transcribing…"
-while pending, then a collapsed "Show transcript" / "Hide transcript" with the text, and
-"Show original" / "Show translation" when translated. Failed and unavailable show
-nothing. Strings in all 8 dictionaries.
+Under the player (`MessageBubble`, native and web): "Transcribing…", then a collapsed
+"Show transcript" with "Show original" when translated; failed/unavailable show nothing.
 
 ## 7. Turning it on
 
-Queue worker running (`QUEUE_CONNECTION=redis`), `OPENAI_API_KEY` set, privacy policy
-names OpenAI for voice transcription (store sheets in `mobile/gocha-app/store/privacy/`),
-then `GOCHA_TRANSCRIPTION_ENABLED=true` and `php artisan config:cache`.
+Queue worker (`QUEUE_CONNECTION=redis`), `OPENAI_API_KEY`, ffprobe, privacy policy names OpenAI
+for voice audio (`store/privacy/`), then `GOCHA_TRANSCRIPTION_ENABLED=true`, `config:cache`.
 
 ## 8. Limits
 
-Accuracy varies with language and noise. A viewer who changes app language after the
-note was transcribed sees the original until a later note. Notes sent before the switch
-was turned on are not transcribed. Not run against the real OpenAI API.
+Accuracy varies with language and noise. A viewer who changes language later sees the
+original. Older notes are not transcribed. Not run against the real OpenAI API.

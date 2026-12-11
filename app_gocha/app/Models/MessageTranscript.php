@@ -13,6 +13,9 @@ class MessageTranscript extends Model
 {
     public const PENDING = 'pending';
 
+    /** Claimed by a worker; shown to clients as pending. */
+    public const PROCESSING = 'processing';
+
     public const DONE = 'done';
 
     public const FAILED = 'failed';

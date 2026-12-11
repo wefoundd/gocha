@@ -18,11 +18,13 @@ class MeteredOpenAiClient
 
     /**
      * @param  array<int, array{role: string, content: string}>  $messages
+     * @param  string|null  $budget  null = the shared chat budget (opens the circuit when spent);
+     *                               'transcript_translation' = its own hourly budget (2-08) that never opens it
      * @return array<string, mixed>
      */
-    public function chatJson(array $messages, string $correlationId, string $step, ?int $maxTokens = null): array
+    public function chatJson(array $messages, string $correlationId, string $step, ?int $maxTokens = null, ?string $budget = null): array
     {
-        $content = $this->chatCompletion($messages, $correlationId, $step, $maxTokens, true);
+        $content = $this->chatCompletion($messages, $correlationId, $step, $maxTokens, true, $budget);
         $decoded = json_decode($content, true);
         if (! is_array($decoded)) {
             throw new RuntimeException('OpenAI returned non-JSON content.');
@@ -48,29 +50,30 @@ class MeteredOpenAiClient
         string $step,
         ?int $maxTokens,
         bool $jsonMode,
+        ?string $budgetName = null,
     ): string {
         if (Cache::get('openai:circuit')) {
             throw new OpenAiCircuitOpenException('OpenAI circuit breaker is open.');
         }
 
-        $hourKey = 'openai:calls:'.now()->format('YmdH');
-        if (! Cache::has($hourKey)) {
-            Cache::put($hourKey, 0, now()->endOfHour());
-        }
-
-        $count = (int) Cache::get($hourKey, 0);
-        $budget = (int) config('gocha.openai.hourly_budget', 80);
-        if ($count >= $budget) {
-            Cache::put('openai:circuit', 1, now()->endOfHour());
-            $this->alerts->send(
-                'catch-up',
-                'openai-budget',
-                'OpenAI hourly budget of '.$budget.' calls was reached. Circuit breaker is open until the hour ends.',
-                'none',
+        if ($budgetName === 'transcript_translation') {
+            $newCount = $this->reserve(
+                'openai:transcript-translate:calls:',
+                (int) config('gocha.transcription.translation_hourly_budget', 120),
+                false,
+                'openai-transcript-translate-budget',
                 $correlationId,
             );
-            throw new OpenAiBudgetExceededException('OpenAI hourly budget reached.');
+        } else {
+            $newCount = $this->reserve(
+                'openai:calls:',
+                (int) config('gocha.openai.hourly_budget', 80),
+                true,
+                'openai-budget',
+                $correlationId,
+            );
         }
+        $hourKey = 'openai:calls:'.now()->format('YmdH');
 
         $apiKey = config('gocha.openai.api_key');
         if (! is_string($apiKey) || $apiKey === '') {
@@ -104,10 +107,8 @@ class MeteredOpenAiClient
             $step,
         );
 
-        Cache::increment($hourKey);
-        $newCount = (int) Cache::get($hourKey, 0);
         $baseline = (int) config('gocha.openai.hourly_baseline', 40);
-        if ($baseline > 0 && $newCount > (int) ceil($baseline * 1.5)) {
+        if ($budgetName === null && $baseline > 0 && $newCount > (int) ceil($baseline * 1.5)) {
             if (Cache::add('openai:alert:spike:'.$hourKey, 1, now()->endOfHour())) {
                 $this->alerts->send(
                     'catch-up',
@@ -151,21 +152,14 @@ class MeteredOpenAiClient
             throw new OpenAiCircuitOpenException('OpenAI circuit breaker is open.');
         }
 
-        $hourKey = 'openai:transcribe:calls:'.now()->format('YmdH');
-        Cache::add($hourKey, 0, now()->endOfHour());
-        $budget = (int) config('gocha.transcription.hourly_budget', 120);
-        if ((int) Cache::get($hourKey, 0) >= $budget) {
-            if (Cache::add('openai:transcribe:alert:'.$hourKey, 1, now()->endOfHour())) {
-                $this->alerts->send(
-                    'transcription',
-                    'openai-transcribe-budget',
-                    'OpenAI transcription budget of '.$budget.' calls this hour was reached. Voice notes are not transcribed until the hour ends.',
-                    'none',
-                    $correlationId,
-                );
-            }
-            throw new OpenAiBudgetExceededException('OpenAI transcription hourly budget reached.');
-        }
+        // Counted before the call (a slow or failed upload still costs).
+        $hourCount = $this->reserve(
+            'openai:transcribe:calls:',
+            (int) config('gocha.transcription.hourly_budget', 120),
+            false,
+            'openai-transcribe-budget',
+            $correlationId,
+        );
 
         $apiKey = config('gocha.openai.api_key');
         if (! is_string($apiKey) || $apiKey === '') {
@@ -177,9 +171,6 @@ class MeteredOpenAiClient
         if (! str_starts_with($url, 'https://api.openai.com/')) {
             throw new RuntimeException('OpenAI base URL is not allowlisted.');
         }
-
-        // Counted before the call: a slow or failed upload still costs.
-        Cache::increment($hourKey);
 
         $response = $this->postWithRetry(
             function () use ($apiKey, $url, $model, $localPath, $fileName) {
@@ -213,13 +204,45 @@ class MeteredOpenAiClient
             'correlation_id' => $correlationId,
             'step' => $step,
             'model' => $model,
-            'hour_count' => (int) Cache::get($hourKey, 0),
+            'hour_count' => $hourCount,
         ]);
 
         return [
             'text' => trim($text),
             'language' => is_string($language) && $language !== '' ? $language : null,
         ];
+    }
+
+    /**
+     * Take one call from an hourly budget: increment first (atomic), then
+     * compare, so parallel workers cannot both pass the last slot. A call that
+     * fails afterwards still counts. Only the shared chat budget opens the
+     * circuit breaker; the 2-08 budgets just refuse until the hour ends.
+     */
+    private function reserve(string $prefix, int $budget, bool $opensCircuit, string $operation, string $correlationId): int
+    {
+        $hourKey = $prefix.now()->format('YmdH');
+        Cache::add($hourKey, 0, now()->endOfHour());
+        $count = (int) Cache::increment($hourKey);
+        if ($count <= $budget) {
+            return $count;
+        }
+
+        if ($opensCircuit) {
+            Cache::put('openai:circuit', 1, now()->endOfHour());
+        }
+        if ($opensCircuit || Cache::add('openai:alert:'.$operation.':'.$hourKey, 1, now()->endOfHour())) {
+            $this->alerts->send(
+                $opensCircuit ? 'catch-up' : 'transcription',
+                $operation,
+                'OpenAI hourly budget of '.$budget.' calls ('.$operation.') was reached.'
+                    .($opensCircuit ? ' Circuit breaker is open until the hour ends.' : ' These calls stop until the hour ends.'),
+                'none',
+                $correlationId,
+            );
+        }
+
+        throw new OpenAiBudgetExceededException('OpenAI hourly budget reached ('.$operation.').');
     }
 
     /**
