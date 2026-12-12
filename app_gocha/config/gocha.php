@@ -376,6 +376,21 @@ return [
     'gocha_ai' => [
         'max_history' => 20,
         'max_tokens' => 600,
+        // 4-08 "Find it" (docs/design/ai-pipeline.md section 15): Gocha AI chat may
+        // call the read-only `find_messages` tool, and search gets a "Find it"
+        // section. Off unless this, GOCHA_AI_PIPELINE_ENABLED and
+        // GOCHA_AI_RETRIEVAL_ENABLED are all on; then every Gocha AI turn of a
+        // person who may use retrieval is paid through AiGate as `assistant_chat`.
+        'find_it' => [
+            'enabled' => (bool) env('GOCHA_AI_FIND_IT_ENABLED', false),
+            // Model calls that may ask for the tool; one more call answers without tools.
+            'max_tool_rounds' => 2,
+            // Results one tool call returns to the model, and messages one answer may cite.
+            'tool_results' => 8,
+            'max_cited' => 5,
+            // Results of the "Find it" section in search.
+            'search_results' => 10,
+        ],
     ],
 
     'catch_up' => [

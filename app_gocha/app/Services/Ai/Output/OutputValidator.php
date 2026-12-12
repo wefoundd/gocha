@@ -37,18 +37,20 @@ final class OutputValidator
     /**
      * @param  array<string, mixed>  $output  the decoded answer
      * @param  BuiltPrompt|null  $prompt  the prompt it answers; needed for references and FROM_INPUT links
+     * @param  list<string>  $toolReferences  refs a tool of this turn returned to the model (4-08,
+     *                                        ToolTranscript::references()); accepted next to the prompt's own
      * @return array<string, mixed> the answer with its strings cleaned
      *
      * @throws AiOutputRejectedException
      */
-    public function json(array $output, OutputSpec $spec, ?BuiltPrompt $prompt = null): array
+    public function json(array $output, OutputSpec $spec, ?BuiltPrompt $prompt = null, array $toolReferences = []): array
     {
         if (! JsonSchema::conforms($output, $spec->schema)) {
             throw new AiOutputRejectedException(AiOutputRejectedException::SCHEMA);
         }
 
         /** @var array<string, mixed> $clean */
-        $clean = $this->walk($output, '', $spec, $prompt);
+        $clean = $this->walk($output, '', $spec, $prompt, array_fill_keys(array_values(array_filter($toolReferences, 'is_string')), true));
 
         return $clean;
     }
@@ -161,7 +163,10 @@ final class OutputValidator
         return $value;
     }
 
-    private function walk(mixed $value, string $path, OutputSpec $spec, ?BuiltPrompt $prompt): mixed
+    /**
+     * @param  array<string, true>  $toolReferences
+     */
+    private function walk(mixed $value, string $path, OutputSpec $spec, ?BuiltPrompt $prompt, array $toolReferences = []): mixed
     {
         if (in_array($path, $spec->references, true)) {
             // null is "no reference" where the schema allows it.
@@ -169,7 +174,7 @@ final class OutputValidator
                 return null;
             }
             $reference = is_int($value) ? (string) $value : $value;
-            if (! is_string($reference) || $prompt === null || ! $prompt->hasReference($reference)) {
+            if (! is_string($reference) || (! isset($toolReferences[$reference]) && ($prompt === null || ! $prompt->hasReference($reference)))) {
                 throw new AiOutputRejectedException(AiOutputRejectedException::UNKNOWN_REFERENCE, $path);
             }
 
@@ -184,7 +189,7 @@ final class OutputValidator
             $out = [];
             foreach ($value as $key => $child) {
                 $segment = is_int($key) ? '*' : (string) $key;
-                $out[$key] = $this->walk($child, $path === '' ? $segment : $path.'.'.$segment, $spec, $prompt);
+                $out[$key] = $this->walk($child, $path === '' ? $segment : $path.'.'.$segment, $spec, $prompt, $toolReferences);
             }
 
             return $out;
