@@ -49,6 +49,12 @@ class ChatTypingService
         return $typing;
     }
 
+    /** Is this person typing in this chat now (4-10: the business assistant stays silent)? */
+    public function isTyping(int $conversationId, int $userId): bool
+    {
+        return Cache::has($this->cacheKey($conversationId, $userId));
+    }
+
     private function cacheKey(int $conversationId, int $userId): string
     {
         return 'chat:typing:'.$conversationId.':'.$userId;

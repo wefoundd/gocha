@@ -60,6 +60,8 @@ export const API_PATHS = {
   verificationBusiness: (listingId: number) => `/api/verifications/business/${listingId}`,
   businessConversation: (listingId: number) => `/api/businesses/${listingId}/conversation`,
   businessChatSetting: (listingId: number) => `/api/businesses/mine/${listingId}/chat`,
+  /** 4-10: the owner's switch for automated replies. */
+  businessAssistantSetting: (listingId: number) => `/api/businesses/mine/${listingId}/assistant`,
   adminBusinessListings: '/api/admin/business-listings',
   adminVerifications: '/api/admin/verifications',
   groupsDiscover: '/api/groups/discover',

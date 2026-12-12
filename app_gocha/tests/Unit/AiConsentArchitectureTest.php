@@ -52,6 +52,10 @@ class AiConsentArchitectureTest extends TestCase
         // the question's sender must allow it; other lines only of senders who allow it; reader and every
         // sender in the prompt asked again (rows locked) before storing.
         'Services/SuggestedReplies/SuggestedReplyService.php' => ['canTrigger', 'canShowOutputTo', 'canProcessContentOf', 'filterMessages', 'stillAllowsContentOf'],
+        // 4-10 business assistant: only the customer's own messages are in the prompt (with the
+        // business's public profile and catalog), so the customer must trigger it; asked again
+        // (row locked) before the answer is stored.
+        'Services/Business/Assistant/BusinessAssistantResponder.php' => ['canTrigger', 'stillAllows'],
     ];
 
     /**
@@ -64,6 +68,8 @@ class AiConsentArchitectureTest extends TestCase
         'Services/CatchUp/Attention/Eval/AttentionEvaluator.php',
         // 4-07 `gocha:ai-eval suggested-replies --live`: the fixture's invented chats.
         'Services/SuggestedReplies/Eval/SuggestedReplyEvaluator.php',
+        // 4-10 `gocha:ai-eval business-assistant --live`: the fixture's invented businesses and questions.
+        'Services/Business/Assistant/Eval/BusinessAssistantEvaluator.php',
     ];
 
     /**
@@ -75,6 +81,7 @@ class AiConsentArchitectureTest extends TestCase
     private const SYNTHETIC_DATA_CALLER_USERS = [
         'Services/CatchUp/Attention/Eval/AttentionEvaluator.php' => ['Console/Commands/AiEvalCommand.php'],
         'Services/SuggestedReplies/Eval/SuggestedReplyEvaluator.php' => ['Console/Commands/AiEvalCommand.php'],
+        'Services/Business/Assistant/Eval/BusinessAssistantEvaluator.php' => ['Console/Commands/AiEvalCommand.php'],
     ];
 
     /** The client itself and files that only name it in a comment. */

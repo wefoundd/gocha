@@ -249,6 +249,26 @@ class BusinessListingController extends Controller
         return response()->json(['listing' => $businessListing->fresh()->toOwnerPayload()]);
     }
 
+    /**
+     * The owner turns the automated business assistant on or off (4-10,
+     * docs/design/ai-pipeline.md section 18). Owner only; any status (it only
+     * answers while the listing is approved and open for messages). Turning it
+     * on is the business's consent to automated answers from its profile and
+     * catalog. Off takes effect at once: a queued answer checks it again.
+     */
+    public function setAssistant(Request $request, BusinessListing $businessListing): JsonResponse
+    {
+        $this->authorizeOwner($request, $businessListing);
+
+        $validated = $request->validate([
+            'enabled' => ['required', 'boolean'],
+        ]);
+
+        $businessListing->forceFill(['assistant_enabled' => (bool) $validated['enabled']])->save();
+
+        return response()->json(['listing' => $businessListing->fresh()->toOwnerPayload()]);
+    }
+
     public function destroy(Request $request, BusinessListing $businessListing): JsonResponse
     {
         $this->authorizeOwner($request, $businessListing);

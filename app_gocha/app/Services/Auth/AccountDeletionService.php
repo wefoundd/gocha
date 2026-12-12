@@ -20,6 +20,7 @@ use App\Models\StatusItem;
 use App\Models\SuggestedReply;
 use App\Models\User;
 use App\Models\VerificationSubmission;
+use App\Services\Ai\Consent\Purgers\BusinessAssistantPurger;
 use App\Services\Ai\Consent\Purgers\CatchUpDismissalPurger;
 use App\Services\Business\BusinessPhotoService;
 use App\Services\Business\CatalogService;
@@ -174,6 +175,11 @@ class AccountDeletionService
                     'customer_note' => null,
                 ]);
             Reservation::query()->where('customer_user_id', $user->id)->update(['customer_note' => null]);
+
+            // 4-10: the business assistant's answers to this user (as a customer) were made
+            // from their messages; the owner's own messages stay. Before the user row goes:
+            // the chat's created_by_user_id is cleared with it.
+            BusinessAssistantPurger::automatedIn(BusinessAssistantPurger::businessChatsOf((int) $user->id))->delete();
 
             User::query()->whereKey($user->id)->delete();
 
