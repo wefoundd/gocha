@@ -392,6 +392,9 @@ class AiPipelineHardeningTest extends TestCase
 
     public function test_stale_reservations_are_closed_and_their_estimate_released_once(): void
     {
+        // Mid-day UTC: the 16 minutes this test travels must not cross into the next
+        // budget day (it failed when CI ran it shortly before midnight).
+        $this->travelTo(now()->utc()->setTime(12, 0));
         $this->enableAiPipeline(['features.catch_up.estimate_micros' => 800, 'features.catch_up.ceiling_percent' => 100]);
         $budget = app(AiBudget::class);
         $day = now()->utc()->format('Y-m-d');
