@@ -102,12 +102,14 @@ Route::get('/meta', function (FirebasePhoneAuthService $firebasePhone, ReviewLog
             'extraction' => app(BusinessDraftService::class)->canQueue(),
             'websiteReader' => app(BusinessWebsiteReadService::class)->canQueue(),
         ],
-        // 4-08: "Find it" in search and Gocha AI chat. False hides it; the person also
-        // needs the retrieval consent (aiConsent.version 2 in /api/me).
-        'findIt' => ['enabled' => \App\Services\GochaAi\FindIt\FindIt::enabled()],
         'languages' => AppLanguage::options(),
         'defaultLanguage' => AppLanguage::DEFAULT,
-    ]);
+    ] + (\App\Services\GochaAi\FindIt\FindIt::enabled()
+        // 4-08: "Find it" in search and Gocha AI chat, only while it is on, so the off
+        // response is exactly the shipped one (the app reads a missing key as off). The
+        // person also needs the retrieval consent (aiConsent.version 2 in /api/me).
+        ? ['findIt' => ['enabled' => true]]
+        : []));
 });
 
 Route::get('/groups/discover', [CommunityGroupController::class, 'discover']);

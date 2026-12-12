@@ -35,6 +35,13 @@ class GochaAiFindItTest extends TestCase
 
     private const DIMENSIONS = 32;
 
+    /** The Gocha AI system prompt as shipped before 4-08, without the style rules. */
+    private const SHIPPED_PROMPT = 'You are Gocha AI, the built-in assistant in the Gocha messaging app. '
+        .'You help the user with everyday questions, planning, writing, local recommendations, and getting things done. '
+        .'Their display name is in the user profile data; you may address them by it. '
+        .'Be concise, friendly, and practical. Use short paragraphs. '
+        .'If you are unsure, say so. Do not invent live prices, inventory, or booking confirmations. ';
+
     /** @var list<array<string, mixed>|int> scripted chat answers (an int is an HTTP error status) */
     private array $script = [];
 
@@ -144,12 +151,39 @@ class GochaAiFindItTest extends TestCase
         // A name of someone outside the asker's chats matches nobody.
         $stranger = $this->runTool($alice, ['query' => 'lease', 'sender' => 'Stranger', 'sentAfter' => null, 'sentBefore' => null, 'kind' => null]);
         $this->assertSame([], $stranger['results']);
-        $this->assertSame('no_person_with_that_name_in_the_users_chats', $stranger['note'] ?? null);
+        $this->assertSame(FindMessagesTool::NOTHING_FROM_THAT_SENDER, $stranger['note'] ?? null);
 
         $past = $this->runTool($alice, ['query' => 'lease report', 'sender' => null, 'sentAfter' => null, 'sentBefore' => now()->subMonth()->toDateString(), 'kind' => null]);
         $this->assertSame([], $past['results']);
         $today = $this->runTool($alice, ['query' => 'lease report', 'sender' => null, 'sentAfter' => now()->toDateString(), 'sentBefore' => 'not-a-date', 'kind' => null]);
         $this->assertCount(3, $today['results']);
+    }
+
+    public function test_a_sender_name_matches_only_what_the_asker_is_shown(): void
+    {
+        $alice = User::factory()->aiAlwaysOn()->create(['name' => 'Alice']);
+        $shop = User::factory()->aiAlwaysOn()->create([
+            'name' => 'Roberta Private',
+            'username' => 'kitchenco',
+            'profile_mode' => 'business',
+            'business_chat_name' => 'Kitchen Co',
+        ]);
+        $chat = $this->startAiConversation($alice, $shop);
+        $order = $this->say($shop, $chat, 'Your order receipt is ready');
+        $args = fn (string $sender, string $query = 'receipt') => ['query' => $query, 'sender' => $sender, 'sentAfter' => null, 'sentBefore' => null, 'kind' => null];
+
+        // The business name and the username find the messages.
+        $this->assertSame(['m'.$order->id], array_column($this->runTool($alice, $args('kitchen co'))['results'], 'ref'));
+        $this->assertSame(['m'.$order->id], array_column($this->runTool($alice, $args('kitchenco'))['results'], 'ref'));
+
+        // The private name behind the business matches nothing, and reads exactly like a
+        // name that matched someone but found no messages, and like no one at all.
+        $private = $this->runTool($alice, $args('Roberta'));
+        $noMessages = $this->runTool($alice, $args('Kitchen', 'holiday plans'));
+        $nobody = $this->runTool($alice, $args('Zed'));
+        $this->assertSame(['results' => [], 'note' => FindMessagesTool::NOTHING_FROM_THAT_SENDER], $private);
+        $this->assertSame($private, $noMessages);
+        $this->assertSame($private, $nobody);
     }
 
     // ------------------------------------------------------- what the model may cite
@@ -167,15 +201,73 @@ class GochaAiFindItTest extends TestCase
         ];
         $response = $this->actingAs($alice)->postJson('/api/gocha-ai/chat', ['message' => 'Find the invoice'])->assertOk();
 
-        // The answer was discarded: the tool's own result is shown with a fixed sentence.
-        $this->assertSame(GochaAiChatService::FOUND_TEXT, $response->json('reply'));
-        $this->assertSame([(string) $invoice->id], array_column($response->json('findIt.messages'), 'messageId'));
+        // The ref was dropped: the message the tool did not return never becomes a card.
+        $this->assertSame('Here it is.', $response->json('reply'));
+        $this->assertSame([], $response->json('findIt.messages'));
 
-        // Without a tool round, any ref is refused.
+        // Without a tool round nothing can be cited: the reply stands, the ref is dropped.
         $this->script = [$this->answer('Look at this.', ['m'.$invoice->id])];
         $response = $this->actingAs($alice)->postJson('/api/gocha-ai/chat', ['message' => 'Hello'])->assertOk();
-        $this->assertSame(GochaAiChatService::SORRY_TEXT, $response->json('reply'));
+        $this->assertSame('Look at this.', $response->json('reply'));
         $this->assertSame([], $response->json('findIt.messages'));
+    }
+
+    public function test_after_a_tool_round_only_the_invalid_refs_are_dropped(): void
+    {
+        [$alice, $bob, $chat] = $this->pair();
+        $invoice = $this->say($bob, $chat, 'The invoice for the kitchen');
+        $other = $this->say($bob, $chat, 'A visible message about something else');
+
+        $this->script = [
+            $this->toolCall(['query' => 'invoice', 'sender' => null, 'sentAfter' => null, 'sentBefore' => null, 'kind' => null]),
+            $this->content(json_encode([
+                'reply' => 'Bob sent the invoice.',
+                'messageRefs' => ['m'.$other->id, 'm'.$invoice->id, 'nonsense', 42, ...array_fill(0, 12, 'm'.$invoice->id)],
+                'extra' => 'ignored',
+            ])),
+        ];
+        $response = $this->actingAs($alice)->postJson('/api/gocha-ai/chat', ['message' => 'Find the invoice'])->assertOk();
+
+        $this->assertSame('Bob sent the invoice.', $response->json('reply'));
+        $this->assertSame([(string) $invoice->id], array_column($response->json('findIt.messages'), 'messageId'));
+    }
+
+    public function test_without_a_tool_round_extra_keys_and_refs_do_not_cost_the_reply(): void
+    {
+        [$alice] = $this->pair();
+        $this->script = [$this->content(json_encode(['reply' => 'Hi Alice!', 'messageRefs' => 'none', 'mood' => 'happy']))];
+
+        $response = $this->actingAs($alice)->postJson('/api/gocha-ai/chat', ['message' => 'Hello'])->assertOk();
+
+        $this->assertSame('Hi Alice!', $response->json('reply'));
+        $this->assertSame([], $response->json('findIt.messages'));
+    }
+
+    public function test_a_cut_off_answer_never_shows_raw_json(): void
+    {
+        [$alice, $bob, $chat] = $this->pair();
+        $invoice = $this->say($bob, $chat, 'The invoice for the kitchen');
+
+        // Cut inside the reply: the part that came is shown, marked as cut.
+        $this->script = [$this->content('{"reply": "Hi Alice, here is caf\u00e9 \"news\" and \u00', 'length')];
+        $response = $this->actingAs($alice)->postJson('/api/gocha-ai/chat', ['message' => 'Hello'])->assertOk();
+        $this->assertSame('Hi Alice, here is café "news" and...', $response->json('reply'));
+
+        // Cut after the reply: refs that came whole still count.
+        $this->script = [
+            $this->toolCall(['query' => 'invoice', 'sender' => null, 'sentAfter' => null, 'sentBefore' => null, 'kind' => null]),
+            $this->content('{"reply": "Bob sent it.", "messageRefs": ["m'.$invoice->id.'"], "mo', 'length'),
+        ];
+        $response = $this->actingAs($alice)->postJson('/api/gocha-ai/chat', ['message' => 'Find the invoice'])->assertOk();
+        $this->assertSame('Bob sent it.', $response->json('reply'));
+        $this->assertSame([(string) $invoice->id], array_column($response->json('findIt.messages'), 'messageId'));
+
+        // Nothing readable: the fixed sentence, never the JSON.
+        foreach (['{"messageRefs": ["m1", "m2', '{"note": "x", "reply": "Hi', '["Hi there"]', '{"reply": 12}'] as $broken) {
+            $this->script = [$this->content($broken, 'length')];
+            $response = $this->actingAs($alice)->postJson('/api/gocha-ai/chat', ['message' => 'Hello'])->assertOk();
+            $this->assertSame(GochaAiChatService::SORRY_TEXT, $response->json('reply'), $broken);
+        }
     }
 
     public function test_tool_results_are_data_and_links_from_them_do_not_come_back(): void
@@ -250,7 +342,41 @@ class GochaAiFindItTest extends TestCase
         $this->assertArrayNotHasKey('response_format', $request);
         $this->assertDatabaseCount('ai_usage_ledger', 0);
         $this->actingAs($alice)->postJson('/api/ai/find', ['q' => 'invoice'])->assertNotFound();
-        $this->getJson('/api/meta')->assertJsonPath('findIt.enabled', false);
+        // The shipped /api/meta: no findIt key at all.
+        $this->getJson('/api/meta')->assertOk()->assertJsonMissingPath('findIt');
+        // The shipped system prompt, to the byte.
+        $this->assertSame(self::SHIPPED_PROMPT.$this->styleRules(), $this->ownSystemPrompt($request));
+    }
+
+    public function test_the_find_it_prompt_keeps_every_line_of_the_shipped_prompt(): void
+    {
+        [$alice] = $this->pair();
+        $this->script = [$this->answer('Hi.')];
+
+        $this->actingAs($alice)->postJson('/api/gocha-ai/chat', ['message' => 'Hello'])->assertOk();
+
+        $system = $this->ownSystemPrompt($this->chatRequests()[0]);
+        $this->assertStringStartsWith(self::SHIPPED_PROMPT, $system);
+        $this->assertStringContainsString('find_messages', $system);
+        $this->assertStringEndsWith($this->styleRules(), $system);
+    }
+
+    public function test_a_request_openai_refuses_ends_softly_and_other_failures_answer_as_before(): void
+    {
+        [$alice] = $this->pair();
+
+        // A 400 (for example a tool schema strict mode does not take): a soft answer, not a 503.
+        $this->script = [400];
+        $response = $this->actingAs($alice)->postJson('/api/gocha-ai/chat', ['message' => 'Find the invoice'])->assertOk();
+        $this->assertSame(GochaAiChatService::SORRY_TEXT, $response->json('reply'));
+        $this->assertSame([], $response->json('findIt.messages'));
+        // The tools went out without the keywords strict mode may refuse.
+        $this->assertStringNotContainsString('maxLength', json_encode($this->chatRequests()[0]['tools']));
+
+        // An outage is reported exactly as plain chat reports it.
+        $this->script = [500];
+        $this->actingAs($alice)->postJson('/api/gocha-ai/chat', ['message' => 'Find the invoice'])
+            ->assertStatus(503)->assertJsonPath('code', 'GOCHA_AI_UNAVAILABLE');
     }
 
     public static function switches(): array
@@ -266,6 +392,7 @@ class GochaAiFindItTest extends TestCase
     {
         $shipped = require base_path('config/gocha.php');
         $this->assertFalse($shipped['gocha_ai']['find_it']['enabled']);
+        // On, /api/meta says so.
         $this->getJson('/api/meta')->assertJsonPath('findIt.enabled', true);
     }
 
@@ -441,6 +568,25 @@ class GochaAiFindItTest extends TestCase
             ]]]]],
             'usage' => ['prompt_tokens' => 300, 'completion_tokens' => 20],
         ];
+    }
+
+    private function content(string $content, string $finishReason = 'stop'): array
+    {
+        return [
+            'choices' => [['message' => ['content' => $content], 'finish_reason' => $finishReason]],
+            'usage' => ['prompt_tokens' => 400, 'completion_tokens' => 40],
+        ];
+    }
+
+    /** The system prompt of a request without the builder's data-marker paragraph (its code changes per call). */
+    private function ownSystemPrompt(array $request): string
+    {
+        return explode("\n\nUntrusted content:", (string) $request['messages'][0]['content'])[0];
+    }
+
+    private function styleRules(): string
+    {
+        return implode(' ', array_map('strval', (array) config('gocha.ai.style_rules', [])));
     }
 
     private function answer(string $reply, array $refs = []): array

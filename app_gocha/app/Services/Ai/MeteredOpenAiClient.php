@@ -128,7 +128,8 @@ class MeteredOpenAiClient
      * attempt.
      *
      * The answer's `json` is `['content' => string|null, 'toolCalls' =>
-     * list<{id, name, arguments}>]` (at most 4 calls are read). Logs carry
+     * list<{id, name, arguments}>, 'finishReason' => string|null]` (at most
+     * 4 calls are read). Logs carry
      * the correlation id, step, tier, model and the number of tool calls.
      *
      * @param  list<array<string, mixed>>  $tools
@@ -198,6 +199,7 @@ class MeteredOpenAiClient
 
         $payload = $response->json();
         $content = data_get($payload, 'choices.0.message.content');
+        $finishReason = data_get($payload, 'choices.0.finish_reason');
         $calls = [];
         foreach (array_slice((array) (data_get($payload, 'choices.0.message.tool_calls') ?? []), 0, 4) as $call) {
             if (! is_array($call)) {
@@ -224,7 +226,12 @@ class MeteredOpenAiClient
 
         $usable = (is_string($content) && trim($content) !== '') || $calls !== [];
         $result = new OpenAiCallResult(
-            ['content' => is_string($content) ? $content : null, 'toolCalls' => $calls],
+            [
+                'content' => is_string($content) ? $content : null,
+                'toolCalls' => $calls,
+                // "length" when the answer was cut at max_completion_tokens (4-08 review, M1).
+                'finishReason' => is_string($finishReason) ? $finishReason : null,
+            ],
             $reservation->model,
             (int) data_get($payload, 'usage.prompt_tokens', 0),
             (int) data_get($payload, 'usage.completion_tokens', 0),

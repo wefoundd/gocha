@@ -40,6 +40,9 @@ final class FindMessagesTool implements AiTool
 
     public const KINDS = ['file', 'photo', 'voice', 'link'];
 
+    /** The one note for a sender filter that found nothing, whether or not the name matched someone. */
+    public const NOTHING_FROM_THAT_SENDER = 'no_matching_messages_from_that_sender';
+
     /** @var array<int, string> message id => the snippet the model was shown, every call of the turn */
     private array $returned = [];
 
@@ -110,7 +113,7 @@ final class FindMessagesTool implements AiTool
         if (is_string($arguments['sender']) && trim($arguments['sender']) !== '') {
             $senders = $this->senderIds($user, trim($arguments['sender']));
             if ($senders === []) {
-                return ToolResult::data(['results' => [], 'note' => 'no_person_with_that_name_in_the_users_chats']);
+                return ToolResult::data(['results' => [], 'note' => self::NOTHING_FROM_THAT_SENDER]);
             }
             if (count($senders) === 1) {
                 $filters['senderUserId'] = $senders[0];
@@ -150,6 +153,12 @@ final class FindMessagesTool implements AiTool
             if (count($rows) >= $limit) {
                 break;
             }
+        }
+
+        // A name that matched someone but found nothing reads the same as a name that
+        // matched nobody, so the tool does not tell who is in the asker's chats.
+        if ($rows === [] && $senders !== null) {
+            return ToolResult::data(['results' => [], 'note' => self::NOTHING_FROM_THAT_SENDER]);
         }
 
         return ToolResult::data(['results' => $rows]);
@@ -223,19 +232,27 @@ final class FindMessagesTool implements AiTool
 
     /**
      * People in the person's own chats (where retrieval may search) whose
-     * name or username contains the given name; the person for "me".
+     * shown name contains the given name; the person for "me".
+     *
+     * Only what the asker is shown for that person counts (4-08 review, L1):
+     * chatDisplayName() (the business name for a business profile) and the
+     * public username. Never the private `name` behind a business profile,
+     * so a name cannot be probed through the tool. The database query is a
+     * wider pre-filter; the final match is made on the shown names here.
      *
      * @return list<int>
      */
     private function senderIds(User $user, string $name): array
     {
-        if (in_array(mb_strtolower($name), ['me', 'myself', 'i', 'user', 'the user'], true)) {
+        $needle = mb_strtolower($name);
+        if (in_array($needle, ['me', 'myself', 'i', 'user', 'the user'], true)) {
             return [(int) $user->id];
         }
 
-        $like = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], mb_strtolower($name)).'%';
+        $like = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $needle).'%';
 
-        return User::query()
+        $candidates = User::query()
+            ->with('activeBusinessListing')
             ->whereIn('id', ConversationParticipant::query()
                 ->whereIn('conversation_id', $this->search->currentConversationIds($user))
                 ->select('user_id'))
@@ -243,12 +260,27 @@ final class FindMessagesTool implements AiTool
             ->where(fn (Builder $any) => $any
                 ->whereRaw("LOWER(name) LIKE ? ESCAPE '!'", [$like])
                 ->orWhereRaw("LOWER(username) LIKE ? ESCAPE '!'", [$like])
-                ->orWhereRaw("LOWER(business_chat_name) LIKE ? ESCAPE '!'", [$like]))
+                ->orWhereRaw("LOWER(business_chat_name) LIKE ? ESCAPE '!'", [$like])
+                ->orWhereHas('activeBusinessListing', fn (Builder $listing) => $listing->whereRaw("LOWER(name) LIKE ? ESCAPE '!'", [$like])))
             ->orderBy('id')
-            ->limit(6)
-            ->pluck('id')
-            ->map(fn ($id) => (int) $id)
-            ->all();
+            ->limit(50)
+            ->get();
+
+        $ids = [];
+        foreach ($candidates as $candidate) {
+            $shown = [mb_strtolower($candidate->chatDisplayName()), mb_strtolower((string) $candidate->username)];
+            foreach ($shown as $label) {
+                if ($label !== '' && str_contains($label, $needle)) {
+                    $ids[] = (int) $candidate->id;
+                    break;
+                }
+            }
+            if (count($ids) >= 6) {
+                break;
+            }
+        }
+
+        return $ids;
     }
 
     /** A YYYY-MM-DD date the model gave, within ten years back and a day ahead; otherwise ignored. */
