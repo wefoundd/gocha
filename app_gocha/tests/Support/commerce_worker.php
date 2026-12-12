@@ -10,11 +10,15 @@
 
 use App\Exceptions\OrderException;
 use App\Models\BusinessListing;
+use App\Models\CatalogItem;
 use App\Models\Message;
 use App\Models\Order;
+use App\Models\Reservation;
 use App\Models\User;
 use App\Services\Auth\AccountDeletionService;
+use App\Services\Business\CatalogService;
 use App\Services\Commerce\CommerceService;
+use App\Services\Payments\LedgerService;
 use App\Services\Payments\RefundService;
 use App\Services\Payments\StripeGateway;
 use Illuminate\Contracts\Console\Kernel;
@@ -112,6 +116,16 @@ try {
         'expire' => ['expired' => $commerce->expireOrder($job['orderId'])],
         'pay' => ['status' => $commerce->markOrderPaid($job['orderId'], 'pi_'.$job['orderId'], $job['amount'], 'USD')->status],
         'cancel' => ['status' => $commerce->cancelOrderAsCustomer(Order::query()->findOrFail($job['orderId']), $user)->status],
+        'cancel-reservation' => ['status' => $commerce->cancelReservationAsCustomer(Reservation::query()->findOrFail($job['reservationId']), $user)->status],
+        // The owner deleting one catalog item (CatalogController::destroy).
+        'delete-item' => (function () use ($app, $job) {
+            $app->make(CatalogService::class)->delete(CatalogItem::query()->findOrFail($job['itemId']));
+
+            return ['deleted' => true];
+        })(),
+        // A ledger row for a balance transaction Stripe reported (PaidStep, refunds, disputes).
+        'ledger' => ['created' => $app->make(LedgerService::class)
+            ->record($job['bt'], $job['account'], Order::query()->findOrFail($job['orderId']))['created']],
         'business-move' => ['status' => $commerce->transitionOrderAsBusiness(Order::query()->findOrFail($job['orderId']), $user, $job['to'])->status],
         'message' => ['id' => Message::query()->create([
             'conversation_id' => $job['conversationId'],
