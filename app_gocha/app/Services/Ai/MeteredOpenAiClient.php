@@ -6,6 +6,7 @@ use App\Services\Ai\Pipeline\AiGate;
 use App\Services\Ai\Pipeline\AiModelTiers;
 use App\Services\Ai\Pipeline\AiReservation;
 use App\Services\Ai\Prompt\BuiltPrompt;
+use App\Services\Ai\Tools\ToolTranscript;
 use App\Services\Alerts\SuperAdminAlerter;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
@@ -112,6 +113,132 @@ class MeteredOpenAiClient
         );
         if (! is_array($decoded)) {
             throw new OpenAiUnusableAnswerException('OpenAI returned non-JSON content.', $result);
+        }
+
+        return $result;
+    }
+
+    /**
+     * One chat call that may ask for tools (4-08, docs/design/ai-pipeline.md
+     * section 16). Like chatJsonFor it needs the reservation only AiGate hands
+     * out, and the prompt is a BuiltPrompt; the tool rounds so far come from a
+     * ToolTranscript (the model's re-encoded calls and ToolResult::forModel()
+     * answers only). `$tools` is ToolRegistry::definitions(); empty sends no
+     * tools, so the model must answer. JSON mode, one call at a time, one HTTP
+     * attempt.
+     *
+     * The answer's `json` is `['content' => string|null, 'toolCalls' =>
+     * list<{id, name, arguments}>, 'finishReason' => string|null]` (at most
+     * 4 calls are read). Logs carry
+     * the correlation id, step, tier, model and the number of tool calls.
+     *
+     * @param  list<array<string, mixed>>  $tools
+     */
+    public function chatToolsFor(AiReservation $reservation, BuiltPrompt $prompt, ToolTranscript $transcript, array $tools, string $step, ?int $maxTokens = null): OpenAiCallResult
+    {
+        if (Cache::get('openai:circuit')) {
+            throw new OpenAiCircuitOpenException('OpenAI circuit breaker is open.');
+        }
+
+        $apiKey = config('gocha.openai.api_key');
+        if (! is_string($apiKey) || $apiKey === '') {
+            throw new OpenAiNotSentException('OPENAI_API_KEY is not configured.');
+        }
+
+        $url = rtrim((string) config('gocha.openai.base_url', 'https://api.openai.com/v1'), '/').'/chat/completions';
+        if (! str_starts_with($url, 'https://api.openai.com/')) {
+            throw new OpenAiNotSentException('OpenAI base URL is not allowlisted.');
+        }
+
+        if ($reservation->tier === AiModelTiers::EMBEDDING) {
+            throw new OpenAiNotSentException('An embeddings reservation cannot pay for a chat call.');
+        }
+
+        if (! $transcript->isComplete()) {
+            throw new OpenAiNotSentException('Every tool call must be answered before the next request.');
+        }
+
+        // The estimate covers the prompt, the tool rounds and the definitions; nothing bigger is sent.
+        if ($transcript->promptBytes($prompt, $tools) > $reservation->maxPromptBytes) {
+            throw new OpenAiNotSentException('The prompt is larger than its budget reservation.');
+        }
+
+        $limit = $reservation->maxOutputTokens;
+        if ($maxTokens !== null && $maxTokens > 0) {
+            $limit = $limit > 0 ? min($limit, $maxTokens) : $maxTokens;
+        }
+        $body = [
+            'model' => $reservation->model,
+            'messages' => [...$prompt->messages, ...$transcript->messages()],
+            'response_format' => ['type' => 'json_object'],
+            'max_completion_tokens' => $limit > 0 ? $limit : (int) config('gocha.openai.max_tokens', 400),
+            'store' => false,
+        ];
+        if ($tools !== []) {
+            $body['tools'] = array_values($tools);
+            $body['tool_choice'] = 'auto';
+            $body['parallel_tool_calls'] = false;
+        }
+        if ($reservation->tier === AiModelTiers::CHEAP) {
+            $body['temperature'] = 0.2;
+        }
+
+        $started = microtime(true);
+        $response = $this->postWithRetry(
+            fn () => Http::timeout((int) config('gocha.openai.timeout', 20))
+                ->connectTimeout((int) config('gocha.openai.connect_timeout', 5))
+                ->withToken($apiKey)
+                ->acceptJson()
+                ->post($url, $body),
+            $reservation->correlationId,
+            $step,
+            1,
+            (int) config('gocha.ai_pipeline.breaker.slow_ms', 12_000),
+        );
+        $latencyMs = (int) round((microtime(true) - $started) * 1000);
+
+        $payload = $response->json();
+        $content = data_get($payload, 'choices.0.message.content');
+        $finishReason = data_get($payload, 'choices.0.finish_reason');
+        $calls = [];
+        foreach (array_slice((array) (data_get($payload, 'choices.0.message.tool_calls') ?? []), 0, 4) as $call) {
+            if (! is_array($call)) {
+                continue;
+            }
+            $calls[] = [
+                'id' => $call['id'] ?? null,
+                'name' => data_get($call, 'function.name'),
+                'arguments' => data_get($call, 'function.arguments'),
+            ];
+        }
+        // Tools that were not offered cannot be asked for.
+        if ($tools === []) {
+            $calls = [];
+        }
+
+        Log::info('gocha.openai.call', [
+            'correlation_id' => $reservation->correlationId,
+            'step' => $step,
+            'model' => $reservation->model,
+            'tier' => $reservation->tier,
+            'tool_calls' => count($calls),
+        ]);
+
+        $usable = (is_string($content) && trim($content) !== '') || $calls !== [];
+        $result = new OpenAiCallResult(
+            [
+                'content' => is_string($content) ? $content : null,
+                'toolCalls' => $calls,
+                // "length" when the answer was cut at max_completion_tokens (4-08 review, M1).
+                'finishReason' => is_string($finishReason) ? $finishReason : null,
+            ],
+            $reservation->model,
+            (int) data_get($payload, 'usage.prompt_tokens', 0),
+            (int) data_get($payload, 'usage.completion_tokens', 0),
+            $latencyMs,
+        );
+        if (! $usable) {
+            throw new OpenAiUnusableAnswerException('OpenAI returned neither an answer nor a tool call.', $result);
         }
 
         return $result;

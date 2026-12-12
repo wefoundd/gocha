@@ -22,9 +22,10 @@ export type ChatsStackParamList = {
   /**
    * `messageId` (4-05): open the chat at that message and mark it for a moment
    * (Catch Up "needs attention" / "follow up"). `jumpAt` makes a second tap on
-   * the same item jump again.
+   * the same item jump again. `jumpSource` (4-08): `findIt` when a Find it
+   * result asked for the jump (only the marked message's spoken label differs).
    */
-  ChatDetail: { chatId: string; messageId?: string; jumpAt?: number };
+  ChatDetail: { chatId: string; messageId?: string; jumpAt?: number; jumpSource?: 'findIt' };
   ChatInfo: { chatId: string };
   ProfileCardDetail: { cardId: number };
   ChatLock: { chatId: string };

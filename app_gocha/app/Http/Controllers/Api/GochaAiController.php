@@ -4,7 +4,9 @@ namespace App\Http\Controllers\Api;
 
 use App\Services\Ai\Pipeline\AiConsent;
 use App\Http\Controllers\Controller;
+use App\Services\GochaAi\FindIt\FindIt;
 use App\Services\GochaAi\GochaAiChatService;
+use App\Services\GochaAi\GochaAiRequestException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -16,6 +18,7 @@ class GochaAiController extends Controller
     public function __construct(
         private readonly GochaAiChatService $chat,
         private readonly AiConsent $consent,
+        private readonly FindIt $findIt,
     ) {
     }
 
@@ -36,6 +39,38 @@ class GochaAiController extends Controller
         }
 
         $correlationId = 'gocha-ai-'.Str::uuid()->toString();
+
+        // 4-08 "Find it": only while its switches are on and this person may use
+        // retrieval. Otherwise the shipped path and the shipped response, unchanged.
+        if ($this->findIt->availableFor($request->user())) {
+            try {
+                $answer = $this->chat->replyWithFindIt(
+                    $request->user(),
+                    $validated['message'],
+                    $validated['history'] ?? [],
+                    $correlationId,
+                );
+            } catch (GochaAiRequestException $e) {
+                return response()->json([
+                    'code' => 'GOCHA_AI_FAILED',
+                    'message' => $e->getMessage(),
+                    'correlationId' => $correlationId,
+                ], 422);
+            } catch (Throwable) {
+                return response()->json([
+                    'code' => 'GOCHA_AI_UNAVAILABLE',
+                    'message' => 'Gocha AI is unavailable right now.',
+                    'correlationId' => $correlationId,
+                    'retryable' => true,
+                ], 503);
+            }
+
+            return response()->json([
+                'reply' => $answer->text,
+                'correlationId' => $correlationId,
+                'findIt' => ['messages' => $answer->messages],
+            ]);
+        }
 
         try {
             $reply = $this->chat->reply(

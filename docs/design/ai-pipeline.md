@@ -225,8 +225,9 @@ price page before the flag is turned on**; the provider's invoice stays the fina
 
 The older hourly call budgets (`gocha.openai.hourly_budget` and the transcription and
 business-extraction ones) are unchanged. They still guard the calls that do not go through
-the gate yet: Gocha AI chat, translation, transcription, business drafts. Moving those behind
-the gate is a small step per feature and is left for 4-05/4-08/4-11.
+the gate yet: Gocha AI chat (its 4-08 Find it path is gated, section 16), translation,
+transcription, business drafts. Moving those behind the gate is a small step per feature and is
+left for 4-11.
 
 ## 6. Model tiers
 
@@ -544,3 +545,125 @@ rewritten on a dismissal (L9 of the PR #122 review, deferred).
 **Not built:** a deterministic rule for promises, the reader's time zone for deadlines, signals on
 briefs written before the switch was turned on (they come with the next brief), and suggested
 replies for flagged chats (4-07).
+
+## 16. "Find it" (4-08)
+
+Find a message, file, photo, voice note or link in your own chats, by asking Gocha AI ("the PDF
+Sara sent last month") or from search, and open the original message. **Built, off.** It needs
+its own switch `GOCHA_AI_FIND_IT_ENABLED`, the pipeline flag and `GOCHA_AI_RETRIEVAL_ENABLED`
+(`FindIt::enabled()`; `/api/meta` carries `findIt: {enabled: true}` only while it is on, and no
+`findIt` key at all while off, so the off response is exactly as shipped). The asker must allow `assistant_chat` and
+`retrieval_index` (consent version 2, `FindIt::availableFor`). With anything off, Gocha AI chat
+(`chatText`, hourly budget, `{reply, correlationId}`) and search are exactly as shipped.
+
+Code: `app/Services/GochaAi/FindIt/` (`FindIt`, `FindMessagesTool`, `FindItResults`),
+`GochaAiChatService::replyWithFindIt`, `Ai/Tools/ToolTranscript`,
+`MeteredOpenAiClient::chatToolsFor`, `FindItController` (`POST /api/ai/find`).
+
+**The tool.** `find_messages`, `readOnly`, registered per turn in a `ToolRegistry` (so it runs
+inside `ToolSideEffectGuard`). Fixed schema, every field required: `query` (string, 200),
+`sender` (string or null, 80: a name as said, or "me"), `sentAfter` / `sentBefore`
+(`YYYY-MM-DD` or null; other values, or dates more than ten years back or in the future, are
+ignored), `kind` (`file|photo|voice|link|null`). **Wire schema:** `ToolRegistry::definitions()`
+sends `strict: true` with `ToolRegistry::wireSchema()` of that schema: only `type`,
+`properties`, `required`, `additionalProperties`, `items`, `enum`, `description` and `anyOf`, at
+every depth; `maxLength`, `minLength`, `pattern`, `format`, `minimum`/`maximum`, `maxItems` and
+any other keyword are dropped, every object lists all its properties in `required` with
+`additionalProperties: false`, and a property that was optional becomes nullable. The limits stay
+on our side: `ToolRegistry::call()` checks every argument against the full schema
+(`JsonSchema::conforms`), so an over-long argument is refused before the tool runs. It calls `RetrievalSearch::search` as the
+person in `ToolContext` (memberships now, hits checked against `messages`, sender consent). A
+name is matched only against people in the asker's own searchable chats, and only on what the
+asker is shown for them: `chatDisplayName()` (the business name for a business profile) and the
+public username, never the private `name` behind a business profile. A sender filter that finds
+nothing returns one neutral note (`no_matching_messages_from_that_sender`) whether the name
+matched nobody or matched someone with no results, so the tool does not reveal who is in the
+asker's chats. Nothing names a user id or a chat. Every hit is checked again by `FindItResults::visible` (below) and, while
+`index_before_consent` is false, only messages sent after their sender agreed to version 2 go to
+the model (the owner's interim rule for the index, applied to the model path too; search results
+the person sees themselves keep the 4-03 keyword rule). At most 8 results per call, each
+`{ref: "m<id>", chat, fromUser, sender, kind, sentOn, text}`; the person's own messages are a flag,
+not a name. Results go back as the tool message through `ToolResult::forModel()` (cleaned,
+JSON-encoded data).
+
+**The loop.** One Gocha AI turn = at most `max_tool_rounds` (2) calls that offer the tool plus one
+that offers none, each through `AiGate::run('assistant_chat', …)` (consent, breaker, budgets,
+ledger, tier) and `chatToolsFor` (JSON mode, `parallel_tool_calls: false`, one attempt). The
+prompt is a `BuiltPrompt` (fixed system prompt, `Today` param, history, request, profile data);
+the rounds live in a `ToolTranscript` that only holds the model's re-encoded calls and
+`forModel()` answers, and the references the tool returned. The registry still caps calls per
+turn (4) and refuses unknown tools and bad arguments; a refusal becomes a failure code for the
+model, never an error for the person. No tool runs inside a transaction.
+
+**The answer.** `{reply, messageRefs}`, checked by `OutputValidator::json()` with the tool's refs
+as the only accepted references (`$toolReferences`). Reading it (`decodeAnswer`): only `reply`
+(a string) and `messageRefs` are kept, other keys are ignored. Without a tool round nothing can be
+cited, so the reply stands and any refs are dropped. After a tool round **a ref the tool did not
+return is dropped** (the answer is kept while `reply` is there; at most 10 refs). An answer that
+does not parse (cut at `max_completion_tokens`, `finish_reason: "length"`, or broken) shows the
+`reply` string only when it can be read safely from the start of the object (`{"reply": "...` or
+`{"messageRefs": [...], "reply": "...`), with "..." when it was cut, and the refs only if their
+list came whole; otherwise the fixed apology (with the tool's results as cards). **Raw JSON is
+never shown.** `max_tokens` stays 600, the same as plain chat: the `assistant_chat` reservation
+caps output at 600 anyway (`ai_pipeline.features.assistant_chat.max_output_tokens`), raising it
+would raise every turn's estimate, the JSON envelope costs some 20 tokens, and a cut answer now
+ends softly. Once a tool ran, links in the reply become `[link]` and HTML is taken out (other
+people's text was in the prompt); without a tool round the shipped rules stay. Cited messages are
+checked again and returned as cards built from the database (`findIt.messages`: `messageId`,
+`conversationId`, `conversationName`, `isGroup`, `senderName`, `isOutgoing`, `type`, `fileName`,
+`snippet`, `sentAt`), at most 5; the text never carries a jump target.
+
+**System prompt.** Both prompts are built from one base (`GochaAiChatService::basePrompt()`): the
+shipped plain prompt (including "If you are unsure, say so. Do not invent live prices, inventory,
+or booking confirmations." and the local-recommendations line) is byte-identical, and the Find it
+prompt is that base plus the Find it lines plus the style rules. A test pins the plain prompt to
+the byte.
+
+**Soft ends.** Budget or breaker refusal: the tool's results so far as cards with "Here is what I
+found in your chats.", or "I am busy right now…". Consent refused mid-turn: the consent sentence,
+no cards. A rejected answer or an empty or failed call after a tool round: the tool's results
+with the fixed sentence; with no results, the shipped apology (or 503 for a failure before any
+result, as shipped). **A request OpenAI refuses** (a 4xx other than 401/403, 408 and 429, for
+example a 400 for a tool schema strict mode does not take) ends softly with the apology (or the
+tool's results), logged as `gocha.ai.find_it.request_rejected` with status and error code, never a
+503 for the whole chat: plain chat sends no tools and would not hit it. Outages, timeouts and
+401/403 answer as plain chat does today.
+
+**Read-time check** (`FindItResults::visible`, for the tool, the cards and search): the shared
+`CatchUpItemVisibility::visibleMessageIds(reader, ids, retrieval_index)` (chat still open to the
+reader via `listedFor`, broadcast lists owner-only; not deleted for everyone; not hidden by the
+reader; sender not blocked either way; sender allows retrieval) and the chats retrieval searches
+(not hidden or locked).
+
+**Search.** `POST /api/ai/find {q}` (20/min; 404 while off; 403 `AI_CONSENT_REQUIRED`):
+`RetrievalSearch` (10 results), each checked by `FindItResults` and shaped as a card. No chat
+model is called; the question is embedded through the gate as `assistant_chat`. In the app the
+search screen shows a "Find it" section (only with `findIt.enabled` and consent version 2): a row
+that runs it on request (each run is a paid lookup, so not on every keystroke) and "Ask Gocha AI",
+which sends the question to the Gocha AI chat. Results and AI cards open the chat at the message
+with the 4-05 jump (`ChatDetail` `messageId` + `jumpAt` + `jumpSource: 'findIt'`, `jumpHold`).
+
+**Accepted race.** The reply text is written by the model from the tool results of this turn; a
+message deleted (or hidden, or its chat left) while the turn runs may still be described in that
+text. The cards are re-checked by `FindItResults::visible` after the answer, so a message that
+left the asker's view is never shown as a card or opened from one.
+
+**Cost.** A Find it turn is 1 to 3 chat calls (at most `max_tool_rounds` 2 with tools plus one
+without), each with the tool results in the prompt, plus one embeddings call per tool run; all of
+it is paid as `assistant_chat`. For a person Find it lets in, every Gocha AI turn (also one that
+calls no tool) moves from the shipped hourly call budget to the `assistant_chat` daily budget
+(`GOCHA_AI_BUDGET_ASSISTANT_DAILY_MICROS`, 2,000,000 micros, `estimate_micros` 1,000 per call),
+with its share of the global budgets.
+
+**Language.** The fixed sentences of the soft ends (found, busy, apology, consent) and the tool's
+notes are English only; the model answers in the person's language, the fallbacks do not.
+
+**Before the flag goes on.** Not tested against OpenAI: the strict wire schema, the tool loop and
+the JSON answer have only met a fake. **A real staging call is still required** (one turn that
+calls `find_messages` and one that does not, checking the request is accepted and the answer
+parses) before `GOCHA_AI_FIND_IT_ENABLED` is turned on anywhere.
+
+**Not done.** Not run against a real model; search quality unmeasured (no evaluation set yet);
+text inside shared documents is still not indexed (file names only); the lawyer question of
+section 9 of `ai-retrieval.md` (pre-consent messages) also covers what Find it hands the model.
+Tests: `tests/Feature/GochaAiFindItTest.php`.

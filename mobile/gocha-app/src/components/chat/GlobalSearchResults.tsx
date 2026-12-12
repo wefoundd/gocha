@@ -9,10 +9,12 @@ import { useIsRtl } from '../ui/internal';
 import { SwipeableChatListItem } from './SwipeableChatListItem';
 import type { ChatRecord } from '../../chat/types';
 import type {
+  FoundMessage,
   GlobalSearchContactResult,
   GlobalSearchMessageResult,
   PublicUserProfile,
 } from '../../api/client';
+import { FoundMessageCard } from './FoundMessageCard';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { useGochaTheme } from '../../theme';
 import { formatShortMonthDay } from '../../utils/formatDateTime';
@@ -31,7 +33,77 @@ type Props = {
   onOpenMessage: (conversationId: number) => void;
   onStartChatWithPerson: (profile: PublicUserProfile) => void;
   onLongPressChat: (chat: ChatRecord) => void;
+  /** 4-08 Find it section; absent while Find it is off, and plain search is unchanged. */
+  findIt?: FindItSectionProps;
 };
+
+export type FindItSectionProps = {
+  state: 'idle' | 'loading' | 'done' | 'error';
+  results: FoundMessage[];
+  onSearch: () => void;
+  onAsk: () => void;
+  onOpen: (found: FoundMessage) => void;
+};
+
+/** Find it (4-08): search the chats by meaning on request, or hand the question to Gocha AI. */
+function FindItSection({ query, findIt }: { query: string; findIt: FindItSectionProps }) {
+  const { theme } = useGochaTheme();
+  const { colors, spacing, sizes } = theme;
+  const { t } = useLanguage();
+  const rtl = useIsRtl();
+  const font = { fontFamily: theme.typography.sans };
+  const actionRow = (label: string, icon: 'search-outline' | 'sparkles-outline', onPress: () => void, divider: boolean) => (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      style={({ pressed }) => [
+        styles.row,
+        {
+          gap: spacing.md,
+          paddingHorizontal: spacing.lg,
+          paddingVertical: spacing.sm,
+          minHeight: sizes.touch + spacing.xs,
+          borderBottomWidth: divider ? StyleSheet.hairlineWidth : 0,
+          borderBottomColor: colors.border,
+          backgroundColor: pressed ? colors.surfaceAlt : 'transparent',
+        },
+      ]}>
+      <Ionicons name={icon} size={sizes.icon} color={colors.primaryText} />
+      <Text numberOfLines={2} style={[theme.text.body, font, styles.flex, { color: colors.primaryText, fontWeight: '600' }]}>
+        {label}
+      </Text>
+      <Ionicons name={rtl ? 'chevron-back' : 'chevron-forward'} size={sizes.icon - 4} color={colors.textSecondary} />
+    </Pressable>
+  );
+
+  return (
+    <SearchSection title={t('findIt.section')} subtitle={t('findIt.sectionHint')}>
+      {findIt.results.map((found, index) => (
+        <FoundMessageCard
+          key={found.messageId}
+          found={found}
+          divider
+          onPress={() => findIt.onOpen(found)}
+        />
+      ))}
+      {findIt.state === 'loading' ? (
+        <View style={{ paddingVertical: spacing.md }} accessibilityLabel={t('common.loading')}>
+          <ActivityIndicator color={colors.primaryText} />
+        </View>
+      ) : null}
+      {findIt.state === 'done' && findIt.results.length === 0 ? (
+        <Text style={[theme.text.caption, font, { color: colors.textSecondary, padding: spacing.lg }]}>{t('findIt.none')}</Text>
+      ) : null}
+      {findIt.state === 'error' ? (
+        <Text style={[theme.text.caption, font, { color: colors.textSecondary, padding: spacing.lg }]}>{t('findIt.unavailable')}</Text>
+      ) : null}
+      {findIt.state === 'idle' || findIt.state === 'error'
+        ? actionRow(t('findIt.search').replace('{query}', query.trim()), 'search-outline', findIt.onSearch, true)
+        : null}
+      {actionRow(t('findIt.ask'), 'sparkles-outline', findIt.onAsk, false)}
+    </SearchSection>
+  );
+}
 
 function SearchSection({
   title,
@@ -203,6 +275,7 @@ export function GlobalSearchResults({
   onOpenMessage,
   onStartChatWithPerson,
   onLongPressChat,
+  findIt,
 }: Props) {
   const { theme } = useGochaTheme();
   const { colors, spacing } = theme;
@@ -216,7 +289,9 @@ export function GlobalSearchResults({
     return null;
   }
 
-  if (!hasLocalResults && !hasRemoteResults && !showRemoteLoading) {
+  const showFindIt = Boolean(findIt) && trimmed.length >= 2;
+
+  if (!hasLocalResults && !hasRemoteResults && !showRemoteLoading && !showFindIt) {
     return (
       <EmptyState
         icon="search-outline"
@@ -285,6 +360,8 @@ export function GlobalSearchResults({
           ))}
         </SearchSection>
       ) : null}
+
+      {showFindIt && findIt ? <FindItSection query={trimmed} findIt={findIt} /> : null}
 
       {showRemoteLoading ? (
         <View style={{ paddingVertical: spacing.lg }} accessibilityLabel={t('common.loading')}>

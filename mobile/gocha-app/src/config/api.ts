@@ -38,6 +38,7 @@ export const API_PATHS = {
   avatar: '/api/profile/avatar',
   userSearch: '/api/users/search',
   globalSearch: '/api/search',
+  findIt: '/api/ai/find',
   placesAutocomplete: '/api/places/autocomplete',
   placesDetails: '/api/places/details',
   businesses: '/api/businesses',
