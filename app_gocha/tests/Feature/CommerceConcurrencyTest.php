@@ -3,9 +3,11 @@
 namespace Tests\Feature;
 
 use App\Models\BusinessListing;
+use App\Models\CatalogItem;
 use App\Models\CommerceTransition;
 use App\Models\Order;
 use App\Models\OrderLine;
+use App\Models\PaymentLedgerEntry;
 use App\Models\Reservation;
 use App\Models\User;
 use App\Services\Business\BusinessChatService;
@@ -13,6 +15,7 @@ use App\Services\Commerce\CommerceService;
 use App\Support\CommerceReason;
 use App\Support\OrderStatus;
 use App\Support\ReservationStatus;
+use Closure;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
@@ -187,10 +190,10 @@ class CommerceConcurrencyTest extends TestCase
     }
 
     /** An order placed in this process, before the workers start. */
-    private function placed(User $customer, BusinessListing $shop, array $lines, ?int $conversationId = null): Order
+    private function placed(User $customer, BusinessListing $shop, array $lines, ?int $conversationId = null, ?string $key = null): Order
     {
         return app(CommerceService::class)->placeOrder($customer, $shop, [
-            'idempotencyKey' => 'setup-'.bin2hex(random_bytes(8)),
+            'idempotencyKey' => $key ?? 'setup-'.bin2hex(random_bytes(8)),
             'fulfilment' => 'pickup',
             'lines' => $lines,
             'conversationId' => $conversationId,
@@ -454,18 +457,52 @@ class CommerceConcurrencyTest extends TestCase
      */
     private function moveHeldWhileOwnerDeletes(User $owner, int $pizzaId, array $job): array
     {
+        return $this->forced(
+            fn () => DB::table('catalog_items')->where('id', $pizzaId)->lockForUpdate()->first(),
+            [$job, ['action' => 'delete-account', 'userId' => $owner->id]],
+        );
+    }
+
+    /**
+     * Force an interleaving: run `$hold` (locking reads) in a transaction of
+     * this process, start the workers one by one, each only once the ones
+     * before it wait for a lock, then let go. Every worker must finish, and
+     * InnoDB must not have detected a deadlock in the meantime: account
+     * deletion retries one (AccountDeletionService), so the workers' results
+     * alone would not show it.
+     *
+     * @param  list<array<string, mixed>>  $jobs
+     * @return list<array<string, mixed>> the workers' results, in order
+     */
+    private function forced(Closure $hold, array $jobs): array
+    {
+        $deadlocks = $this->deadlocks();
+        $processes = [];
         DB::beginTransaction();
         try {
-            DB::table('catalog_items')->where('id', $pizzaId)->lockForUpdate()->first();
-            $move = $this->startWorker($job);
-            $this->waitForLockWaits(1);
-            $delete = $this->startWorker(['action' => 'delete-account', 'userId' => $owner->id]);
-            $this->waitForLockWaits(2);
+            $hold();
+            foreach ($jobs as $i => $job) {
+                $processes[] = $this->startWorker($job);
+                $this->waitForLockWaits($i + 1);
+            }
         } finally {
             DB::commit();
         }
 
-        return $this->results([$move, $delete]);
+        $results = $this->results($processes);
+        if ($deadlocks !== null) {
+            $this->assertSame($deadlocks, $this->deadlocks(), 'InnoDB detected a deadlock: '.json_encode($results));
+        }
+
+        return $results;
+    }
+
+    /** Deadlocks InnoDB has detected since the server started (MariaDB), or null where the counter does not exist. */
+    private function deadlocks(): ?int
+    {
+        $row = DB::selectOne("show global status like 'Innodb_deadlocks'");
+
+        return $row ? (int) $row->Value : null;
     }
 
     public function test_a_customer_cancel_holding_its_order_while_the_owner_deletes_their_account_does_not_deadlock(): void
@@ -516,6 +553,229 @@ class CommerceConcurrencyTest extends TestCase
         $paid->refresh();
         $this->assertSame([OrderStatus::CANCELLED, true], [$paid->status, $paid->needsRefund()]);
         $this->assertStockReleasedOnce([$due->id, $paid->id]);
+    }
+
+    /**
+     * A customer deleting their account settles their orders at several
+     * businesses, while the owner of one of them deletes theirs. The customer
+     * locks every business they buy from, shared, before any of their orders
+     * (settleAccountDeletion). Without that, the customer held order 1 at shop
+     * A and waited for order 2; the owner held shop A exclusively and waited
+     * for order 1; and cancelling order 1 then wanted shop A (lockBusinessOf).
+     *
+     * The keys fix the order of the customer's scan, which follows the
+     * (customer_user_id, idempotency_key) index: order 1 first, then order 2,
+     * held here until the owner is waiting too.
+     */
+    public function test_a_customer_deleting_their_account_while_an_owner_they_buy_from_deletes_theirs_does_not_deadlock(): void
+    {
+        $ownerA = User::factory()->create();
+        $shopA = $this->listing($ownerA);
+        $pizza = $this->product($shopA, ['stock' => 10]);
+        $shopB = $this->listing(User::factory()->create());
+        $bread = $this->product($shopB, ['stock' => 10]);
+        $customer = User::factory()->create();
+        $first = $this->placed($customer, $shopA, [['itemId' => $pizza->id, 'quantity' => 1]], key: 'aaaa-'.bin2hex(random_bytes(6)));
+        $second = $this->placed($customer, $shopB, [['itemId' => $bread->id, 'quantity' => 1]], key: 'zzzz-'.bin2hex(random_bytes(6)));
+
+        [$customerDeletion, $ownerDeletion] = $this->forced(
+            fn () => Order::query()->whereKey($second->id)->lockForUpdate()->first(),
+            [
+                ['action' => 'delete-account', 'userId' => $customer->id],
+                ['action' => 'delete-account', 'userId' => $ownerA->id],
+            ],
+        );
+
+        $this->assertTrue($customerDeletion['ok'], json_encode($customerDeletion));
+        $this->assertTrue($ownerDeletion['ok'], json_encode($ownerDeletion));
+        $this->assertNull(User::query()->find($customer->id));
+        $this->assertNull(BusinessListing::query()->find($shopA->id));
+        // The customer got both orders first and cancelled them; the owner found order 1 closed.
+        foreach ([$first, $second] as $order) {
+            $this->assertSame(OrderStatus::CANCELLED, $order->refresh()->status);
+            $this->assertSame(CommerceReason::CUSTOMER_DELETED, CommerceTransition::query()
+                ->where('subject_type', CommerceTransition::ORDER)->where('subject_id', $order->id)->orderByDesc('id')->value('reason'));
+        }
+        $this->assertStockReleasedOnce([$first->id, $second->id]);
+        $this->assertSame(10, $this->stock($bread));
+    }
+
+    /**
+     * The reservation form of the PR #118 deadlock: a customer cancel holding
+     * its reservation when the owner starts deleting their account. The
+     * cancel's UPDATE of `status` rewrites the (catalog_item_id, status,
+     * starts_at) entry, the catalog item foreign key's index, so it waits for
+     * the service's catalog row, held here; the (business_listing_id, status)
+     * entry comes next and takes the business row. lockReservation takes the
+     * business, shared, first, so the deletion waits for the cancel.
+     */
+    public function test_a_reservation_cancel_holding_its_reservation_while_the_owner_deletes_their_account_does_not_deadlock(): void
+    {
+        $owner = User::factory()->create();
+        $salon = $this->listing($owner);
+        $haircut = $this->service($salon);
+        $customer = User::factory()->create();
+        $booking = app(CommerceService::class)->requestReservation($customer, $salon, [
+            'idempotencyKey' => 'booking-'.bin2hex(random_bytes(6)),
+            'itemId' => $haircut->id,
+            'startsAt' => now()->addDays(2)->setTime(10, 0)->toIso8601String(),
+        ])[0];
+        $other = app(CommerceService::class)->requestReservation(User::factory()->create(), $salon, [
+            'idempotencyKey' => 'booking-'.bin2hex(random_bytes(6)),
+            'itemId' => $haircut->id,
+            'startsAt' => now()->addDays(3)->setTime(10, 0)->toIso8601String(),
+        ])[0];
+
+        [$cancel, $delete] = $this->forced(
+            fn () => DB::table('catalog_items')->where('id', $haircut->id)->lockForUpdate()->first(),
+            [
+                ['action' => 'cancel-reservation', 'userId' => $customer->id, 'reservationId' => $booking->id],
+                ['action' => 'delete-account', 'userId' => $owner->id],
+            ],
+        );
+
+        $this->assertSame(['ok' => true, 'status' => ReservationStatus::CANCELLED], $cancel);
+        $this->assertTrue($delete['ok'], json_encode($delete));
+        $this->assertNull(BusinessListing::query()->find($salon->id));
+        $this->assertSame(CommerceReason::CUSTOMER_CANCELLED, CommerceTransition::query()
+            ->where('subject_type', CommerceTransition::RESERVATION)->where('subject_id', $booking->id)->orderByDesc('id')->value('reason'));
+        // The other booking was still open: the deletion cancelled it, once.
+        $this->assertSame(ReservationStatus::CANCELLED, $other->refresh()->status);
+        $this->assertSame(CommerceReason::BUSINESS_DELETED, CommerceTransition::query()
+            ->where('subject_type', CommerceTransition::RESERVATION)->where('subject_id', $other->id)->orderByDesc('id')->value('reason'));
+        foreach ([$booking->id, $other->id] as $id) {
+            $this->assertSame(1, CommerceTransition::query()->where('subject_type', CommerceTransition::RESERVATION)
+                ->where('subject_id', $id)->where('to_status', ReservationStatus::CANCELLED)->count());
+        }
+    }
+
+    /**
+     * The owner deletes a catalog item while deleting their account. The soft
+     * delete rewrites the item's (business_listing_id, deleted_at, sort_order)
+     * entry, the business foreign key's index: a shared lock on the business,
+     * after the item. The account deletion holds the business, then locks the
+     * item to give an order's stock back. CatalogService::delete locks the
+     * business first, like every catalog write.
+     *
+     * The item is held here, so the item delete is the first in line for it
+     * and the account deletion queues behind.
+     */
+    public function test_an_owner_deleting_an_item_while_deleting_their_account_does_not_deadlock(): void
+    {
+        $owner = User::factory()->create();
+        $shop = $this->listing($owner);
+        $pizza = $this->product($shop, ['stock' => 10]);
+        $open = $this->placed(User::factory()->create(), $shop, [['itemId' => $pizza->id, 'quantity' => 2]]);
+
+        [$itemDelete, $accountDelete] = $this->forced(
+            fn () => DB::table('catalog_items')->where('id', $pizza->id)->lockForUpdate()->first(),
+            [
+                ['action' => 'delete-item', 'itemId' => $pizza->id],
+                ['action' => 'delete-account', 'userId' => $owner->id],
+            ],
+        );
+
+        $this->assertTrue($itemDelete['ok'], json_encode($itemDelete));
+        $this->assertTrue($accountDelete['ok'], json_encode($accountDelete));
+        $this->assertNull(BusinessListing::query()->find($shop->id));
+        $this->assertNull(CatalogItem::withTrashed()->find($pizza->id));
+        $this->assertSame(OrderStatus::CANCELLED, $open->refresh()->status);
+        $this->assertStockReleasedOnce([$open->id]);
+    }
+
+    /**
+     * Two accounts deleted at once, each the owner of a business the other
+     * buys from: A owns shop 1 and has an order at shop 2, C owns shop 2 and
+     * has an order at shop 1. Each locked its own business exclusively, then
+     * the other's shared: a cycle. Both businesses are held here, so both
+     * deletions are let go at the same moment. settleAccountDeletion now
+     * locks every business it involves in one pass, in ascending id.
+     */
+    public function test_two_owners_deleting_their_accounts_while_buying_from_each_other_do_not_deadlock(): void
+    {
+        $a = User::factory()->create();
+        $c = User::factory()->create();
+        $shop1 = $this->listing($a);
+        $shop2 = $this->listing($c);
+        $pizza = $this->product($shop1, ['stock' => 10]);
+        $bread = $this->product($shop2, ['stock' => 10]);
+        $aBuys = $this->placed($a, $shop2, [['itemId' => $bread->id, 'quantity' => 1]]);
+        $cBuys = $this->placed($c, $shop1, [['itemId' => $pizza->id, 'quantity' => 1]]);
+        app(CommerceService::class)->markOrderPaid($cBuys->id, 'pi_'.$cBuys->id, 1250, 'USD');
+
+        [$deleteA, $deleteC] = $this->forced(
+            fn () => DB::table('business_listings')->whereIn('id', [$shop1->id, $shop2->id])->orderBy('id')->lockForUpdate()->get(),
+            [
+                ['action' => 'delete-account', 'userId' => $a->id],
+                ['action' => 'delete-account', 'userId' => $c->id],
+            ],
+        );
+
+        $this->assertTrue($deleteA['ok'], json_encode($deleteA));
+        $this->assertTrue($deleteC['ok'], json_encode($deleteC));
+        $this->assertSame(0, BusinessListing::query()->whereIn('id', [$shop1->id, $shop2->id])->count());
+        // A's unpaid order went with whichever deletion came first; C's paid one was refunded by A's.
+        $this->assertSame(OrderStatus::CANCELLED, $aBuys->refresh()->status);
+        $cBuys->refresh();
+        $this->assertSame([OrderStatus::CANCELLED, true], [$cBuys->status, $cBuys->needsRefund()]);
+        $this->assertStockReleasedOnce([$aBuys->id, $cBuys->id]);
+    }
+
+    /**
+     * A ledger row written after the payment committed (PaidStep and the
+     * refund and dispute handlers write it outside any transaction) while the
+     * owner deletes their account, both ways round. The row references the
+     * order and the business, so its INSERT takes a shared lock on each.
+     *
+     * Ledger first (the order held here, so the insert queues for it before
+     * the deletion does): no deadlock. LedgerService takes the business
+     * first, as the INSERT itself does on this schema (the business foreign
+     * key's index comes first), and both before the order, as section 5 of
+     * the lock order says; a deletion holds the business and then the order.
+     *
+     * Deletion first (the business held here): the payment's order still
+     * named the business when the ledger write began. Copied from that stale
+     * order, the business id failed its foreign key once the deletion
+     * committed (1452), and the event waited for Stripe's redelivery or the
+     * replay. The link is now read under the business lock: NULL, as the
+     * deletion left it.
+     */
+    public function test_a_ledger_row_written_while_the_owner_deletes_their_account_does_not_deadlock_or_fail(): void
+    {
+        foreach (['ledger first', 'deletion first'] as $case) {
+            $owner = User::factory()->create();
+            $shop = $this->listing($owner);
+            $pizza = $this->product($shop, ['stock' => 10]);
+            $paid = $this->placed(User::factory()->create(), $shop, [['itemId' => $pizza->id, 'quantity' => 1]]);
+            app(CommerceService::class)->markOrderPaid($paid->id, 'pi_'.$paid->id, 1250, 'USD');
+            $bt = [
+                'id' => 'txn_'.bin2hex(random_bytes(6)), 'type' => 'charge', 'amount' => 1250, 'net' => 1180, 'fee' => 70,
+                'fee_details' => [['type' => 'stripe_fee', 'amount' => 70]], 'currency' => 'usd', 'source' => 'ch_x', 'created' => time(),
+            ];
+            $write = ['action' => 'ledger', 'orderId' => $paid->id, 'bt' => $bt, 'account' => 'acct_conc'];
+            $delete = ['action' => 'delete-account', 'userId' => $owner->id];
+
+            if ($case === 'ledger first') {
+                [$ledger, $deleted] = $this->forced(
+                    fn () => Order::query()->whereKey($paid->id)->lockForUpdate()->first(),
+                    [$write, $delete],
+                );
+            } else {
+                [$deleted, $ledger] = $this->forced(
+                    fn () => DB::table('business_listings')->where('id', $shop->id)->lockForUpdate()->first(),
+                    [$delete, $write],
+                );
+            }
+
+            $this->assertSame(['ok' => true, 'created' => true], $ledger, $case);
+            $this->assertTrue($deleted['ok'], $case.': '.json_encode($deleted));
+            $this->assertNull(BusinessListing::query()->find($shop->id), $case);
+            // Ledger first: written with the business, cleared by the deletion. Deletion first: written without it.
+            $entry = PaymentLedgerEntry::query()->where('stripe_balance_transaction_id', $bt['id'])->firstOrFail();
+            $this->assertSame([(int) $paid->id, null, 1250], [(int) $entry->order_id, $entry->business_listing_id, (int) $entry->gross_minor], $case);
+            $paid->refresh();
+            $this->assertSame([OrderStatus::CANCELLED, true], [$paid->status, $paid->needsRefund()], $case);
+        }
     }
 
     /**

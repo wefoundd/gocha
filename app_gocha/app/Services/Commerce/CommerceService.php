@@ -478,11 +478,13 @@ class CommerceService
     }
 
     /**
-     * Run `$work` in a transaction holding the order's lock (reservation
-     * first, then the order: steps 3 and 4 of the lock order). For the payment
-     * services (3-14), which keep refunds and payment details under the same
-     * lock as the status. `$work` must not change `status`: only the methods
-     * of this class do.
+     * Run `$work` in a transaction holding the order's lock (lockOrder: the
+     * business shared, the reservation, then the order: steps 2, 3 and 4 of
+     * the lock order). For the payment services (3-14), which keep refunds
+     * and payment details under the same lock as the status. `$work` must not
+     * change `status`: only the methods of this class do. Its reads of
+     * anything that can change must be locking reads: the transaction's
+     * snapshot was fixed before the lock waits (lockOrder).
      *
      * @template T
      *
@@ -718,10 +720,12 @@ class CommerceService
      * Settle the commerce of a user who is deleting their account, before the
      * database cascade runs. Call inside the deletion transaction, after
      * locking the user's conversations (step 0), with no plain read before it
-     * in that transaction: like a create (see lockItems), the rows to settle
-     * are found with locking reads and MySQL's view for plain reads must be
-     * taken after them, or the stock of an order committed a moment earlier
-     * would be missed. As the system:
+     * in that transaction. The rows to settle are found with locking reads,
+     * which see the latest rows. MySQL (REPEATABLE READ) fixes what plain
+     * reads see at the first plain read: here that is the read of the
+     * businesses to lock, after the user lock and before the business lock
+     * waits (see below), so later plain reads may miss what was committed
+     * while this waited. Each is safe; settleDeletion lists why. As the system:
      *
      * - every open order (`draft` to `ready`) and open reservation
      *   (`requested`, `confirmed`) of the businesses they own is cancelled
@@ -735,30 +739,43 @@ class CommerceService
      */
     public function settleAccountDeletion(User $user): void
     {
-        // Step 1, then step 2: no new order can start for this customer or at
-        // these businesses until the deletion commits.
+        // Step 1: no new order or business can start for this user until the
+        // deletion commits (a create locks its customer; a new business
+        // checks its owner's row, a foreign key).
         User::query()->whereKey($user->id)->lockForUpdate()->first(['id']);
-        $listingIds = BusinessListing::query()->where('owner_user_id', $user->id)->lockForUpdate()->pluck('id')
-            ->map(fn ($id) => (int) $id)->sort()->values()->all();
-        foreach ($listingIds as $listingId) {
-            BusinessListing::query()->whereKey($listingId)->lockForUpdate()->first(['id']);
-        }
 
-        // Step 2, shared, for the businesses this customer has orders or
-        // bookings with, before their rows (steps 3 and 4) are locked below:
-        // cancelling them takes these rows anyway (lockBusinessOf). The set
-        // cannot grow while the user is locked, so this plain read, the first
-        // of the transaction, comes after every lock that matters.
+        // Step 2, in one pass in ascending id: the businesses the user owns,
+        // exclusive, and the businesses they have orders or bookings with,
+        // shared, before any of their rows (steps 3 and 4) is locked below:
+        // cancelling those rows takes these businesses anyway (lockBusinessOf).
+        // One pass: with two (owned ones, then the rest), two users who each
+        // own a business the other buys from, deleting at once, each held
+        // their own business and waited for the other's.
+        //
+        // These two reads are unlocked, and the first plain reads of the
+        // transaction: they fix its REPEATABLE READ snapshot here, before the
+        // lock waits below. They are still exact: with the user locked,
+        // neither set can grow (a business's owner never changes after it is
+        // created, every business deletion locks its owner first, and an
+        // order or booking is created holding its customer), and a link only
+        // ever becomes NULL (its business deleted, so there is nothing to
+        // lock). See settleDeletion for the reads after the waits.
+        $owned = BusinessListing::query()->where('owner_user_id', $user->id)->pluck('id')
+            ->map(fn ($id) => (int) $id)->sort()->values()->all();
         $customerOf = Order::query()->where('customer_user_id', $user->id)->whereNotNull('business_listing_id')
             ->distinct()->pluck('business_listing_id')
             ->merge(Reservation::query()->where('customer_user_id', $user->id)->whereNotNull('business_listing_id')
                 ->distinct()->pluck('business_listing_id'))
-            ->map(fn ($id) => (int) $id)->unique()->diff($listingIds)->sort()->values();
-        foreach ($customerOf as $listingId) {
-            BusinessListing::query()->whereKey($listingId)->sharedLock()->first(['id']);
+            ->map(fn ($id) => (int) $id)->all();
+
+        $involved = array_values(array_unique(array_merge($owned, $customerOf)));
+        sort($involved);
+        foreach ($involved as $listingId) {
+            $query = BusinessListing::query()->whereKey($listingId);
+            in_array($listingId, $owned, true) ? $query->lockForUpdate()->first(['id']) : $query->sharedLock()->first(['id']);
         }
 
-        $this->settleDeletion($listingIds, (int) $user->id);
+        $this->settleDeletion($owned, (int) $user->id);
     }
 
     /**
@@ -783,11 +800,41 @@ class CommerceService
     {
         // Steps 3 and 4 for every row the cascade will touch: all the
         // reservations, then all the orders, of these businesses and of this
-        // customer. Locking reads see the latest rows; nothing new can appear
-        // while the user and business locks above are held, and the plain
-        // reads below (lockOrder, releaseStock) see every row locked here.
-        // Item locks (step 5) come only after all of them, when an order
-        // gives its stock back.
+        // customer. Locking reads see the latest rows, and nothing new can
+        // appear while the user and business locks above are held. Item locks
+        // (step 5) come only after all of them, when an order gives its stock
+        // back.
+        //
+        // The plain reads after this see the snapshot the caller fixed before
+        // its lock waits (settleAccountDeletion: before the business locks;
+        // settleBusinessDeletion: at the first unlocked read in lockOrder or
+        // lockReservation below, after every lock but the item locks). Rows
+        // committed in that gap can only be orders and bookings of a
+        // business being deleted, made by a create that held the business
+        // (shared) when the snapshot was taken; the customer's own rows were
+        // all there, since a create holds its customer, locked before. Why
+        // each such read is safe:
+        //
+        // - lockReservation / lockOrder read the business id unlocked only to
+        //   lock that business, shared. Every business of these rows is
+        //   already locked here (exclusive or shared), so a stale id (a
+        //   business deleted since: nothing to lock) or a row missing from
+        //   the snapshot (no lock taken) changes nothing.
+        // - lockOrder reads the reservation an order pays for, unlocked: the
+        //   link is written once, with the order. A payment order missing
+        //   from the snapshot has no reservation found; its reservation is
+        //   locked here already and the loop below skips payment orders.
+        // - releaseStock reads the order's lines unlocked: written once, with
+        //   the order. An order missing from the snapshot is at a business
+        //   being deleted, whose catalog goes with it in the cascade, so no
+        //   stock is owed back. Everything else it reads is locked (items).
+        // - CommerceCards reads the chat card message (written once a create
+        //   commits; a missing one only skips a card refresh) and the
+        //   business owner (never changes). An order or booking in a chat
+        //   cannot be in the gap: account deletion locks that business's
+        //   chats first (step 0), and a create in a chat locks it too.
+        // - Everything else (status, payment, stock_released_at) is read
+        //   from the locked rows.
         $reservations = collect();
         $orders = collect();
         foreach ($listingIds as $listingId) {
@@ -1350,7 +1397,18 @@ class CommerceService
     // ---------------------------------------------------------------------
 
     /**
-     * Lock an order, and first the reservation it pays for.
+     * Lock an order, and first its business (shared, lockBusinessOf) and the
+     * reservation it pays for: steps 2, 3 and 4.
+     *
+     * The two unlocked reads are the first plain reads of most callers'
+     * transactions, so they fix its REPEATABLE READ snapshot before the lock
+     * waits: later plain reads in it may miss what another transaction
+     * committed while this one waited. Read anything that can change from the
+     * locked rows. The unlocked reads this class makes afterwards are of
+     * things written once (the reservation link and the order lines, both
+     * with the order; the chat card message) or never changed (a business's
+     * owner); a business that disappears shows as a NULL link on the locked
+     * order. settleDeletion lists the same for the deletions.
      *
      * @return array{0: Order, 1: Reservation|null}
      */
@@ -1372,7 +1430,10 @@ class CommerceService
     }
 
     /**
-     * Lock a reservation, then its payment order.
+     * Lock a reservation, first its business (shared, lockBusinessOf), then
+     * its payment order: steps 2, 3 and 4. The unlocked read of the business
+     * id fixes the snapshot before the lock waits, as in lockOrder, and the
+     * same holds for the reads after it.
      *
      * @return array{0: Reservation, 1: Order|null}
      */
