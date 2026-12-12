@@ -2,11 +2,14 @@
 
 namespace App\Services\Payments;
 
+use App\Models\BusinessListing;
 use App\Models\Order;
 use App\Models\PaymentLedgerEntry;
 use App\Support\LedgerEntryType;
 use Carbon\CarbonImmutable;
+use Closure;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
 
 /**
  * The internal ledger (3-14, design section 10): one row per Stripe balance
@@ -28,9 +31,9 @@ class LedgerService
 
         if (! $existing) {
             try {
-                $entry = PaymentLedgerEntry::query()->create([
+                $entry = $this->withBusinessOf($order, fn (?int $listingId) => PaymentLedgerEntry::query()->create([
                     'order_id' => $order?->id,
-                    'business_listing_id' => $order?->business_listing_id,
+                    'business_listing_id' => $listingId,
                     'stripe_account_id' => $account,
                     'entry_type' => LedgerEntryType::fromBalanceTransaction((string) $bt['type'], (int) $bt['amount'], $bt['source'] ?? null),
                     'currency' => strtoupper((string) $bt['currency']),
@@ -42,7 +45,7 @@ class LedgerService
                     'stripe_object_id' => $bt['source'] ?? null,
                     'occurred_at' => CarbonImmutable::createFromTimestampUTC((int) $bt['created']),
                     'reconciled_at' => $reconciled ? now() : null,
-                ]);
+                ]));
 
                 return ['entry' => $entry, 'created' => true, 'mismatch' => false];
             } catch (UniqueConstraintViolationException) {
@@ -63,17 +66,67 @@ class LedgerService
             if ($existing->stripe_fee_minor === null && $stripeFee !== null) {
                 $existing->stripe_fee_minor = $stripeFee;
             }
-            if ($existing->order_id === null && $order !== null) {
-                $existing->order_id = $order->id;
-                $existing->business_listing_id = $order->business_listing_id;
-            }
             if ($reconciled) {
                 $existing->reconciled_at = now();
             }
-            $existing->save();
+            if ($existing->order_id === null && $order !== null) {
+                $this->withBusinessOf($order, function (?int $listingId) use ($existing, $order) {
+                    $existing->order_id = $order->id;
+                    $existing->business_listing_id = $listingId;
+                    $existing->save();
+                });
+            } else {
+                $existing->save();
+            }
         }
 
         return ['entry' => $existing, 'created' => false, 'mismatch' => $mismatch];
+    }
+
+    /**
+     * Write a row that references `$order` and its business, in a short
+     * transaction holding the business row shared, with the business id as
+     * it is under that lock (NULL once the business is deleted).
+     *
+     * The row's foreign keys take a shared lock on the business and on the
+     * order in the middle of the INSERT. On this schema InnoDB checks the
+     * business key first (its index comes before the order's), the lock
+     * order of docs/design/orders.md section 5, so the INSERT alone could not
+     * deadlock with a deletion (business exclusive, then the orders); taking
+     * the business here keeps that true whatever the index order. What did
+     * fail: the business id came from the caller's copy of the order, loaded
+     * before a deletion committed, and then failed its foreign key (1452);
+     * the webhook failed until a redelivery or the replay read the order
+     * again. Read under the business lock, the id is NULL once the business
+     * is gone.
+     *
+     * The callers write after `markOrderPaid` (or a refund or dispute) has
+     * committed, outside any transaction; the duplicate check in `record`
+     * stays outside this one, so its reads are never from an older snapshot.
+     *
+     * @template T
+     *
+     * @param  Closure(int|null): T  $write
+     * @return T
+     */
+    private function withBusinessOf(?Order $order, Closure $write): mixed
+    {
+        if ($order === null) {
+            return $write(null);
+        }
+
+        return DB::transaction(function () use ($order, $write) {
+            // Unlocked: the link only ever becomes NULL.
+            $listingId = Order::query()->whereKey($order->id)->value('business_listing_id');
+            if ($listingId !== null) {
+                BusinessListing::query()->whereKey((int) $listingId)->sharedLock()->first(['id']);
+            }
+            // Again, locked, so it is the latest: NULL if the business was
+            // deleted while this waited.
+            $listingId = Order::query()->whereKey($order->id)->sharedLock()->value('business_listing_id');
+
+            return $write($listingId !== null ? (int) $listingId : null);
+        });
     }
 
     /**
