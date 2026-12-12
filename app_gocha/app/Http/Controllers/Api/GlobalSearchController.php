@@ -103,6 +103,9 @@ class GlobalSearchController extends Controller
         return Message::query()
             ->whereIn('type', ['text', 'emoji'])
             ->where('body', 'like', '%'.$needle.'%')
+            // Deleted for everyone keeps its body on the row; deleted for me is a hide row.
+            ->whereNull('deleted_at')
+            ->whereDoesntHave('hides', fn ($query) => $query->where('user_id', $user->id))
             ->when($hidden !== [], fn ($query) => $query->whereNotIn('sender_user_id', $hidden))
             ->whereHas('conversation', function ($query) use ($user) {
                 $query->listedFor($user);

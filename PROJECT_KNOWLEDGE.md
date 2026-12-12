@@ -135,7 +135,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 - **Receipts:**
   - `delivered_at` is set when messages are fetched; `POST /read` sets `read_at` and resets unread to zero.
   - There are no per-reader receipts in groups.
-- **Deleting** (`MessageDeletionService`): `scope=me` hides the message for the viewer; `scope=everyone` is allowed for the sender only.
+- **Deleting** (`MessageDeletionService`): `scope=me` hides the message for the viewer; `scope=everyone` is allowed for the sender only. The body stays on the row, so every read path filters `deleted_at` and the viewer's `message_hides` (message list, global search `GlobalSearchController::searchMessages`, Catch Up). Covered by `GlobalSearchTest`.
 - **Typing:** a cache key with a 6-second TTL, polled by the app.
 - **Translation** (`Locale/MessageTranslationService`):
   - Runs inside `toMessagePayload` for each viewer, through OpenAI.
