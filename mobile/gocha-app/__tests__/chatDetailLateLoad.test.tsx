@@ -23,8 +23,11 @@ jest.mock('../src/components/chat', () => ({
   ChatComposer: () => null,
   DurationPickerSheet: () => null,
   MessageBubble: () => null,
+  SuggestedRepliesRow: () => null,
   TypingIndicator: () => null,
 }));
+// 4-07: the screen reads the signed-in user to decide whether to ask for suggested replies.
+jest.mock('../src/context/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 jest.mock('../src/components/chat/GroupPostComposer', () => ({ GroupPostComposer: () => null }));
 jest.mock('../src/components/status/StatusRing', () => ({ StatusRing: () => null }));
 jest.mock('../src/navigation/rootNavigation', () => ({ openStatusViewer: jest.fn() }));

@@ -1,6 +1,6 @@
 /**
  * AI ordering (4-09): the drafts a Gocha AI answer carries. The server makes
- * them (docs/design/ai-pipeline.md section 17); this file only reads its
+ * them (docs/design/ai-pipeline.md section 18); this file only reads its
  * answer defensively and shapes the reservation proposal as a card.
  *
  * - An order draft is a real order in `draft` (orders.md section 3): the card

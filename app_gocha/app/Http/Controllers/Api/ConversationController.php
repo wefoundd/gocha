@@ -24,6 +24,7 @@ use App\Services\Chat\VoiceTranscriptionService;
 use App\Services\Locale\MessageTranslationService;
 use App\Services\Locale\TranslationBudget;
 use App\Services\Status\StatusService;
+use App\Services\SuggestedReplies\SuggestedReplyService;
 use App\Support\ConversationType;
 use App\Support\MessagePreview;
 use App\Support\MessageType;
@@ -146,7 +147,9 @@ class ConversationController extends Controller
 
         $conversations = $conversations
             ->map(fn (Conversation $conversation) => $this->toConversationPayload($conversation, $user, $statusFlags))
-            ->values();
+            ->values()
+            ->all();
+        $conversations = $this->withSuggestedReplyFlags($user, $conversations);
         // Laravel keeps the controller instance on the route; never reuse this in a later request.
         $this->latestIncoming = [];
 
@@ -171,12 +174,38 @@ class ConversationController extends Controller
         $conversation->load(['participants', 'participantRows']);
 
         return response()->json([
-            'conversation' => $this->toConversationPayload(
+            'conversation' => $this->withSuggestedReplyFlags($user, [$this->toConversationPayload(
                 $conversation,
                 $user,
                 $this->statusFlagsFor($user, $conversation),
-            ),
+            )])[0],
         ]);
+    }
+
+    /**
+     * 4-07 (docs/design/ai-pipeline.md section 17): `suggestedReplies` true on
+     * the chats where the app may ask for suggested replies (an open question
+     * for the reader), false on the others. Only while the feature is
+     * available to the reader; otherwise the field is absent and the rows are
+     * exactly as before. The read checks everything again.
+     *
+     * @param  list<array<string, mixed>>  $payloads
+     * @return list<array<string, mixed>>
+     */
+    private function withSuggestedReplyFlags(User $user, array $payloads): array
+    {
+        $replies = app(SuggestedReplyService::class);
+        if ($payloads === [] || ! $replies->availableTo($user)) {
+            return $payloads;
+        }
+
+        $flagged = array_flip($replies->flaggedConversationIds($user, array_map(fn (array $row) => (int) $row['id'], $payloads)));
+
+        return array_map(function (array $row) use ($flagged) {
+            $row['suggestedReplies'] = isset($flagged[(int) $row['id']]);
+
+            return $row;
+        }, $payloads);
     }
 
     public function inboxUnread(Request $request): JsonResponse
@@ -781,10 +810,13 @@ class ConversationController extends Controller
             ], 422);
         }
 
-        ConversationParticipant::query()
-            ->where('conversation_id', $conversation->id)
-            ->where('user_id', $memberId)
-            ->delete();
+        DB::transaction(function () use ($conversation, $memberId) {
+            ConversationParticipant::query()
+                ->where('conversation_id', $conversation->id)
+                ->where('user_id', $memberId)
+                ->delete();
+            ConversationParticipant::forgetSuggestedReplies((int) $conversation->id, [$memberId]);
+        });
 
         $conversation->load(['participants', 'participantRows']);
         $this->realtime->conversationChanged($conversation, 'participants');

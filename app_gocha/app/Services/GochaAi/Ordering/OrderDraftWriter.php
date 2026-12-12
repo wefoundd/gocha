@@ -17,7 +17,7 @@ use Throwable;
 
 /**
  * Makes a draft a tool returned visible to the person (4-09,
- * docs/design/ai-pipeline.md section 17). Called by GochaAiChatService after
+ * docs/design/ai-pipeline.md section 18). Called by GochaAiChatService after
  * the tool has returned, so outside ToolSideEffectGuard and outside any
  * transaction. This is the only code on the AI path that stores anything, and
  * it can do exactly one thing:

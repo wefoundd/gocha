@@ -94,6 +94,9 @@ export function mapConversationRecord(
     otherUserId: record.otherUserId ?? undefined,
     hasStatus: record.hasStatus ?? existing?.hasStatus ?? false,
     statusUnseen: record.statusUnseen ?? existing?.statusUnseen ?? false,
+    // 4-07: sent only while the feature is on; a row without it keeps what was known.
+    suggestedReplies:
+      typeof record.suggestedReplies === 'boolean' ? record.suggestedReplies : (existing?.suggestedReplies ?? false),
   };
 }
 

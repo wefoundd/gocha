@@ -114,7 +114,7 @@ class GochaAiChatService
 
     /**
      * Gocha AI chat with tools: "Find it" (4-08, docs/design/ai-pipeline.md
-     * section 16) and AI ordering (4-09, section 17), each only for a person
+     * section 16) and AI ordering (4-09, section 18), each only for a person
      * its own switches and consent let in; the controller decides. One loop
      * for both.
      *

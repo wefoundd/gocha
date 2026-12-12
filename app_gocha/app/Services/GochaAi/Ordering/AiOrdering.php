@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\RateLimiter;
 
 /**
  * Who gets AI ordering in Gocha AI chat (4-09, docs/design/ai-pipeline.md
- * section 17), and the hourly draft allowance.
+ * section 18), and the hourly draft allowance.
  *
  * On only when its own switch (`gocha.gocha_ai.ordering.enabled`,
  * GOCHA_AI_ORDERING_ENABLED) and the AI pipeline are both on. A person uses

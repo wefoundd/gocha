@@ -7,6 +7,7 @@ use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\MessageHide;
 use App\Models\MessageTranscript;
+use App\Models\SuggestedReply;
 use App\Models\User;
 use App\Services\Ai\Retrieval\RetrievalIndexer;
 use App\Support\MessagePreview;
@@ -40,21 +41,41 @@ class MessageDeletionService
                 throw new InvalidArgumentException('An order or reservation card stays in the chat. You can delete it for yourself.');
             }
 
-            DB::transaction(function () use ($conversation, $message) {
-                $message->forceFill(['deleted_at' => now()])->save();
+            $deleted = DB::transaction(function () use ($conversation, $message) {
+                // Lock order (docs/design/orders.md section 5): the conversation row first,
+                // then the message. The last-message refresh below writes the conversation
+                // anyway; taking it only then, after the message, deadlocked with a writer
+                // that holds the conversation and waits for the message (4-07
+                // SuggestedReplyService::store: conversation, users, message).
+                Conversation::query()->whereKey($conversation->id)->lockForUpdate()->first();
+                $locked = Message::query()->whereKey($message->id)->lockForUpdate()->first();
+                if (! $locked || $locked->isDeletedForEveryone()) {
+                    // Deleted by another request meanwhile: nothing left to do.
+                    return false;
+                }
+                $locked->forceFill(['deleted_at' => now()])->save();
                 // The transcript goes with the note (2-08).
                 MessageTranscript::query()->where('message_id', $message->id)->delete();
                 // And every reader's Catch Up dismissal of it (4-06): the row only
                 // exists because the model classified this message. The message row
                 // stays (deleted_at), so its foreign key does not cascade.
                 CatchUpItemDismissal::query()->where('message_id', $message->id)->delete();
+                // And the replies suggested in this chat (4-07): they answer this message
+                // or were written with it in the prompt. A cache; made again without it.
+                SuggestedReply::query()->where('conversation_id', $conversation->id)->delete();
                 // So do its embeddings (4-03). Only while retrieval is on: with it off the
                 // tables may not exist yet, and a search never returns a deleted message anyway.
                 if (config('gocha.ai_retrieval.enabled')) {
                     $this->forgetEmbeddings((int) $message->id);
                 }
                 $this->refreshConversationLastMessage($conversation);
+
+                return $locked->deleted_at;
             });
+            if ($deleted) {
+                // The caller's copy reads as deleted, as it did when it was saved directly.
+                $message->forceFill(['deleted_at' => $deleted])->syncOriginalAttribute('deleted_at');
+            }
 
             return;
         }

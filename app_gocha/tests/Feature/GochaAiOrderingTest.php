@@ -38,7 +38,7 @@ use Tests\Support\InteractsWithAiPipeline;
 use Tests\TestCase;
 
 /**
- * AI ordering (4-09, docs/design/ai-pipeline.md section 17): the read-only
+ * AI ordering (4-09, docs/design/ai-pipeline.md section 18): the read-only
  * `search_businesses` and `get_catalog` tools and the draft-only `draft_order`
  * and `draft_reservation` tools of Gocha AI chat. OpenAI is faked: chat
  * completions answer from a script.

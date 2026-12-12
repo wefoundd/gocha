@@ -212,6 +212,8 @@ export type ChatRecord = {
   otherUserId?: number;
   hasStatus?: boolean;
   statusUnseen?: boolean;
+  /** 4-07: the server says the user has an open question here (suggested replies may be asked for). */
+  suggestedReplies?: boolean;
 };
 
 export type ChatBusiness = {

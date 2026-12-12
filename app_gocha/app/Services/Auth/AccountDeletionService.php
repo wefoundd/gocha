@@ -17,6 +17,7 @@ use App\Models\ProfileCard;
 use App\Models\Order;
 use App\Models\Reservation;
 use App\Models\StatusItem;
+use App\Models\SuggestedReply;
 use App\Models\User;
 use App\Models\VerificationSubmission;
 use App\Services\Ai\Consent\Purgers\CatchUpDismissalPurger;
@@ -143,6 +144,9 @@ class AccountDeletionService
             foreach (array_chunk($catchUpChats, 500) as $chunk) {
                 $readerIds = CatchUpBrief::query()->whereIn('conversation_id', $chunk)->distinct()->pluck('user_id')->all();
                 CatchUpBrief::query()->whereIn('conversation_id', $chunk)->delete();
+                // 4-07: replies suggested in those chats may have been written from this
+                // user's messages. A cache; they are made again without them.
+                SuggestedReply::query()->whereIn('conversation_id', $chunk)->delete();
                 foreach (array_chunk($readerIds, 500) as $readers) {
                     CatchUpOverview::query()->whereIn('user_id', $readers)->delete();
                 }
@@ -153,6 +157,8 @@ class AccountDeletionService
             // with the messages below; deleted here so it does not depend on it).
             CatchUpItemDismissal::query()->where('user_id', $user->id)->delete();
             CatchUpDismissalPurger::onMessagesOf((int) $user->id)->delete();
+            // 4-07: the replies suggested to the user (also gone by cascade with the user row).
+            SuggestedReply::query()->where('user_id', $user->id)->delete();
 
             // Orders and reservations stay as records of a sale (their user
             // link becomes NULL); what the customer typed does not. A paid

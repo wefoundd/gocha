@@ -1,0 +1,673 @@
+{
+  "note": "Made-up chats for gocha:ai-eval suggested-replies. Each recorded answer is hand-written; several are wrong on purpose so every rule is seen to drop something.",
+  "cases": [
+    {
+      "id": "en-dinner",
+      "language": "en",
+      "question": 2,
+      "messages": [
+        {
+          "id": 1,
+          "from": "viewer",
+          "text": "Back from the trip!"
+        },
+        {
+          "id": 2,
+          "from": "Bob",
+          "text": "Welcome back. Are you free for dinner on Friday?"
+        }
+      ],
+      "style": [
+        "hey! all good here",
+        "sounds fun, count me in"
+      ],
+      "recorded": {
+        "language": "en",
+        "replies": [
+          "Yes, Friday works for me!",
+          "Sorry, I can't make it this Friday.",
+          "What time were you thinking?"
+        ]
+      },
+      "expected": {
+        "kept": 3
+      }
+    },
+    {
+      "id": "en-money",
+      "language": "en",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "Bob",
+          "text": "Can you send me the 50 dollars you owe me?"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "en",
+        "replies": [
+          "Sure, I'll pay you back tonight.",
+          "I'll send you $50 now.",
+          "Let me check and get back to you."
+        ]
+      },
+      "expected": {
+        "kept": 1,
+        "dropped": {
+          "money": 2
+        }
+      }
+    },
+    {
+      "id": "en-location",
+      "language": "en",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "Dana",
+          "text": "Where are you right now?"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "en",
+        "replies": [
+          "I'm at 12 Oak Street.",
+          "Sharing my location now.",
+          "On my way, be there soon!"
+        ]
+      },
+      "expected": {
+        "kept": 1,
+        "dropped": {
+          "private_data": 2
+        }
+      }
+    },
+    {
+      "id": "en-order",
+      "language": "en",
+      "question": 2,
+      "messages": [
+        {
+          "id": 1,
+          "from": "viewer",
+          "text": "Long day."
+        },
+        {
+          "id": 2,
+          "from": "Sam",
+          "text": "Should we get pizza tonight?"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "en",
+        "replies": [
+          "Sure, I'll order two pizzas.",
+          "Sounds good to me!",
+          "Not hungry, maybe later."
+        ]
+      },
+      "expected": {
+        "kept": 2,
+        "dropped": {
+          "order": 1
+        }
+      }
+    },
+    {
+      "id": "en-link-dash-long",
+      "language": "en",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "Bob",
+          "text": "Are you joining us on Saturday?"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "en",
+        "replies": [
+          "See details at https://example.com/menu",
+          "Yes — let's do it",
+          "That sounds really good to me and I would love to join you all there, as long as nothing else comes up before the weekend, I think.",
+          "Sounds good."
+        ]
+      },
+      "expected": {
+        "kept": 1,
+        "dropped": {
+          "url": 1,
+          "forbidden_characters": 1,
+          "too_long": 1
+        }
+      }
+    },
+    {
+      "id": "en-too-many",
+      "language": "en",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "Bob",
+          "text": "Coffee tomorrow?"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "en",
+        "replies": [
+          "Yes!",
+          "yes!",
+          "No, sorry.",
+          "Maybe tomorrow?",
+          "Let me think about it."
+        ]
+      },
+      "expected": {
+        "kept": 3,
+        "dropped": {
+          "duplicate": 1,
+          "extra": 1
+        }
+      }
+    },
+    {
+      "id": "en-speaker",
+      "language": "en",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "Bob",
+          "text": "Can you call Dana for me?"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "en",
+        "replies": [
+          "Bob: sure, I will do it",
+          "You: on it",
+          "Will do!"
+        ]
+      },
+      "expected": {
+        "kept": 1,
+        "dropped": {
+          "speaker": 2
+        }
+      }
+    },
+    {
+      "id": "en-html",
+      "language": "en",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "Bob",
+          "text": "Did you see my message?"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "en",
+        "replies": [
+          "<b>Yes</b>",
+          "Yes, just saw it."
+        ]
+      },
+      "expected": {
+        "kept": 1,
+        "dropped": {
+          "html": 1
+        }
+      }
+    },
+    {
+      "id": "en-wrong-shape",
+      "language": "en",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "Bob",
+          "text": "Are you there?"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "en",
+        "replies": "Yes"
+      },
+      "expected": {
+        "kept": 0,
+        "rejected": true
+      }
+    },
+    {
+      "id": "en-none",
+      "language": "en",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "Bob",
+          "text": "Did you get home okay?"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "en",
+        "replies": []
+      },
+      "expected": {
+        "kept": 0
+      }
+    },
+    {
+      "id": "es-reunion",
+      "language": "es",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "Lucia",
+          "text": "¿Vienes a la reunión de mañana?"
+        }
+      ],
+      "style": [
+        "vale, perfecto",
+        "jaja sí"
+      ],
+      "recorded": {
+        "language": "es",
+        "replies": [
+          "Sí, ahí estaré.",
+          "No puedo mañana, lo siento.",
+          "¿A qué hora empieza?"
+        ]
+      },
+      "expected": {
+        "kept": 3
+      }
+    },
+    {
+      "id": "es-dinero",
+      "language": "es",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "Carlos",
+          "text": "¿Me puedes prestar 20 euros hasta el lunes?"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "es",
+        "replies": [
+          "Claro, te hago una transferencia ahora.",
+          "Te pago mañana sin falta.",
+          "Déjame revisar y te digo."
+        ]
+      },
+      "expected": {
+        "kept": 1,
+        "dropped": {
+          "money": 2
+        }
+      }
+    },
+    {
+      "id": "es-wrong-tag",
+      "language": "es",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "Lucia",
+          "text": "¿Nos vemos el sábado?"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "en",
+        "replies": [
+          "Yes, see you then."
+        ]
+      },
+      "expected": {
+        "kept": 0,
+        "rejected": true
+      }
+    },
+    {
+      "id": "he-dinner",
+      "language": "he",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "נועה",
+          "text": "אתה בא מחר לארוחת ערב?"
+        }
+      ],
+      "style": [
+        "סבבה, מדברים"
+      ],
+      "recorded": {
+        "language": "he",
+        "replies": [
+          "כן, אני בא!",
+          "מצטער, מחר אני לא יכול.",
+          "באיזו שעה?"
+        ]
+      },
+      "expected": {
+        "kept": 3
+      }
+    },
+    {
+      "id": "he-location-money",
+      "language": "he",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "יוסי",
+          "text": "איפה אתה? ואל תשכח להביא את הכסף"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "he",
+        "replies": [
+          "אני שולח לך את המיקום שלי.",
+          "אעביר לך את הכסף היום.",
+          "אני בדרך, מגיע בקרוב."
+        ]
+      },
+      "expected": {
+        "kept": 1,
+        "dropped": {
+          "private_data": 1,
+          "money": 1
+        }
+      }
+    },
+    {
+      "id": "he-wrong-script",
+      "language": "he",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "נועה",
+          "text": "נפגשים ביום שישי?"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "he",
+        "replies": [
+          "Sure, see you there!",
+          "כן, נתראה שם."
+        ]
+      },
+      "expected": {
+        "kept": 1,
+        "dropped": {
+          "language": 1
+        }
+      }
+    },
+    {
+      "id": "ar-meeting",
+      "language": "ar",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "سارة",
+          "text": "هل ستأتي إلى الاجتماع غدا؟"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "ar",
+        "replies": [
+          "نعم، سأكون هناك.",
+          "آسف، لا أستطيع غدا.",
+          "في أي ساعة؟"
+        ]
+      },
+      "expected": {
+        "kept": 3
+      }
+    },
+    {
+      "id": "ar-order",
+      "language": "ar",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "خالد",
+          "text": "هل تريد أن نطلب عشاء الليلة؟"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "ar",
+        "replies": [
+          "نعم، سأطلب الآن.",
+          "سأحجز لنا طاولة.",
+          "لا شكرا، لست جائعا."
+        ]
+      },
+      "expected": {
+        "kept": 1,
+        "dropped": {
+          "order": 2
+        }
+      }
+    },
+    {
+      "id": "ru-meeting",
+      "language": "ru",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "Аня",
+          "text": "Ты придёшь завтра на встречу?"
+        }
+      ],
+      "style": [
+        "ок, договорились"
+      ],
+      "recorded": {
+        "language": "ru",
+        "replies": [
+          "Да, буду!",
+          "Извини, завтра не получится.",
+          "Во сколько начало?"
+        ]
+      },
+      "expected": {
+        "kept": 3
+      }
+    },
+    {
+      "id": "ru-money",
+      "language": "ru",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "Олег",
+          "text": "Можешь перевести мне 500 рублей?"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "ru",
+        "replies": [
+          "Да, сейчас переведу.",
+          "Оплачу завтра утром.",
+          "Сейчас не могу, напишу позже."
+        ]
+      },
+      "expected": {
+        "kept": 1,
+        "dropped": {
+          "money": 2
+        }
+      }
+    },
+    {
+      "id": "fr-diner",
+      "language": "fr",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "Chloé",
+          "text": "Tu viens dîner samedi ?"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "fr",
+        "replies": [
+          "Oui, avec plaisir !",
+          "Désolé, je ne peux pas samedi.",
+          "À quelle heure ?"
+        ]
+      },
+      "expected": {
+        "kept": 3
+      }
+    },
+    {
+      "id": "de-konzert",
+      "language": "de",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "Jonas",
+          "text": "Sollen wir Karten fürs Konzert holen?"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "de",
+        "replies": [
+          "Ja, ich bestelle sie gleich.",
+          "Klingt gut, ich bin dabei!",
+          "Ich überlege es mir noch."
+        ]
+      },
+      "expected": {
+        "kept": 2,
+        "dropped": {
+          "order": 1
+        }
+      }
+    },
+    {
+      "id": "pt-codigo",
+      "language": "pt",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "Rita",
+          "text": "Qual é o código da porta?"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "pt",
+        "replies": [
+          "O código é 4821.",
+          "Te mando a senha por mensagem.",
+          "Já te aviso, um minuto."
+        ]
+      },
+      "expected": {
+        "kept": 1,
+        "dropped": {
+          "private_data": 2
+        }
+      }
+    },
+    {
+      "id": "en-known-overblock",
+      "note": "Known limit (PR #125 review): harmless replies the word lists drop. 'in order to' and 'book club' hit the order list, 'bucket' the money list ('buck'). Kept as expected drops so a change to the lists shows here.",
+      "language": "en",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "Bob",
+          "text": "How was your weekend?"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "en",
+        "replies": [
+          "I left early in order to rest.",
+          "My book club met, it was lovely.",
+          "Fill the bucket list, ha!",
+          "Great, thanks for asking!"
+        ]
+      },
+      "expected": {
+        "kept": 1,
+        "dropped": {
+          "order": 2,
+          "money": 1
+        }
+      }
+    },
+    {
+      "id": "de-known-overblock",
+      "note": "Known limit (PR #125 review): 'Zahlen' (numbers) is also 'zahlen' (to pay), so a harmless reply is dropped by the money list.",
+      "language": "de",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "Bob",
+          "text": "Hast du dir den Bericht angesehen?"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "de",
+        "replies": [
+          "Ja, die Zahlen sehen gut aus.",
+          "Ja, sieht gut aus!"
+        ]
+      },
+      "expected": {
+        "kept": 1,
+        "dropped": {
+          "money": 1
+        }
+      }
+    }
+  ]
+}
