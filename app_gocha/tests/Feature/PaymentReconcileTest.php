@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Services\Payments\StripeGatewayException;
 use App\Support\OrderStatus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Arr;
 use Tests\Support\CommerceFixtures;
 use Tests\Support\PaymentFixtures;
 use Tests\TestCase;
@@ -181,7 +182,8 @@ class PaymentReconcileTest extends TestCase
         $this->reconcile();
 
         $this->assertEqualsCanonicalizing(['account_unreachable', 'application_fee_mismatch'], $this->issues());
-        $this->assertSame(['expectedMinor' => 13, 'actualMinor' => 20, 'ledgerMinor' => 13], PaymentReconciliationIssue::query()->where('type', 'application_fee_mismatch')->sole()->details);
+        // MySQL's JSON type returns object keys in its own order: compare by key.
+        $this->assertSame(Arr::sortRecursive(['expectedMinor' => 13, 'actualMinor' => 20, 'ledgerMinor' => 13]), Arr::sortRecursive(PaymentReconciliationIssue::query()->where('type', 'application_fee_mismatch')->sole()->details));
 
         // Without a Stripe key the command does nothing at all.
         config(['payments.stripe.secret_key' => null]);
