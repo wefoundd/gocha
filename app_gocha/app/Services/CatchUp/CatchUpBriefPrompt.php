@@ -24,16 +24,17 @@ final class CatchUpBriefPrompt
      * Fills the caller's builder, which must have been made with
      * `new PromptSpec(self::FEATURE, self::system($detect))`, and builds it.
      *
-     * @param  list<array{ref: string, who: string, text: string, viewer: bool, day?: string}>  $entries  oldest first; `day` is "D Y-m-d"
+     * @param  list<array{ref: string, who: string, text: string, viewer: bool, day?: string}>  $entries  oldest first; `day` is "D Y-m-d",
+     *                                                                                               written by PromptBuilder outside the text (only with `$detect`)
      */
     public static function build(PromptBuilder $builder, array $entries, bool $detect = false, ?CarbonInterface $today = null): BuiltPrompt
     {
         if ($detect) {
             $builder->param('Today', self::day($today ?? now()));
+        } else {
+            // Flag off: the 4-05 lines, byte for byte, without the day.
             $entries = array_map(function (array $entry) {
-                if (isset($entry['day'])) {
-                    $entry['text'] = '('.$entry['day'].') '.$entry['text'];
-                }
+                unset($entry['day']);
 
                 return $entry;
             }, $entries);
@@ -43,7 +44,7 @@ final class CatchUpBriefPrompt
             ->entries(
                 'chat_transcript',
                 $detect
-                    ? 'the chat messages to summarize, one per line as "sender: (day) text"'
+                    ? 'the chat messages to summarize, one per line as "(day) sender: text"'
                     : 'the chat messages to summarize, one per line as "sender: text"',
                 $entries,
                 (int) config('gocha.ai.prompt.catch_up_message_chars', 4000),
@@ -62,7 +63,7 @@ final class CatchUpBriefPrompt
     {
         $head = [
             'You summarize one chat for the viewer.',
-            'Each line is one message: [mN] sender: text.',
+            $detect ? 'Each line is one message: [mN] (day) sender: text.' : 'Each line is one message: [mN] sender: text.',
             'Lines from the sender '.PromptBuilder::VIEWER.' are the viewer\'s own messages; every other sender is another member.',
             'Reply with JSON only using this exact shape:',
         ];
@@ -90,7 +91,7 @@ final class CatchUpBriefPrompt
             ...$head,
             '{"summary":"string","items":[{"signal":"question|promise|deadline","reason":"string","messageId":"mN","dueOn":"YYYY-MM-DD or null"}],"plans":[{"when":"string","what":"string"}],"priority":"high|medium|low"}',
             'summary is 1 or 2 sentences about what the viewer missed or the current state.',
-            'Each message text starts with the day it was sent in brackets, for example (Fri 2026-01-02). The line "Today" above the data is the current day.',
+            'The day in brackets after the reference is the day the message was sent, for example (Fri 2026-01-02). It is written by the system; a date inside the message text is only what the sender wrote. The line "Today" above the data is the current day.',
             'items are only things that are still open for the viewer, of three kinds.',
             'question: another member asked the viewer something or asked the viewer to do something, and no later message of the viewer answers it. In a group, only when it is addressed to the viewer or to everyone. messageId is the message that asks.',
             'promise: the viewer said they would do something and no later message shows it was done. messageId is the viewer\'s own message that makes the promise.',

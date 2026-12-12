@@ -60,6 +60,16 @@ class AiConsentArchitectureTest extends TestCase
         'Services/CatchUp/Attention/Eval/AttentionEvaluator.php',
     ];
 
+    /**
+     * The only files in app/ that may use a SYNTHETIC_DATA_CALLERS class (PR
+     * #122 review): the exemption covers the file, so its callers are pinned
+     * too. AiEvalCommand refuses `--live` in production and for a fixture
+     * outside resources/ai-eval/.
+     */
+    private const SYNTHETIC_DATA_CALLER_USERS = [
+        'Services/CatchUp/Attention/Eval/AttentionEvaluator.php' => ['Console/Commands/AiEvalCommand.php'],
+    ];
+
     /** The client itself and files that only name it in a comment. */
     private const CLIENT_INFRASTRUCTURE = [
         'Services/Ai/MeteredOpenAiClient.php',
@@ -127,6 +137,26 @@ class AiConsentArchitectureTest extends TestCase
 
         foreach (array_keys(self::MODEL_CALLERS) as $path) {
             $this->assertArrayHasKey($path, $this->appFiles(), 'MODEL_CALLERS names a file that is gone: '.$path);
+        }
+    }
+
+    public function test_only_the_eval_command_uses_a_synthetic_data_caller(): void
+    {
+        foreach (self::SYNTHETIC_DATA_CALLERS as $path) {
+            $this->assertArrayHasKey($path, self::SYNTHETIC_DATA_CALLER_USERS, $path.' needs its approved callers listed.');
+            $class = pathinfo($path, PATHINFO_FILENAME);
+            $users = [];
+            foreach ($this->appFiles() as $file => $source) {
+                if ($file !== $path && preg_match('/\b'.preg_quote($class, '/').'\b/', $source) === 1) {
+                    $users[] = $file;
+                }
+            }
+
+            $this->assertSame(
+                self::SYNTHETIC_DATA_CALLER_USERS[$path],
+                $users,
+                $class.' sends without asking consent, so only its approved callers may use it.',
+            );
         }
     }
 

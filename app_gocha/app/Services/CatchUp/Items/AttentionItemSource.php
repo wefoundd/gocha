@@ -11,6 +11,7 @@ use App\Services\Ai\Pipeline\AiFeature;
 use App\Services\CatchUp\Attention\AttentionResolution;
 use App\Services\CatchUp\Attention\AttentionSignal;
 use App\Support\ConversationType;
+use App\Support\MessageType;
 use Illuminate\Support\Collection;
 
 /**
@@ -18,8 +19,9 @@ use Illuminate\Support\Collection;
  * signal (question, promise, deadline), without the ones that are resolved
  * (AttentionResolution) or that the reader dismissed.
  *
- * With `gocha.attention.enabled` or the pipeline flag off it returns exactly
- * what BriefItemSource returns: no signal, nothing filtered.
+ * With `gocha.attention.enabled` or the pipeline flag off, or for a reader
+ * below consent version 2 (activeFor), it returns exactly what
+ * BriefItemSource returns: no signal, nothing filtered.
  *
  * A signal is shown only while the reader may see output of the attention
  * feature and the sender of its message still allows it; otherwise the item
@@ -28,17 +30,33 @@ use Illuminate\Support\Collection;
  */
 class AttentionItemSource implements CatchUpItemSource
 {
+    /** Message types the server writes on a person's behalf (MessageType): never an answer. */
+    private const SERVER_WRITTEN_TYPES = [MessageType::CALL, MessageType::ORDER, MessageType::RESERVATION];
+
     public function __construct(private BriefItemSource $briefs, private AiConsent $consent)
     {
     }
 
     public function itemsFor(User $reader, Collection $briefs): array
     {
-        if (! AttentionSignal::enabled()) {
+        if (! $this->activeFor($reader)) {
             return $this->briefs->itemsFor($reader, $briefs);
         }
 
         return $this->withoutDismissed($reader, $this->candidatesFor($reader, $briefs));
+    }
+
+    /**
+     * Detection is on for this reader: the switch and the pipeline flag, and
+     * the reader may see output of the attention feature (consent version 2).
+     * Otherwise (PR #122 review) the reader gets exactly the 4-05 items and
+     * response: no signals, no resolution rules, no dismissals, and the
+     * dismissal routes are a 404.
+     */
+    public function activeFor(User $reader): bool
+    {
+        return AttentionSignal::enabled()
+            && $this->consent->canShowOutputTo($reader, AiFeature::ATTENTION);
     }
 
     /**
@@ -51,7 +69,7 @@ class AttentionItemSource implements CatchUpItemSource
     public function candidatesFor(User $reader, Collection $briefs): array
     {
         $items = $this->briefs->itemsFor($reader, $briefs);
-        if (! AttentionSignal::enabled()) {
+        if (! $this->activeFor($reader)) {
             return $items;
         }
 
@@ -65,6 +83,9 @@ class AttentionItemSource implements CatchUpItemSource
         $readerLatest = $chats === [] ? [] : Message::query()
             ->whereIn('conversation_id', $chats)
             ->where('sender_user_id', $reader->id)
+            // Only what the reader wrote: a call log and an order or reservation card
+            // are written by the server and answer nothing (PR #122 review).
+            ->whereNotIn('type', self::SERVER_WRITTEN_TYPES)
             // Only messages a brief would show: the rule waits for the brief to see them.
             ->whereNull('deleted_at')
             ->whereDoesntHave('hides', fn ($query) => $query->where('user_id', $reader->id))

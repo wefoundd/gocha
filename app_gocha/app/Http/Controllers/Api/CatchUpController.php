@@ -6,8 +6,8 @@ use App\Services\Ai\Pipeline\AiConsent;
 use App\Http\Controllers\Controller;
 use App\Models\CatchUpBrief;
 use App\Models\Conversation;
-use App\Services\CatchUp\Attention\AttentionSignal;
 use App\Services\CatchUp\CatchUpOverviewGenerator;
+use App\Services\CatchUp\Items\AttentionItemSource;
 use App\Services\CatchUp\Items\CatchUpItem;
 use App\Services\CatchUp\Items\CatchUpItemSource;
 use App\Services\CatchUp\Items\CatchUpItemVisibility;
@@ -29,7 +29,8 @@ use Illuminate\Http\Request;
  * checked against what the reader can see now (CatchUpItemVisibility).
  *
  * 4-06 adds to each item, only while `gocha.attention.enabled` and the
- * pipeline flag are on: `signal` (question|promise|deadline|null), `dueOn`
+ * pipeline flag are on and the reader holds consent version 2
+ * (AttentionItemSource::activeFor): `signal` (question|promise|deadline|null), `dueOn`
  * (Y-m-d|null) and `dismissKey` (what POST /api/catch-up/dismissals takes;
  * null when the item has no message). Resolved and dismissed items are left
  * out by the item source (AttentionItemSource).
@@ -64,8 +65,9 @@ class CatchUpController extends Controller
         }
 
         $briefs = self::briefsOf($user);
-        // 4-06 fields are only sent while detection is on.
-        $attentionOn = AttentionSignal::enabled();
+        // 4-06 fields are only sent while detection is on for this reader: the switch,
+        // the pipeline flag and consent version 2 (a reader below it gets the 4-05 response).
+        $attentionOn = app(AttentionItemSource::class)->activeFor($user);
 
         $items = app(CatchUpItemVisibility::class)->filter(
             $user,

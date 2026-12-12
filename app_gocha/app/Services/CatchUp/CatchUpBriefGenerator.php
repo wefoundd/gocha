@@ -250,7 +250,8 @@ class CatchUpBriefGenerator
         }
 
         // 4-06: the same call also names each item's signal, when the switch is on and
-        // the reader agreed to the attention feature. No extra call. The source hash
+        // the reader and every other sender in the prompt agreed to the attention
+        // feature (attentionContext). No extra call. The source hash
         // above does not know about it, so turning the switch on or off rewrites
         // nothing: signals come with the next brief a chat gets anyway.
         $attention = $this->attentionContext($messages, $user);
@@ -508,7 +509,7 @@ class CatchUpBriefGenerator
                 'who' => (string) ($message->sender?->chatDisplayName() ?? 'Member'),
                 'text' => $text,
                 'viewer' => (int) $message->sender_user_id === (int) $viewer->id,
-                // 4-06: written in front of the text only when detection is on.
+                // 4-06: written next to the ref (outside the text) only when detection is on.
                 'day' => CatchUpBriefPrompt::day($message->created_at ?? now()),
             ];
         }
@@ -537,8 +538,12 @@ class CatchUpBriefGenerator
 
     /**
      * 4-06: what the validator needs to check signals, or null when detection
-     * is off for this reader (the switch, the pipeline flag, or the reader has
-     * not agreed to the wording the attention feature needs).
+     * is off for this reader's brief: the switch, the pipeline flag, the reader
+     * has not agreed to the wording the attention feature needs, or (PR #122
+     * review) any other sender whose content is in this prompt has not. The
+     * detection prompt asks the model to classify every line, so it is only
+     * sent when every one of those senders allows it; otherwise the brief uses
+     * the plain 4-05 prompt and gets no signals.
      *
      * @param  \Illuminate\Support\Collection<int, Message>  $messages
      */
@@ -550,10 +555,15 @@ class CatchUpBriefGenerator
 
         $facts = [];
         foreach ($messages as $message) {
+            $viewer = (int) $message->sender_user_id === (int) $reader->id;
+            $allowed = $viewer || $this->consent->canProcessContentOf($message->sender, AiFeature::ATTENTION);
+            if (! $allowed) {
+                return null;
+            }
             $facts[(int) $message->id] = [
-                'viewer' => (int) $message->sender_user_id === (int) $reader->id,
+                'viewer' => $viewer,
                 'day' => ($message->created_at ?? now())->copy()->utc()->format('Y-m-d'),
-                'allowed' => $this->consent->canProcessContentOf($message->sender, AiFeature::ATTENTION),
+                'allowed' => true,
             ];
         }
 
