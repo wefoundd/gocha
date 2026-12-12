@@ -56,6 +56,7 @@ import {
 } from '../../chat/disappearingMessages';
 import { formatTypingLabel } from '../../chat/typingLabel';
 import { toUploadFile } from '../../chat/pickMedia';
+import { createJumpHold, JUMP_SETTLE_MS } from '../../chat/jumpHold';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { GOCHA_AI_SUGGESTIONS } from '../../chat/gochaAiChat';
 import type { ChatMessage } from '../../chat/types';
@@ -203,8 +204,16 @@ export function ChatDetailScreen() {
   const pendingJumpRef = useRef<string | null>(null);
   const jumpRetriesRef = useRef(0);
   const jumpWaitRef = useRef(0);
-  /** After a jump the list stays where it is instead of following the newest message. */
-  const holdPositionRef = useRef(false);
+  /**
+   * After a jump the list stays where it is instead of following the newest
+   * message, until a newer message arrives after the jump settled, the user
+   * scrolls or sends (src/chat/jumpHold.ts).
+   */
+  const jumpHoldRef = useRef(createJumpHold());
+  const isHoldingPosition = useCallback(() => {
+    const loaded = visibleMessagesRef.current;
+    return jumpHoldRef.current.isHolding(Date.now(), loaded[loaded.length - 1]?.id);
+  }, []);
   /** While row heights settle after a jump, keep the target in view. */
   const jumpSettleRef = useRef<{ index: number; until: number } | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
@@ -303,10 +312,10 @@ export function ChatDetailScreen() {
   const showTypingIndicator = !searchOpen && typingNames.length > 0;
 
   useEffect(() => {
-    if (showTypingIndicator && !searchOpen && !holdPositionRef.current) {
+    if (showTypingIndicator && !searchOpen && !isHoldingPosition()) {
       scrollToNewest(true);
     }
-  }, [scrollToNewest, searchOpen, showTypingIndicator]);
+  }, [isHoldingPosition, scrollToNewest, searchOpen, showTypingIndicator]);
 
   // A new jump request (Catch Up item tapped).
   useEffect(() => {
@@ -348,8 +357,9 @@ export function ChatDetailScreen() {
       return;
     }
     pendingJumpRef.current = null;
-    holdPositionRef.current = true;
-    jumpSettleRef.current = { index, until: Date.now() + 1200 };
+    const loaded = visibleMessagesRef.current;
+    jumpHoldRef.current.start(Date.now(), loaded[loaded.length - 1]?.id);
+    jumpSettleRef.current = { index, until: Date.now() + JUMP_SETTLE_MS };
     listRef.current?.scrollToIndex({ index, viewPosition: 0.4, animated: false });
     setHighlightId(target);
     navigation.setParams({ messageId: undefined, jumpAt: undefined });
@@ -479,7 +489,7 @@ export function ChatDetailScreen() {
 
     if (!message) return;
     // Sending returns the chat to the newest message after a jump.
-    holdPositionRef.current = false;
+    jumpHoldRef.current.release();
     chatApi.sendTextMessage(chatId, message, replyTo?.id);
     chatApi.clearChatDraft(chatId);
     setDraft('');
@@ -829,18 +839,20 @@ export function ChatDetailScreen() {
         {...({ dir: 'ltr' } as object)}
         onLayout={(event) => {
           listViewportHeight.current = event.nativeEvent.layout.height;
-          if (!searchOpen && !holdPositionRef.current) {
+          if (!searchOpen && !isHoldingPosition()) {
             scrollToNewest();
           }
           tryJump();
         }}
+        // The user scrolls the list: it follows the newest message again afterwards.
+        onScrollBeginDrag={() => jumpHoldRef.current.release()}
         onContentSizeChange={(_width, height) => {
           listContentHeight.current = height;
           const settle = jumpSettleRef.current;
           if (settle && settle.until > Date.now() && settle.index < visibleMessagesRef.current.length) {
             // Rows above the target were measured late: keep it in view.
             listRef.current?.scrollToIndex({ index: settle.index, viewPosition: 0.4, animated: false });
-          } else if (!searchOpen && !holdPositionRef.current) {
+          } else if (!searchOpen && !isHoldingPosition()) {
             scrollToNewest();
           }
           tryJump();
