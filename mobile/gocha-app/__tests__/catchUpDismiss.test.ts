@@ -1,4 +1,4 @@
-import { dismissTarget, hideDismissed, restoreAfterFailure } from '../src/catchup/catchUpDismiss';
+import { dismissTarget, hideDismissed, restoreAfterFailure, restoreItem } from '../src/catchup/catchUpDismiss';
 import type { CatchUpItem, CatchUpPayload } from '../src/api/client';
 
 const item = (over: Partial<CatchUpItem>): CatchUpItem => ({
@@ -61,4 +61,31 @@ test('a failed dismiss shows the item again, except when the server says it is g
   expect(restoreAfterFailure(null)).toBe(true);
   expect(restoreAfterFailure(429)).toBe(true);
   expect(restoreAfterFailure(404)).toBe(false);
+});
+
+test('undo puts an item a load already dropped back at once: section, older list and count', () => {
+  const original = payload();
+  const dropped = hideDismissed(original, new Set(['41:question']));
+  // A load after the dismiss: the server no longer sends the item, counts already exclude it.
+  const fromServer = { ...dropped };
+  const restored = restoreItem(fromServer, item({}));
+  expect(restored.needsAttention?.map((entry) => entry.id)).toEqual(['4:0', '3:0']);
+  expect(restored.attention.map((entry) => entry.id)).toEqual(['4:0', '3:0']);
+  expect(restored.attention[1]).toEqual({ id: '3:0', conversationId: 7, tone: 'warning', text: 'Bob asked about the hotel.' });
+  expect(restored.conversations[0]).toMatchObject({ needsAttentionCount: 1, followUpCount: 1 });
+  expect(restored.followUp?.map((entry) => entry.id)).toEqual(['3:1']);
+
+  // A follow-up goes back into its own section and count.
+  const deadline = original.followUp![0];
+  const withoutDeadline = hideDismissed(original, new Set(['41:deadline']));
+  const back = restoreItem(withoutDeadline, deadline);
+  expect(back.followUp?.map((entry) => entry.id)).toEqual(['3:1']);
+  expect(back.conversations[0]).toMatchObject({ followUpCount: 1 });
+  expect(back.attention).toBe(withoutDeadline.attention);
+});
+
+test('undo of an item still in the payload, or one without a dismiss key, changes nothing', () => {
+  const original = payload();
+  expect(restoreItem(original, item({}))).toBe(original);
+  expect(restoreItem(original, item({ id: '9:0', messageId: '99', dismissKey: null }))).toBe(original);
 });

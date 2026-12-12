@@ -13,7 +13,7 @@ import {
   type CatchUpItem,
   type CatchUpPayload,
 } from '../../api/client';
-import { dismissTarget, hideDismissed, restoreAfterFailure } from '../../catchup/catchUpDismiss';
+import { dismissTarget, hideDismissed, restoreAfterFailure, restoreItem } from '../../catchup/catchUpDismiss';
 import { catchUpItemRoute, catchUpSections } from '../../catchup/catchUpSections';
 import { emptyCatchUp, mergeCatchUp } from '../../catchup/mergeCatchUp';
 import { ScreenContainer } from '../../components/app/ScreenContainer';
@@ -78,9 +78,21 @@ export function CatchUpScreen() {
     });
   }, []);
 
+  // Undo (PR #122 review): items put back locally, with when, so a load that began
+  // before the undo (its answer still without them) does not drop them again; and a
+  // reload asked for while one was in flight runs right after it.
+  const restoredRef = useRef(new Map<string, { item: CatchUpItem; at: number }>());
+  const reloadAgainRef = useRef(false);
+
   const load = useCallback(
-    async (mode: 'initial' | 'poll') => {
-      if (userId == null || inFlightRef.current) {
+    async (mode: 'initial' | 'poll' | 'refresh') => {
+      if (userId == null) {
+        return;
+      }
+      if (inFlightRef.current) {
+        if (mode === 'refresh') {
+          reloadAgainRef.current = true;
+        }
         return;
       }
       inFlightRef.current = true;
@@ -90,7 +102,14 @@ export function CatchUpScreen() {
       const startedAt = Date.now();
       try {
         const next = await fetchCatchUp();
-        const merged = mergeCatchUp(dataRef.current, next);
+        let merged = mergeCatchUp(dataRef.current, next);
+        restoredRef.current.forEach((entry, id) => {
+          if (entry.at > startedAt) {
+            merged = restoreItem(merged, entry.item);
+          } else {
+            restoredRef.current.delete(id);
+          }
+        });
         catchUpCache.set(userId, merged);
         setData(merged);
         // Dismissals the server had before this request began are in its answer already.
@@ -110,6 +129,10 @@ export function CatchUpScreen() {
       } finally {
         inFlightRef.current = false;
         setLoading(false);
+        if (reloadAgainRef.current) {
+          reloadAgainRef.current = false;
+          void load('poll');
+        }
       }
     },
     [userId, setHiddenId],
@@ -180,9 +203,24 @@ export function CatchUpScreen() {
       }
       try {
         await restoreCatchUpItem(target.messageId, target.dismissKey);
+        if (userIdRef.current !== forUser) {
+          return;
+        }
         confirmedAt.current.delete(target.id);
+        // Back at once from the copy we hold; a load may already have dropped it.
+        restoredRef.current.set(target.id, { item, at: Date.now() });
+        setData((current) => {
+          if (!current) {
+            return current;
+          }
+          const restored = restoreItem(current, item);
+          if (forUser != null) {
+            catchUpCache.set(forUser, restored);
+          }
+          return restored;
+        });
         setHiddenId(target.id, false);
-        void load('poll');
+        void load('refresh');
       } catch {
         if (userIdRef.current === forUser) {
           setDismissFailed(true);
@@ -196,6 +234,8 @@ export function CatchUpScreen() {
     // Another account: nothing of the last one's dismissals carries over.
     setHidden(new Set());
     confirmedAt.current.clear();
+    restoredRef.current.clear();
+    reloadAgainRef.current = false;
     setDismissFailed(false);
     clearUndo();
     return clearUndo;
@@ -346,27 +386,44 @@ export function CatchUpScreen() {
           .filter(Boolean)
           .join(' · ');
         const dismissible = dismissTarget(item) !== null;
-        return (
+        const divider = index < items.length - 1;
+        const row = (
           <ListRow
-            key={item.id}
+            key={dismissible ? undefined : item.id}
             title={item.reason}
             subtitle={subtitle || undefined}
             numberOfLines={2}
             onPress={() => openItem(item)}
             accessibilityHint={item.messageId ? t('catchUp.itemHint') : undefined}
-            divider={index < items.length - 1}
+            divider={dismissible ? false : divider}
             left={<Ionicons name={icon} size={sizes.icon} color={color} />}
-            right={
-              dismissible ? (
-                <IconButton
-                  icon="close"
-                  accessibilityLabel={t('catchUp.dismiss')}
-                  onPress={() => dismissItem(item)}
-                />
-              ) : undefined
-            }
             chevron={!dismissible}
           />
+        );
+        if (!dismissible) {
+          return row;
+        }
+        // The row's tap (open the message) and the dismiss button are siblings, not a
+        // button inside a button: VoiceOver/TalkBack reach both and the web markup stays
+        // valid (PR #122 review).
+        return (
+          <View
+            key={item.id}
+            style={[
+              styles.itemRow,
+              {
+                borderBottomColor: colors.border,
+                borderBottomWidth: divider ? StyleSheet.hairlineWidth : 0,
+                paddingEnd: spacing.sm,
+              },
+            ]}>
+            <View style={styles.itemMain}>{row}</View>
+            <IconButton
+              icon="close"
+              accessibilityLabel={`${t('catchUp.dismiss')}: ${item.reason}`}
+              onPress={() => dismissItem(item)}
+            />
+          </View>
         );
       })}
     </View>
@@ -561,4 +618,6 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center' },
   flex: { flex: 1 },
   clip: { overflow: 'hidden' },
+  itemRow: { flexDirection: 'row', alignItems: 'center' },
+  itemMain: { flex: 1, minWidth: 0 },
 });
