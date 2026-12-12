@@ -5,6 +5,7 @@ namespace App\Services\Auth;
 use App\Models\BusinessDraftUpload;
 use App\Models\BusinessListing;
 use App\Models\CatchUpBrief;
+use App\Models\CatchUpOverview;
 use App\Models\CommunityGroup;
 use App\Models\CommunityGroupMembership;
 use App\Models\Conversation;
@@ -78,6 +79,10 @@ class AccountDeletionService
                 ->delete();
 
             // Other people's AI summaries may quote this user; they regenerate.
+            // Their overall summaries (4-05) repeat those briefs, so they go too.
+            CatchUpOverview::query()
+                ->whereIn('user_id', CatchUpBrief::query()->select('user_id')->whereIn('conversation_id', $conversationIds))
+                ->delete();
             CatchUpBrief::query()->whereIn('conversation_id', $conversationIds)->delete();
 
             // Orders and reservations stay as records of a sale (their user

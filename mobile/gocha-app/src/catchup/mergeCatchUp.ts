@@ -9,8 +9,8 @@ export function mergeCatchUp(
   }
 
   return {
-    briefing: next.briefing,
-    generatedAt: next.generatedAt,
+    // New fields (overall, needsAttention, followUp) are taken as sent.
+    ...next,
     attention: mergeById(previous.attention, next.attention),
     conversations: mergeById(previous.conversations, next.conversations),
   };

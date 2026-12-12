@@ -5,10 +5,12 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
-import { fetchCatchUp, type CatchUpPayload } from '../../api/client';
-import { mergeCatchUp } from '../../catchup/mergeCatchUp';
+import { fetchCatchUp, type CatchUpItem, type CatchUpPayload } from '../../api/client';
+import { catchUpItemRoute, catchUpSections } from '../../catchup/catchUpSections';
+import { emptyCatchUp, mergeCatchUp } from '../../catchup/mergeCatchUp';
 import { ScreenContainer } from '../../components/app/ScreenContainer';
-import { Avatar, EmptyState, IconButton, ListRow, ScreenHeader, SkeletonRow } from '../../components/ui';
+import { Avatar, EmptyState, IconButton, ListRow, ScreenHeader, Skeleton, SkeletonRow } from '../../components/ui';
+import { useIsRtl } from '../../components/ui/internal';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../i18n/LanguageContext';
 import type { StringKey } from '../../i18n/strings';
@@ -22,6 +24,7 @@ export function CatchUpScreen() {
   const { theme } = useGochaTheme();
   const { t } = useLanguage();
   const { user } = useAuth();
+  const rtl = useIsRtl();
   const navigation = useNavigation<BottomTabNavigationProp<RootTabParamList>>();
   const userId = user?.id ?? null;
   const [data, setData] = useState<CatchUpPayload | null>(() =>
@@ -126,8 +129,17 @@ export function CatchUpScreen() {
     });
   };
 
+  /** A "needs attention" / "follow up" item: the chat, at its message when there is one. */
+  const openItem = (item: CatchUpItem) => {
+    navigation.navigate('ChatsTab', {
+      screen: 'ChatDetail',
+      params: catchUpItemRoute(item),
+    });
+  };
+
   const { colors, spacing, radii, sizes } = theme;
-  const font = { fontFamily: theme.typography.sans };
+  // Names and summaries may be in another script than the app language: keep the line in the app's direction.
+  const font = { fontFamily: theme.typography.sans, writingDirection: rtl ? 'rtl' : 'ltr', textAlign: 'auto' } as const;
   const secondary = [theme.text.body, font, { color: colors.textSecondary }];
   const sectionLabel = [theme.text.small, font, { color: colors.textSecondary }];
   const card = {
@@ -136,16 +148,23 @@ export function CatchUpScreen() {
     borderRadius: radii.card,
     backgroundColor: colors.surface,
   };
-  const header = <ScreenHeader title={t('catchUp.title')} />;
+  const refreshButton = (
+    <IconButton
+      icon="refresh"
+      accessibilityLabel={t('catchUp.refresh')}
+      onPress={() => void load('poll')}
+    />
+  );
 
   if (loading && data === null) {
     return (
       <ScreenContainer>
-        {header}
+        <ScreenHeader title={t('catchUp.title')} />
         <View
           accessibilityLabel={t('common.loading')}
           accessibilityState={{ busy: true }}
-          style={{ paddingVertical: spacing.sm }}>
+          style={[styles.column, { padding: spacing.lg, gap: spacing.md }]}>
+          <Skeleton variant="block" height={88} />
           <SkeletonRow />
           <SkeletonRow />
           <SkeletonRow />
@@ -157,36 +176,54 @@ export function CatchUpScreen() {
   if (error && data === null) {
     return (
       <ScreenContainer>
-        {header}
-        <EmptyState icon="cloud-offline-outline" title={t('catchUp.unavailable')} />
+        <ScreenHeader title={t('catchUp.title')} right={refreshButton} />
+        <EmptyState
+          icon="cloud-offline-outline"
+          title={t('catchUp.unavailable')}
+          message={t('catchUp.unavailableMessage')}
+          actionLabel={t('catchUp.retry')}
+          onAction={() => void load('initial')}
+        />
       </ScreenContainer>
     );
   }
 
-  const payload = data ?? {
-    briefing: '',
-    generatedAt: null,
-    attention: [],
-    conversations: [],
-  };
-  const empty = payload.conversations.length === 0 && payload.attention.length === 0;
+  const payload = data ?? emptyCatchUp();
+  const sections = catchUpSections(payload);
+  const hasItems = sections.needsAttention.length > 0 || sections.followUp.length > 0;
+  const empty = payload.conversations.length === 0 && !hasItems;
   const aiOff = user?.aiFeaturesEnabled === false;
+
+  const itemRows = (items: CatchUpItem[], kind: CatchUpItem['kind']) => (
+    <View style={[card, styles.clip]}>
+      {items.map((item, index) => {
+        const icon =
+          kind === 'follow_up' ? 'bookmark-outline' : item.tone === 'critical' ? 'alert-circle' : 'time-outline';
+        const color =
+          kind === 'follow_up' ? colors.primaryText : item.tone === 'critical' ? colors.dangerText : colors.warning;
+        return (
+          <ListRow
+            key={item.id}
+            title={item.reason}
+            subtitle={item.conversationName || undefined}
+            numberOfLines={2}
+            onPress={() => openItem(item)}
+            accessibilityHint={item.messageId ? t('catchUp.itemHint') : undefined}
+            divider={index < items.length - 1}
+            left={<Ionicons name={icon} size={sizes.icon} color={color} />}
+            chevron
+          />
+        );
+      })}
+    </View>
+  );
 
   return (
     <ScreenContainer>
-      <ScreenHeader
-        title={t('catchUp.title')}
-        right={
-          <IconButton
-            icon="refresh"
-            accessibilityLabel={t('catchUp.refresh')}
-            onPress={() => void load('poll')}
-          />
-        }
-      />
+      <ScreenHeader title={t('catchUp.title')} right={refreshButton} />
       <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.md }}>
         <View style={[styles.column, { gap: spacing.md }]}>
-          {payload.briefing ? (
+          {sections.overall ? (
             <View
               style={{
                 backgroundColor: colors.primarySoft,
@@ -196,48 +233,54 @@ export function CatchUpScreen() {
               }}>
               <View style={[styles.row, { gap: spacing.sm }]}>
                 <Ionicons name="sparkles-outline" size={sizes.icon} color={colors.primaryText} />
-                <Text accessibilityRole="header" style={[theme.text.title, font, { color: colors.text }]}>
+                <Text accessibilityRole="header" style={[theme.text.title, font, styles.flex, { color: colors.text }]}>
                   {t('catchUp.briefing')}
                 </Text>
+                {sections.overall.conversationCount ? (
+                  <Text style={[theme.text.caption, font, { color: colors.textSecondary }]}>
+                    {t('catchUp.overallAcross').replace('{count}', String(sections.overall.conversationCount))}
+                  </Text>
+                ) : null}
               </View>
-              <Text style={[theme.text.body, font, { color: colors.text }]}>{payload.briefing}</Text>
+              <Text style={[theme.text.body, font, { color: colors.text }]}>{sections.overall.summary}</Text>
             </View>
           ) : null}
 
-          {payload.attention.length > 0 ? (
+          {sections.needsAttention.length > 0 ? (
             <>
               <Text accessibilityRole="header" style={sectionLabel}>
                 {t('catchUp.needsAttention')}
               </Text>
-              <View style={[card, styles.clip]}>
-                {payload.attention.map((item, index) => (
-                  <ListRow
-                    key={item.id}
-                    title={item.text}
-                    onPress={() => openConversation(item.conversationId)}
-                    divider={index < payload.attention.length - 1}
-                    left={
-                      <Ionicons
-                        name={item.tone === 'critical' ? 'alert-circle' : 'time-outline'}
-                        size={sizes.icon}
-                        color={item.tone === 'critical' ? colors.dangerText : colors.warning}
-                      />
-                    }
-                    chevron
-                  />
-                ))}
-              </View>
+              {itemRows(sections.needsAttention, 'needs_attention')}
             </>
           ) : null}
 
-          <Text accessibilityRole="header" style={sectionLabel}>
-            {t('catchUp.conversations')}
-          </Text>
+          {sections.followUp.length > 0 ? (
+            <>
+              <Text accessibilityRole="header" style={sectionLabel}>
+                {t('catchUp.followUp')}
+              </Text>
+              {itemRows(sections.followUp, 'follow_up')}
+            </>
+          ) : null}
+
+          {!empty && !hasItems ? (
+            <View style={[styles.row, { gap: spacing.sm }]}>
+              <Ionicons name="checkmark-circle-outline" size={sizes.icon} color={colors.success} />
+              <Text style={secondary}>{t('catchUp.nothingOpen')}</Text>
+            </View>
+          ) : null}
+
+          {!empty ? (
+            <Text accessibilityRole="header" style={sectionLabel}>
+              {t('catchUp.conversations')}
+            </Text>
+          ) : null}
           {empty ? (
             <EmptyState
               icon={aiOff ? 'sparkles-outline' : 'chatbubbles-outline'}
               title={aiOff ? t('catchUp.aiOffTitle') : t('catchUp.emptyTitle')}
-              message={aiOff ? t('catchUp.aiOffMessage') : undefined}
+              message={aiOff ? t('catchUp.aiOffMessage') : t('catchUp.emptyMessage')}
               actionLabel={aiOff ? t('catchUp.openSettings') : undefined}
               onAction={
                 aiOff
@@ -246,48 +289,75 @@ export function CatchUpScreen() {
               }
             />
           ) : null}
-          {payload.conversations.map((brief) => (
-            <Pressable
-              key={brief.id}
-              accessibilityRole="button"
-              onPress={() => openConversation(brief.id)}
-              style={({ pressed }) => [
-                card,
-                {
-                  padding: spacing.lg,
-                  gap: spacing.sm,
-                  backgroundColor: pressed ? colors.surfaceAlt : colors.surface,
-                },
-              ]}>
-              <View style={[styles.row, { gap: spacing.md }]}>
-                <Avatar name={brief.name} uri={brief.avatarUrl} size="medium" decorative />
-                <View style={styles.flex}>
-                  <Text style={[theme.text.label, font, { color: colors.text }]}>{brief.name}</Text>
-                  <Text style={[theme.text.caption, font, { color: colors.textSecondary }]}>
-                    {t('catchUp.unread').replace('{count}', String(brief.unreadCount))}
-                    {' · '}
-                    {priorityLabel(brief.priority, t)}
-                  </Text>
-                </View>
-              </View>
-              <Text style={secondary}>{brief.summary}</Text>
-              {brief.plans.length > 0 ? (
-                <View style={{ gap: spacing.xs }}>
-                  <View style={[styles.row, { gap: spacing.xs }]}>
-                    <Ionicons name="calendar-outline" size={sizes.icon} color={colors.primaryText} />
-                    <Text style={[theme.text.label, font, { color: colors.text }]}>
-                      {t('catchUp.plans')}
+          {payload.conversations.map((brief) => {
+            const meta = [
+              t('catchUp.unread').replace('{count}', String(brief.unreadCount)),
+              priorityLabel(brief.priority, t),
+              brief.isGroup ? t('catchUp.group') : null,
+            ].filter(Boolean);
+            const counts = [
+              brief.needsAttentionCount
+                ? t('catchUp.needsYouCount').replace('{count}', String(brief.needsAttentionCount))
+                : null,
+              brief.followUpCount
+                ? t('catchUp.followUpCount').replace('{count}', String(brief.followUpCount))
+                : null,
+            ].filter(Boolean);
+            return (
+              <Pressable
+                key={brief.id}
+                accessibilityRole="button"
+                onPress={() => openConversation(brief.id)}
+                style={({ pressed }) => [
+                  card,
+                  {
+                    padding: spacing.lg,
+                    gap: spacing.sm,
+                    backgroundColor: pressed ? colors.surfaceAlt : colors.surface,
+                  },
+                ]}>
+                <View style={[styles.row, { gap: spacing.md }]}>
+                  <Avatar name={brief.name} uri={brief.avatarUrl} size="medium" decorative />
+                  <View style={styles.flex}>
+                    <Text numberOfLines={1} style={[theme.text.label, font, { color: colors.text }]}>
+                      {brief.name}
+                    </Text>
+                    <Text style={[theme.text.caption, font, { color: colors.textSecondary }]}>
+                      {meta.join(' · ')}
                     </Text>
                   </View>
-                  {brief.plans.map((plan) => (
-                    <Text key={plan} style={secondary}>
-                      • {plan}
-                    </Text>
-                  ))}
+                  {brief.isGroup ? (
+                    <Ionicons name="people-outline" size={sizes.icon - 4} color={colors.textSecondary} />
+                  ) : null}
                 </View>
-              ) : null}
-            </Pressable>
-          ))}
+                <Text style={secondary}>{brief.summary}</Text>
+                {counts.length > 0 ? (
+                  <Text style={[theme.text.caption, font, { color: colors.primaryText }]}>{counts.join(' · ')}</Text>
+                ) : null}
+                {brief.plans.length > 0 ? (
+                  <View style={{ gap: spacing.xs }}>
+                    <View style={[styles.row, { gap: spacing.xs }]}>
+                      <Ionicons name="calendar-outline" size={sizes.icon} color={colors.primaryText} />
+                      <Text style={[theme.text.label, font, { color: colors.text }]}>
+                        {t('catchUp.plans')}
+                      </Text>
+                    </View>
+                    {brief.plans.map((plan) => (
+                      <Text key={plan} style={secondary}>
+                        • {plan}
+                      </Text>
+                    ))}
+                  </View>
+                ) : null}
+              </Pressable>
+            );
+          })}
+
+          {!empty ? (
+            <Text style={[theme.text.small, font, { color: colors.textSecondary, fontWeight: '400' }]}>
+              {t('catchUp.aiNote')}
+            </Text>
+          ) : null}
         </View>
       </ScrollView>
     </ScreenContainer>

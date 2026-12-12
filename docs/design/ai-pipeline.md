@@ -165,11 +165,13 @@ monthly budgets it may spend into. As the day's spend rises, work drops out lowe
 | Global spend | What happens |
 |---|---|
 | from 80% | Saver mode: every call uses the cheap tier. `suggested_replies` (low, ceiling 80) stops. |
-| from 90% | `attention` and `retrieval_index` (normal, ceiling 90) stop. |
+| from 90% | `attention`, `retrieval_index` and `catch_up_overview` (normal, ceiling 90) stop. |
 | from 95% | `catch_up` (high, ceiling 95) stops. The sweep stops with it. |
 | 100% | `assistant_chat` (interactive, ceiling 100) stops. Nothing is spent until the period ends. |
 
-`catch_up` has a consumer, and `retrieval_index` has one while `GOCHA_AI_RETRIEVAL_ENABLED` is on
+`catch_up` has a consumer, `catch_up_overview` (4-05: the overall Catch Up summary, own daily
+budget `GOCHA_AI_BUDGET_CATCH_UP_OVERVIEW_DAILY_MICROS`, start value $0.50, 250 output tokens) is
+paid by the sweep (below), and `retrieval_index` has one while `GOCHA_AI_RETRIEVAL_ENABLED` is on
 (4-03); the other names are reserved with their settings so the order is fixed before 4-05 to
 4-08 add them. What the user sees at a limit is the feature's
 existing "nothing new" state (Catch Up keeps showing the last briefs).
@@ -315,7 +317,7 @@ through `AiGate::run`; ask `$run->canCall()` before each call; safe to run twice
 |---|---|
 | 4-02 consent | Done: `docs/design/ai-consent.md`. Versions per feature, re-ask, withdrawal purgers. |
 | 4-03 retrieval | Done, off (`GOCHA_AI_RETRIEVAL_ENABLED`): `docs/design/ai-retrieval.md`. Consumer `retrieval_index` (listed only while its flag is on; `dm` and `group`) embeds consented messages (`filterMessages(…, RETRIEVAL_INDEX)`, consent version 2) through `AiGate::runEmbedding` and `MeteredOpenAiClient::embeddingsFor`; purger `RetrievalEmbeddingPurger`. A search question is embedded as `assistant_chat`, from the request, through the same gate. |
-| 4-05 Catch Up upgrade | Extends `CatchUpConsumer` / the generator (transcripts, per-chat and overall). Already behind the gate. |
+| 4-05 Catch Up upgrade | Done. Same consumer and generator; the brief now carries `items` (needs attention / follow up, each citing a message of its prompt) and voice-note transcripts. A transcript that arrives re-arms the conversation (`ChatRealtime`, reason `transcript`) and makes the brief stale. The overall summary is `CatchUpOverviewGenerator`, feature `catch_up_overview`, run by the sweep after the briefs (section 12). |
 | 4-06 attention | Consumer `attention`, priority normal: runs in the same job after Catch Up, on the same batch. |
 | 4-07 suggested replies | Consumer `suggested_replies`, priority low: only for conversations 4-06 flagged; first to be dropped under load or near the budget. |
 
@@ -350,8 +352,19 @@ bounds the extra queries of a broadcast send at 3 whatever its size.
   flag on, failed attempts count toward the sweep's `max_calls_per_run` (40), and briefs in
   their failure cooldown are skipped (section 3). With the flag off failures do not count
   there, as shipped: the hourly call budget bounds them.
+- **Overall summary (4-05), flag on only.** After the per-chat briefs, `gocha:catch-up-generate`
+  runs `CatchUpOverviewGenerator::refreshDue` (own cache lock, at most `catch_up.overview.max_per_run`
+  10 calls and 60 s per run): for each reader with at least 2 briefs whose overview is missing or
+  older than their newest brief and older than 15 minutes, one call through `AiGate::run` as
+  `catch_up_overview` over **the reader's per-chat summaries and item reasons only, never message
+  text** (newest 12 chats they are still in). Unchanged briefs (sha256 fingerprint of ids and times)
+  cost nothing. Stored in `catch_up_overviews` only if the reader still allows it and every source
+  brief is unchanged (brief rows locked). With the flag off nothing is written and the app shows the
+  shipped `briefing` line. Kill switch `GOCHA_CATCH_UP_OVERVIEW_ENABLED`.
 - **What a brief may contain, flag on and off**: the reader's latest 20 visible messages, and of
-  those only the ones whose sender agreed to AI (`AiConsent`). Visible means: not deleted for
+  those only the ones whose sender agreed to AI (`AiConsent`). Since 4-05 a voice note carries its
+  finished transcript (cut to 1500 characters) when its sender allows `transcription` and the reader
+  may see transcripts; otherwise it stays "[Voice message]". Visible means: not deleted for
   everyone (`deleted_at`; the body stays on the row), not deleted by the reader for themselves
   (`message_hides`), and not from someone blocked in either direction
   (`UserBlock::hiddenUserIdsFor`, the same rule as search and push). `CatchUpPrivacyTest`.

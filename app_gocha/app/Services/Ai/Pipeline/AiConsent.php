@@ -39,6 +39,8 @@ class AiConsent
 
     public const CATCH_UP = AiFeature::CATCH_UP;
 
+    public const CATCH_UP_OVERVIEW = AiFeature::CATCH_UP_OVERVIEW;
+
     public const ASSISTANT_CHAT = AiFeature::ASSISTANT_CHAT;
 
     /** The wording shipped before 4-02: translation, Catch Up and Gocha AI send text to OpenAI. */

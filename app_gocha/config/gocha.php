@@ -388,6 +388,32 @@ return [
         'heartbeat_stale_minutes' => 20,
         'watchdog_skip_threshold' => 3,
         'client_poll_seconds' => 60,
+        // 4-05: most "needs attention" + "follow up" items kept per chat.
+        'max_items_per_conversation' => 6,
+        // 4-05: a voice-note transcript (2-08) is cut to this many characters in the prompt.
+        'transcript_max_chars' => 1500,
+        // Most output tokens of a per-chat brief on the shipped path (pipeline off);
+        // with the pipeline on, `ai_pipeline.features.catch_up.max_output_tokens` applies.
+        'max_output_tokens' => 600,
+        // Where the "needs attention" / "follow up" items of GET /api/catch-up come
+        // from (App\Services\CatchUp\Items\CatchUpItemSource). 4-05: the briefs. 4-06
+        // can swap in its own detector here; the response shape and the read-time
+        // visibility check stay the same.
+        'item_source' => \App\Services\CatchUp\Items\BriefItemSource::class,
+        // 4-05 overall summary: one call over a reader's per-chat summaries (never raw
+        // messages). Needs the AI pipeline flag (it is paid through AiGate as feature
+        // `catch_up_overview`); with the flag off the app shows the old briefing line.
+        'overview' => [
+            'enabled' => (bool) env('GOCHA_CATCH_UP_OVERVIEW_ENABLED', true),
+            // At least this many chat summaries, otherwise the one summary says it all.
+            'min_conversations' => 2,
+            // The newest this many chat summaries go into the prompt.
+            'max_conversations' => 12,
+            // An overview younger than this is not rewritten, even when a brief changed.
+            'min_refresh_seconds' => 900,
+            // Overviews written per sweep run at most (after the per-chat briefs).
+            'max_per_run' => 10,
+        ],
     ],
 
     // AI pipeline (4-01, docs/design/ai-pipeline.md). Off unless turned on.
@@ -445,7 +471,19 @@ return [
                 'ceiling_percent' => 95,
                 'daily_micros' => (int) env('GOCHA_AI_BUDGET_CATCH_UP_DAILY_MICROS', 3_000_000),
                 'estimate_micros' => 800,
-                'max_output_tokens' => 400,
+                // 4-05: the brief also carries "needs attention" / "follow up" items.
+                'max_output_tokens' => 600,
+            ],
+            // 4-05: the overall Catch Up summary, one call per reader over their
+            // per-chat summaries. Below catch_up in the degrade order: the per-chat
+            // briefs matter more and keep running when this one stops.
+            'catch_up_overview' => [
+                'priority' => 'normal',
+                'tier' => 'cheap',
+                'ceiling_percent' => 90,
+                'daily_micros' => (int) env('GOCHA_AI_BUDGET_CATCH_UP_OVERVIEW_DAILY_MICROS', 500_000),
+                'estimate_micros' => 400,
+                'max_output_tokens' => 250,
             ],
             'retrieval_index' => [
                 'priority' => 'normal',
@@ -619,6 +657,9 @@ return [
             'feature_versions' => [
                 'translation' => 1,
                 'catch_up' => 1,
+                // 4-05: the overall summary is Catch Up text again (the reader's own
+                // chat summaries), same provider and purpose: the shipped wording.
+                'catch_up_overview' => 1,
                 'assistant_chat' => 1,
                 'transcription' => 1,
                 'business_draft' => 1,

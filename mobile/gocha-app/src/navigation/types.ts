@@ -19,7 +19,12 @@ export type RootTabParamList = {
 
 export type ChatsStackParamList = {
   ChatsList: undefined;
-  ChatDetail: { chatId: string };
+  /**
+   * `messageId` (4-05): open the chat at that message and mark it for a moment
+   * (Catch Up "needs attention" / "follow up"). `jumpAt` makes a second tap on
+   * the same item jump again.
+   */
+  ChatDetail: { chatId: string; messageId?: string; jumpAt?: number };
   ChatInfo: { chatId: string };
   ProfileCardDetail: { cardId: number };
   ChatLock: { chatId: string };

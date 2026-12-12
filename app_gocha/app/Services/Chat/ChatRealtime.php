@@ -103,6 +103,7 @@ class ChatRealtime
             // change what is indexed. A future "edit message" must do the same. Guards itself.
             if ($reason === 'transcript') {
                 $this->retrievalChanged($message);
+                $this->catchUpTranscriptChanged($message);
             }
 
             // A message deleted for everyone is gone for good: never send it again.
@@ -266,6 +267,29 @@ class ChatRealtime
             if (! $pipeline->queueRunsInRequest()) {
                 $pipeline->arm((int) $message->conversation_id);
             }
+        } catch (Throwable $e) {
+            if ($this->rethrowFailures) {
+                throw $e;
+            }
+            report($e);
+        }
+    }
+
+    /**
+     * Catch Up (4-05) puts voice-note transcripts in its prompt: with the AI
+     * pipeline on, a transcript that arrived (or went) refreshes the chat's
+     * briefs soon instead of at the next message. The generator decides what
+     * is stale; the debounce makes a second arm (retrieval above) a no-op.
+     */
+    private function catchUpTranscriptChanged(Message $message): void
+    {
+        try {
+            $pipeline = app(AiPipeline::class);
+            // Same rule as for new messages: never a model call inside this request.
+            if (! $pipeline->enabled() || $pipeline->queueRunsInRequest()) {
+                return;
+            }
+            $pipeline->arm((int) $message->conversation_id);
         } catch (Throwable $e) {
             if ($this->rethrowFailures) {
                 throw $e;

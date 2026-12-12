@@ -109,6 +109,11 @@ jobs:
       - name: Run AI consent tests on MariaDB
         run: php artisan test --filter='AiConsentTest|AiConsentArchitectureTest'
 
+      # Catch Up 4-05: the overview query (GROUP BY with HAVING over a left join),
+      # the purge subqueries and the brief/overview row locks on MariaDB.
+      - name: Run Catch Up upgrade tests on MariaDB
+        run: php artisan test --filter='CatchUpUpgradeTest|CatchUpPrivacyTest'
+
       # Retrieval (docs/design/ai-retrieval.md): the migration and the portable blob
       # store on the engine and version CI has (10.11 has no VECTOR type; the
       # MariaDB 11.7+ store test skips itself here). AiRetrievalQueryPlanTest
