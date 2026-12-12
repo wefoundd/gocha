@@ -13,6 +13,7 @@ use App\Services\Ai\MeteredOpenAiClient;
 use App\Services\Ai\OpenAiBudgetExceededException;
 use App\Services\Ai\OpenAiCircuitOpenException;
 use App\Services\Alerts\SuperAdminAlerter;
+use App\Support\ConversationType;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -47,8 +48,14 @@ class CatchUpBriefGenerator
         $failures = 0;
 
         try {
+            // Only chats the participant may open: a broadcast list is its owner's
+            // alone (Conversation::scopeListedFor), its recipients get no brief of it.
             $participants = ConversationParticipant::query()
-                ->whereHas('conversation', fn ($query) => $query->whereNotNull('last_message_at'))
+                ->whereHas('conversation', fn ($query) => $query
+                    ->whereNotNull('last_message_at')
+                    ->where(fn ($access) => $access
+                        ->where('conversations.type', '!=', ConversationType::BROADCAST)
+                        ->orWhereColumn('conversations.created_by_user_id', 'conversation_participants.user_id')))
                 ->orderBy('id')
                 ->get();
 
