@@ -31,7 +31,10 @@ class AiConsentArchitectureTest extends TestCase
      */
     private const MODEL_CALLERS = [
         // Reader may trigger; each message by its sender; reader and every sender asked again before storing.
-        'Services/CatchUp/CatchUpBriefGenerator.php' => ['canTrigger', 'filterMessages', 'stillAllowsContentOf'],
+        // 4-05: also transcripts only of senders who allow transcription, shown only to a reader who may see them.
+        'Services/CatchUp/CatchUpBriefGenerator.php' => ['canTrigger', 'filterMessages', 'stillAllowsContentOf', 'canProcessContentOf', 'canShowOutputTo'],
+        // 4-05 overall summary: the reader may trigger (it reads only their own briefs); asked again (row locked) before storing.
+        'Services/CatchUp/CatchUpOverviewGenerator.php' => ['canTrigger', 'stillAllows'],
         // The user's own chat with the assistant.
         'Services/GochaAi/GochaAiChatService.php' => ['canTrigger'],
         // Viewer may see output; sender before a call and before showing a stored one; sender again before storing.

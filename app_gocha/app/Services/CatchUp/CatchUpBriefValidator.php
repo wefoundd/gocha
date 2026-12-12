@@ -2,28 +2,62 @@
 
 namespace App\Services\CatchUp;
 
+use App\Services\Ai\Output\AiOutputRejectedException;
+use App\Services\Ai\Output\OutputSpec;
 use App\Services\Ai\Output\OutputValidator;
 use App\Services\Ai\Output\TextRules;
+use App\Services\Ai\Prompt\BuiltPrompt;
+use App\Services\Ai\Prompt\PromptBuilder;
 use InvalidArgumentException;
 
 class CatchUpBriefValidator
 {
+    /** 4-05 item kinds. 4-06 detection uses the same two. */
+    public const NEEDS_ATTENTION = 'needs_attention';
+
+    public const FOLLOW_UP = 'follow_up';
+
+    public const KINDS = [self::NEEDS_ATTENTION, self::FOLLOW_UP];
+
+    /** More raw items than this is not a brief, it is a broken answer. */
+    private const MAX_RAW_ITEMS = 20;
+
     /**
+     * Checks a model answer for one chat. Structural problems (unknown or
+     * missing fields, wrong types) reject the whole answer. An item whose
+     * `messageId` was not in this chat's prompt is dropped: the model may only
+     * point at messages it was shown (4-05), never at an id it made up or read
+     * inside a message. The check is the shared one (OutputValidator with the
+     * prompt's references, 4-04); without a prompt no item is kept.
+     *
+     * `items` (4-05) and `attention` (shipped) are both optional. When the
+     * answer has `items`, its own `attention` is ignored (those strings were
+     * never checked against the prompt) and the stored `attention` is the
+     * reasons of the `needs_attention` items only: older app builds show that
+     * list as "Needs attention", and a follow-up is not one (PR #118 review).
+     * An answer in the shipped shape (no `items` key) returns `items` null, so
+     * the brief is read like one written before 4-05: its `attention` strings
+     * (under the text rules) are shown without a message to jump to.
+     *
      * @param  array<string, mixed>  $payload
-     * @return array{summary: string, attention: array<int, string>, plans: array<int, array{when: string, what: string}>, priority: string}
+     * @param  BuiltPrompt|null  $prompt  this chat's prompt; its message references (4-04) are the only ids an item may cite
+     * @return array{summary: string, attention: array<int, string>, plans: array<int, array{when: string, what: string}>, priority: string, items: array<int, array{kind: string, reason: string, messageId: int}>|null}
      */
-    public function validate(array $payload): array
+    public function validate(array $payload, ?BuiltPrompt $prompt = null): array
     {
-        $allowed = ['summary', 'attention', 'plans', 'priority'];
+        $allowed = ['summary', 'attention', 'plans', 'priority', 'items'];
         $unknown = array_diff(array_keys($payload), $allowed);
         if ($unknown !== []) {
             throw new InvalidArgumentException('Catch Up payload has unknown fields.');
         }
 
-        foreach ($allowed as $key) {
+        foreach (['summary', 'plans', 'priority'] as $key) {
             if (! array_key_exists($key, $payload)) {
                 throw new InvalidArgumentException('Catch Up payload is missing '.$key.'.');
             }
+        }
+        if (! array_key_exists('attention', $payload) && ! array_key_exists('items', $payload)) {
+            throw new InvalidArgumentException('Catch Up payload is missing items.');
         }
 
         if (! is_string($payload['summary'])) {
@@ -35,18 +69,22 @@ class CatchUpBriefValidator
             throw new InvalidArgumentException('Catch Up summary is empty.');
         }
 
-        if (! is_array($payload['attention']) || count($payload['attention']) > 8) {
-            throw new InvalidArgumentException('Catch Up attention must be an array of up to 8 items.');
-        }
-
+        // The shipped shape (no `items`): its strings, under the text rules. With
+        // `items`, the answer's `attention` is not read at all (see below).
         $attention = [];
-        foreach ($payload['attention'] as $item) {
-            if (! is_string($item)) {
-                throw new InvalidArgumentException('Catch Up attention items must be strings.');
+        if (! array_key_exists('items', $payload)) {
+            if (! is_array($payload['attention']) || count($payload['attention']) > 8) {
+                throw new InvalidArgumentException('Catch Up attention must be an array of up to 8 items.');
             }
-            $text = $this->cleanText($item, 400);
-            if ($text !== '') {
-                $attention[] = $text;
+
+            foreach ($payload['attention'] as $item) {
+                if (! is_string($item)) {
+                    throw new InvalidArgumentException('Catch Up attention items must be strings.');
+                }
+                $text = $this->cleanText($item, 400);
+                if ($text !== '') {
+                    $attention[] = $text;
+                }
             }
         }
 
@@ -86,12 +124,136 @@ class CatchUpBriefValidator
             throw new InvalidArgumentException('Catch Up priority must be high, medium, or low.');
         }
 
+        $items = $this->items($payload['items'] ?? [], $prompt);
+        if (array_key_exists('items', $payload)) {
+            // Older app builds read `attention` as "Needs attention": only those items.
+            $attention = array_map(
+                fn (array $item) => $item['reason'],
+                array_filter($items, fn (array $item) => $item['kind'] === self::NEEDS_ATTENTION),
+            );
+        }
+
         return [
             'summary' => $summary,
             'attention' => array_values($attention),
             'plans' => array_values($plans),
             'priority' => $priority,
+            'items' => array_key_exists('items', $payload) ? $items : null,
         ];
+    }
+
+    /**
+     * The overall summary across a reader's chats (4-05): `{"summary": "..."}` only.
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array{summary: string}
+     */
+    public function validateOverview(array $payload): array
+    {
+        if (array_keys($payload) !== ['summary'] || ! is_string($payload['summary'])) {
+            throw new InvalidArgumentException('Catch Up overview must be {"summary": string}.');
+        }
+
+        $summary = $this->cleanText($payload['summary'], 1200);
+        if ($summary === '') {
+            throw new InvalidArgumentException('Catch Up overview is empty.');
+        }
+
+        return ['summary' => $summary];
+    }
+
+    /**
+     * @param  mixed  $raw
+     * @return array<int, array{kind: string, reason: string, messageId: int}>
+     */
+    private function items($raw, ?BuiltPrompt $prompt): array
+    {
+        if (! is_array($raw) || ! array_is_list($raw) || count($raw) > self::MAX_RAW_ITEMS) {
+            throw new InvalidArgumentException('Catch Up items must be a list of up to '.self::MAX_RAW_ITEMS.' objects.');
+        }
+
+        $max = max(0, (int) config('gocha.catch_up.max_items_per_conversation', 6));
+        $output = new OutputValidator();
+        $spec = $this->itemSpec();
+        $items = [];
+        $seen = [];
+
+        foreach ($raw as $item) {
+            if (! is_array($item) || array_diff(array_keys($item), ['kind', 'reason', 'messageId']) !== []) {
+                throw new InvalidArgumentException('Catch Up items must be objects with kind, reason and messageId.');
+            }
+
+            $kind = is_string($item['kind'] ?? null) ? strtolower(trim($item['kind'])) : '';
+            if (! in_array($kind, self::KINDS, true) || ! is_string($item['reason'] ?? null) || $prompt === null) {
+                continue;
+            }
+
+            // The shared check (4-04): the reference must be one this chat's prompt showed
+            // (BuiltPrompt::$references), and the reason passes the brief's text rules. An item
+            // that fails is dropped, not fatal: one bad pointer does not cost the whole brief.
+            try {
+                $checked = $output->json([
+                    'kind' => $kind,
+                    'reason' => $item['reason'],
+                    'messageId' => self::reference($item['messageId'] ?? null),
+                ], $spec, $prompt);
+            } catch (AiOutputRejectedException) {
+                continue;
+            }
+
+            $messageId = $prompt->messageId($checked['messageId']);
+            $reason = (string) $checked['reason'];
+            if ($messageId === null || $reason === '') {
+                continue;
+            }
+
+            $key = $kind.':'.$messageId;
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+
+            $items[] = ['kind' => $kind, 'reason' => $reason, 'messageId' => $messageId];
+            if (count($items) >= $max) {
+                break;
+            }
+        }
+
+        return $items;
+    }
+
+    private function itemSpec(): OutputSpec
+    {
+        return new OutputSpec(
+            schema: [
+                'type' => 'object',
+                'properties' => [
+                    'kind' => ['type' => 'string', 'enum' => self::KINDS],
+                    'reason' => ['type' => 'string'],
+                    'messageId' => ['type' => ['string', 'null']],
+                ],
+                'required' => ['kind', 'reason', 'messageId'],
+            ],
+            text: $this->textRules(240),
+            references: ['messageId'],
+        );
+    }
+
+    /**
+     * The reference as the prompt wrote it ("m12"). A model that drops the
+     * letter or adds spaces ("12", " M12 ") is read the same way; the result
+     * must still be one of the prompt's own references.
+     */
+    private static function reference(mixed $value): ?string
+    {
+        if (is_int($value)) {
+            $value = (string) $value;
+        }
+        if (! is_string($value) || preg_match('/^\s*'.PromptBuilder::MESSAGE_REFERENCE.'?(\d{1,18})\s*$/i', $value, $match) !== 1) {
+            return null;
+        }
+
+        return PromptBuilder::messageReference((int) $match[1]);
     }
 
     /**
@@ -102,7 +264,12 @@ class CatchUpBriefValidator
      */
     private function cleanText(string $value, int $max): string
     {
-        return (new OutputValidator())->text($value, new TextRules(
+        return (new OutputValidator())->text($value, $this->textRules($max));
+    }
+
+    private function textRules(int $max): TextRules
+    {
+        return new TextRules(
             maxChars: $max,
             maxBytes: $max,
             cutWhenTooLong: true,
@@ -111,6 +278,6 @@ class CatchUpBriefValidator
             urls: TextRules::NEUTRALISE,
             html: TextRules::NEUTRALISE,
             singleLine: true,
-        ));
+        );
     }
 }

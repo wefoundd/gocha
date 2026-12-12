@@ -56,12 +56,13 @@ import {
 } from '../../chat/disappearingMessages';
 import { formatTypingLabel } from '../../chat/typingLabel';
 import { toUploadFile } from '../../chat/pickMedia';
+import { createJumpHold, JUMP_SETTLE_MS } from '../../chat/jumpHold';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { GOCHA_AI_SUGGESTIONS } from '../../chat/gochaAiChat';
 import type { ChatMessage } from '../../chat/types';
 import { copyText } from '../../utils/copyText';
 import { formatLongDate } from '../../utils/formatDateTime';
-import { Button, Chip, IconButton } from '../../components/ui';
+import { Banner, Button, Chip, IconButton } from '../../components/ui';
 import { useIsRtl } from '../../components/ui/internal';
 import type { ChatRecord } from '../../chat/types';
 import type { StringKey } from '../../i18n/strings';
@@ -197,6 +198,28 @@ export function ChatDetailScreen() {
     { messageId?: number; conversationId?: number; userId?: number } | null
   >(null);
   const [reportNotice, setReportNotice] = useState<string | null>(null);
+  // Jump to a message (4-05, Catch Up items): the message to show, once it is loaded.
+  const jumpMessageId = route.params.messageId;
+  const jumpAt = route.params.jumpAt;
+  const pendingJumpRef = useRef<string | null>(null);
+  const jumpRetriesRef = useRef(0);
+  const jumpWaitRef = useRef(0);
+  /**
+   * After a jump the list stays where it is instead of following the newest
+   * message, until a newer message arrives after the jump settled, the user
+   * scrolls or sends (src/chat/jumpHold.ts).
+   */
+  const jumpHoldRef = useRef(createJumpHold());
+  const isHoldingPosition = useCallback(() => {
+    const loaded = visibleMessagesRef.current;
+    return jumpHoldRef.current.isHolding(Date.now(), loaded[loaded.length - 1]?.id);
+  }, []);
+  /** While row heights settle after a jump, keep the target in view. */
+  const jumpSettleRef = useRef<{ index: number; until: number } | null>(null);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const [jumpMissing, setJumpMissing] = useState(false);
+  const [loadedChatId, setLoadedChatId] = useState<string | null>(null);
+  const visibleMessagesRef = useRef<ChatMessage[]>([]);
 
   useEffect(() => {
     setDraft(chatApi.getChatDraft(chatId));
@@ -210,7 +233,10 @@ export function ChatDetailScreen() {
   useEffect(() => {
     // Realtime events for the chat on screen are applied at once and mark it read.
     chatApi.setChatOpen(chatId, true);
-    void chatApi.ensureMessagesLoaded(chatId);
+    void chatApi
+      .ensureMessagesLoaded(chatId)
+      .catch(() => undefined)
+      .then(() => setLoadedChatId(chatId));
     chatApi.openChat(chatId);
     return () => chatApi.setChatOpen(chatId, false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -286,10 +312,80 @@ export function ChatDetailScreen() {
   const showTypingIndicator = !searchOpen && typingNames.length > 0;
 
   useEffect(() => {
-    if (showTypingIndicator && !searchOpen) {
+    if (showTypingIndicator && !searchOpen && !isHoldingPosition()) {
       scrollToNewest(true);
     }
-  }, [scrollToNewest, searchOpen, showTypingIndicator]);
+  }, [isHoldingPosition, scrollToNewest, searchOpen, showTypingIndicator]);
+
+  // A new jump request (Catch Up item tapped).
+  useEffect(() => {
+    if (!jumpMessageId) {
+      return;
+    }
+    pendingJumpRef.current = jumpMessageId;
+    jumpRetriesRef.current = 0;
+    jumpWaitRef.current = 0;
+    setJumpMissing(false);
+    setSearchOpen(false);
+  }, [jumpMessageId, jumpAt]);
+
+  /**
+   * Scrolls to the pending message once it is in the list. Called when the
+   * messages change and on every layout, so it works whichever comes last.
+   * Not loaded after the chat's messages arrived (deleted, or older than the
+   * loaded history): a short note, and the chat opens at the newest message.
+   */
+  const tryJump = useCallback(() => {
+    const target = pendingJumpRef.current;
+    if (!target || listViewportHeight.current <= 0) {
+      return;
+    }
+    const index = visibleMessagesRef.current.findIndex((message) => message.id === target);
+    if (index < 0) {
+      if (loadedChatId !== chatId) {
+        return;
+      }
+      // Loaded, but the list may not have the new messages yet: look again a few times.
+      if (jumpWaitRef.current < 4) {
+        jumpWaitRef.current += 1;
+        setTimeout(() => tryJumpRef.current(), 300);
+        return;
+      }
+      pendingJumpRef.current = null;
+      setJumpMissing(true);
+      navigation.setParams({ messageId: undefined, jumpAt: undefined });
+      return;
+    }
+    pendingJumpRef.current = null;
+    const loaded = visibleMessagesRef.current;
+    jumpHoldRef.current.start(Date.now(), loaded[loaded.length - 1]?.id);
+    jumpSettleRef.current = { index, until: Date.now() + JUMP_SETTLE_MS };
+    listRef.current?.scrollToIndex({ index, viewPosition: 0.4, animated: false });
+    setHighlightId(target);
+    navigation.setParams({ messageId: undefined, jumpAt: undefined });
+  }, [chatId, loadedChatId, navigation]);
+  const tryJumpRef = useRef(tryJump);
+  tryJumpRef.current = tryJump;
+
+  useEffect(() => {
+    tryJump();
+  }, [messages, loadedChatId, tryJump]);
+
+  useEffect(() => {
+    if (!highlightId) {
+      return undefined;
+    }
+    const timer = setTimeout(() => setHighlightId(null), 2500);
+    return () => clearTimeout(timer);
+  }, [highlightId]);
+
+  useEffect(() => {
+    if (!jumpMissing) {
+      return undefined;
+    }
+    const timer = setTimeout(() => setJumpMissing(false), 4000);
+    return () => clearTimeout(timer);
+  }, [jumpMissing]);
 
   if (!chat) {
     return (
@@ -368,6 +464,7 @@ export function ChatDetailScreen() {
         (message.text ?? '').toLowerCase().includes(searchQuery.trim().toLowerCase()),
       )
     : messages;
+  visibleMessagesRef.current = visibleMessages;
   const typingLabel = showTypingIndicator
     ? formatTypingLabel(typingNames, t)
     : '';
@@ -391,6 +488,8 @@ export function ChatDetailScreen() {
     }
 
     if (!message) return;
+    // Sending returns the chat to the newest message after a jump.
+    jumpHoldRef.current.release();
     chatApi.sendTextMessage(chatId, message, replyTo?.id);
     chatApi.clearChatDraft(chatId);
     setDraft('');
@@ -678,6 +777,10 @@ export function ChatDetailScreen() {
 
       <GroupCallBanner chat={chat} />
 
+      {jumpMissing ? (
+        <Banner tone="info" message={t('chat.jumpMissing')} onDismiss={() => setJumpMissing(false)} dismissLabel={t('common.close')} />
+      ) : null}
+
       {searchOpen ? (
         <View
           style={[
@@ -736,14 +839,34 @@ export function ChatDetailScreen() {
         {...({ dir: 'ltr' } as object)}
         onLayout={(event) => {
           listViewportHeight.current = event.nativeEvent.layout.height;
-          if (!searchOpen) {
+          if (!searchOpen && !isHoldingPosition()) {
             scrollToNewest();
           }
+          tryJump();
         }}
+        // The user scrolls the list: it follows the newest message again afterwards.
+        onScrollBeginDrag={() => jumpHoldRef.current.release()}
         onContentSizeChange={(_width, height) => {
           listContentHeight.current = height;
-          if (!searchOpen) {
+          const settle = jumpSettleRef.current;
+          if (settle && settle.until > Date.now() && settle.index < visibleMessagesRef.current.length) {
+            // Rows above the target were measured late: keep it in view.
+            listRef.current?.scrollToIndex({ index: settle.index, viewPosition: 0.4, animated: false });
+          } else if (!searchOpen && !isHoldingPosition()) {
             scrollToNewest();
+          }
+          tryJump();
+        }}
+        onScrollToIndexFailed={(info) => {
+          // The row is outside what the list has measured: go near it, then try again.
+          listRef.current?.scrollToOffset({ offset: info.averageItemLength * info.index, animated: false });
+          if (jumpRetriesRef.current < 5) {
+            jumpRetriesRef.current += 1;
+            setTimeout(() => {
+              if (info.index < visibleMessagesRef.current.length) {
+                listRef.current?.scrollToIndex({ index: info.index, viewPosition: 0.4, animated: false });
+              }
+            }, 80);
           }
         }}
         ListFooterComponent={
@@ -769,6 +892,13 @@ export function ChatDetailScreen() {
               {showDay && item.sentAtMs !== undefined ? (
                 <DateSeparator label={daySeparatorLabel(item.sentAtMs, t)} />
               ) : null}
+              <View
+                accessibilityLabel={highlightId === item.id ? t('chat.jumpedTo') : undefined}
+                style={
+                  highlightId === item.id
+                    ? { backgroundColor: colors.primarySoft, borderRadius: theme.radii.card }
+                    : undefined
+                }>
               <MessageBubble
                 message={item}
                 chatId={chatId}
@@ -792,6 +922,7 @@ export function ChatDetailScreen() {
                 onLongPress={() => setMessageMenu(item)}
                 onCallBack={canCallBack ? (kind) => calls.start(Number(chat.id), kind, chat.name) : undefined}
               />
+              </View>
             </>
           );
         }}

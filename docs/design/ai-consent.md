@@ -33,7 +33,8 @@ least the version the feature needs.
 
 | Path | Class that holds the client | Rule |
 |---|---|---|
-| Catch Up (sweep and pipeline) | `CatchUpBriefGenerator` | Reader: `canTrigger`. Each message: `filterMessages` (sender). Nothing left after the filter: the reader's old brief of that chat is deleted (no call). Before the brief is stored, the reader **and every sender in the prompt** are asked again (`stillAllowsContentOf`, rows locked); if anyone withdrew during the call the answer is thrown away. `GET /api/catch-up`: `canShowOutputTo`. Pipeline: `AiGate` asks `canTrigger(user, feature)`; the hook asks `messageMayStartWork`. |
+| Catch Up (sweep and pipeline) | `CatchUpBriefGenerator` | Reader: `canTrigger`. Each message: `filterMessages` (sender). Voice-note transcripts (4-05): only when the sender `canProcessContentOf(transcription)` and the reader `canShowOutputTo(transcription)`. Nothing left after the filter: the reader's old brief of that chat is deleted (no call). Before the brief is stored, the reader **and every sender in the prompt** are asked again (`stillAllowsContentOf`, rows locked); if anyone withdrew during the call the answer is thrown away. `GET /api/catch-up`: `canShowOutputTo`. Pipeline: `AiGate` asks `canTrigger(user, feature)`; the hook asks `messageMayStartWork`. |
+| Catch Up overall summary (4-05) | `CatchUpOverviewGenerator` | Reader: `canTrigger(catch_up_overview)`; its prompt is the reader's own briefs only. Before storing: `stillAllows` (row locked) and every source brief unchanged (rows locked). `GET /api/catch-up`: `canShowOutputTo(catch_up_overview)`, and the overview is shown only while every message of every brief it was written from is still visible and its sender still `canProcessMessage(catch_up)` (`CatchUpOverviewGenerator::current`, PR #118 review). Items at read time: each cited message's sender `canProcessMessage(catch_up)` now (`CatchUpItemVisibility`), also the open reasons sent to the overview prompt. |
 | Message translation | `MessageTranslationService` | Viewer `canShowOutputTo` first (also for a translation already stored); sender `canProcessMessage` before a call **and before a stored translation is shown** (so it is hidden at once on withdrawal, before the purge). Before storing, the sender is asked again (`stillAllows`, user row locked) and the message row is read again under a row lock; only the new key is changed in that fresh row, never the metadata loaded at the start of the request. If the sender withdrew during the call nothing is stored and the reader gets the original. |
 | Voice transcription (2-08) | `VoiceTranscriptionService` | Sender `canProcessContentOf` at queue, job start and again before the text is stored; viewer `canShowOutputTo` at read time; translations only for members who may see output. |
 | Gocha AI chat | `GochaAiChatService` | `canTrigger` in the controller (403 `AI_CONSENT_REQUIRED`) and again in the service. The history is the user's own chat with the assistant. |
@@ -70,7 +71,7 @@ proof: it cannot see whether the right person is asked. `AiConsentTest` covers b
 
 | Version | Wording | Covers |
 |---|---|---|
-| 1 | Shipped: "Message translation, Catch Up summaries and Gocha AI send the text of your messages to OpenAI" | `translation`, `catch_up`, `assistant_chat`, `transcription`, `business_draft` |
+| 1 | Shipped: "Message translation, Catch Up summaries and Gocha AI send the text of your messages to OpenAI" | `translation`, `catch_up`, `catch_up_overview` (4-05: Catch Up text again, written from the reader's own summaries), `assistant_chat`, `transcription`, `business_draft` |
 | 2 | Always-on (**draft, needs lawyer review**) | Everything in 1, plus `retrieval_index`, `attention`, `suggested_replies` and any feature not listed |
 
 - Stored on `users`: `ai_consent_version`, `ai_consent_version_agreed_at` (also the start of
@@ -136,7 +137,7 @@ proof: it cannot see whether the right person is asked. `AiConsentTest` covers b
 
 | Purger | Deletes |
 |---|---|
-| `CatchUpBriefPurger` | **Every reader's** Catch Up briefs of every conversation the user is in or has written in (strict, owner decision after the PR #113 review), and the user's own briefs. No model call; they are written again on the next sweep without this person's messages |
+| `CatchUpBriefPurger` | **Every reader's** Catch Up briefs of every conversation the user is in or has written in (strict, owner decision after the PR #113 review), and the user's own briefs. Since 4-05 also the overall summaries of all those readers, whatever their age (they repeat those briefs); the readers are read from the brief rows before they are deleted, so a reader who left the chat is included (PR #118 review). Account deletion does the same for every chat the user is in or wrote in. No model call; they are written again on the next sweep without this person's messages |
 | `TranscriptPurger` | Text and translations of the transcripts of their voice notes (rows become `unavailable`, chats are told) |
 | `MessageTranslationPurger` | Stored translations of their messages (`messages.metadata.translations`); the message and its detected language stay. Each row is read fresh under a row lock and only `translations` is removed, so a write to another metadata key at the same time is kept |
 | `BusinessDraftPurger` | AI business drafts and the uploaded menu files of their listings |

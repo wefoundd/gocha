@@ -1731,6 +1731,27 @@ export type CatchUpAttentionItem = {
   text: string;
 };
 
+/**
+ * One "needs attention" or "follow up" entry (4-05). `messageId` is the
+ * message it comes from (open the chat there); null only for summaries
+ * written before 4-05. The server checks it is still visible to the reader.
+ */
+export type CatchUpItem = {
+  id: string;
+  kind: 'needs_attention' | 'follow_up';
+  reason: string;
+  conversationId: number;
+  conversationName: string;
+  messageId: string | null;
+  tone: 'critical' | 'warning' | 'info';
+};
+
+export type CatchUpOverall = {
+  summary: string;
+  generatedAt: string | null;
+  conversationCount: number;
+};
+
 export type CatchUpConversationBrief = {
   id: number;
   name: string;
@@ -1740,6 +1761,11 @@ export type CatchUpConversationBrief = {
   priority: 'High' | 'Medium' | 'Low' | string;
   summary: string;
   plans: string[];
+  /** 4-05 fields; missing from an older server. */
+  isGroup?: boolean;
+  generatedAt?: string | null;
+  needsAttentionCount?: number;
+  followUpCount?: number;
 };
 
 export type CatchUpPayload = {
@@ -1747,6 +1773,11 @@ export type CatchUpPayload = {
   generatedAt: string | null;
   attention: CatchUpAttentionItem[];
   conversations: CatchUpConversationBrief[];
+  /** 4-05 (schemaVersion 2); missing from an older server. */
+  schemaVersion?: number;
+  overall?: CatchUpOverall | null;
+  needsAttention?: CatchUpItem[];
+  followUp?: CatchUpItem[];
 };
 
 export async function fetchCatchUp(): Promise<CatchUpPayload> {

@@ -13,8 +13,11 @@ class CatchUpBrief extends Model
         'summary',
         'attention',
         'plans',
+        'items',
         'priority',
         'source_message_id',
+        'source_message_ids',
+        'source_hash',
         'source_created_at',
         'generated_at',
     ];
@@ -22,6 +25,10 @@ class CatchUpBrief extends Model
     protected $casts = [
         'attention' => 'array',
         'plans' => 'array',
+        // 4-05: [{kind: needs_attention|follow_up, reason, messageId}]; null before 4-05.
+        'items' => 'array',
+        // 4-05 review: the ids of the messages in the prompt; null on older briefs.
+        'source_message_ids' => 'array',
         'source_created_at' => 'datetime',
         'generated_at' => 'datetime',
     ];

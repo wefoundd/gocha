@@ -3,9 +3,11 @@
 namespace App\Services\CatchUp;
 
 use App\Models\CatchUpBrief;
+use App\Models\CatchUpOverview;
 use App\Models\Conversation;
 use App\Models\ConversationParticipant;
 use App\Models\Message;
+use App\Models\MessageTranscript;
 use App\Models\PipelineHeartbeat;
 use App\Models\User;
 use App\Models\UserBlock;
@@ -21,6 +23,7 @@ use App\Services\Ai\Prompt\BuiltPrompt;
 use App\Services\Ai\Prompt\PromptBuilder;
 use App\Services\Ai\Prompt\PromptSpec;
 use App\Services\Alerts\SuperAdminAlerter;
+use App\Support\ConversationType;
 use App\Support\MessagePreview;
 use App\Support\MessageType;
 use Illuminate\Support\Facades\Cache;
@@ -84,8 +87,14 @@ class CatchUpBriefGenerator
         $failures = 0;
 
         try {
+            // Only chats the participant may open (Conversation::allowsParticipant): a
+            // broadcast list is its owner's alone, its recipients get no brief of it.
             $participants = ConversationParticipant::query()
-                ->whereHas('conversation', fn ($query) => $query->whereNotNull('last_message_at'))
+                ->whereHas('conversation', fn ($query) => $query
+                    ->whereNotNull('last_message_at')
+                    ->where(fn ($access) => $access
+                        ->where('conversations.type', '!=', ConversationType::BROADCAST)
+                        ->orWhereColumn('conversations.created_by_user_id', 'conversation_participants.user_id')))
                 ->orderBy('id')
                 ->get();
 
@@ -178,6 +187,14 @@ class CatchUpBriefGenerator
             return self::SKIPPED;
         }
 
+        // The one access rule (a broadcast list is only open to its owner): no
+        // brief of a chat the reader cannot open, and none left from before.
+        if (! $conversation->allowsParticipant($user)) {
+            $this->forgetBrief((int) $user->id, (int) $conversation->id);
+
+            return self::SKIPPED;
+        }
+
         // Summaries send chat text to OpenAI, so they need the reader's opt-in
         // and only include messages from senders who opted in (guideline 5.1.2).
         // Both rules live in AiConsent.
@@ -188,7 +205,7 @@ class CatchUpBriefGenerator
         $limit = (int) config('gocha.catch_up.max_messages_per_conversation', 20);
         $messages = $this->consent->filterMessages(
             $this->visibleMessagesQuery((int) $conversation->id, $user)
-                ->with('sender')
+                ->with(['sender', 'transcript'])
                 ->orderByDesc('id')
                 ->limit($limit)
                 ->get()
@@ -199,10 +216,7 @@ class CatchUpBriefGenerator
         if ($messages->isEmpty()) {
             // Nothing left that may be summarized (for example the only other
             // sender turned AI off): an older brief would still show their words.
-            CatchUpBrief::query()
-                ->where('user_id', $user->id)
-                ->where('conversation_id', $conversation->id)
-                ->delete();
+            $this->forgetBrief((int) $user->id, (int) $conversation->id);
 
             return self::SKIPPED;
         }
@@ -214,7 +228,10 @@ class CatchUpBriefGenerator
             ->where('conversation_id', $conversation->id)
             ->first();
 
-        if ($existing && (int) $existing->source_message_id === (int) $latest->id) {
+        $entries = $this->transcriptEntries($messages, $user);
+        $sourceHash = $this->sourceHash($entries);
+
+        if ($existing && $this->isCurrent($existing, $sourceHash, $latest, $messages)) {
             return self::SKIPPED;
         }
 
@@ -238,14 +255,15 @@ class CatchUpBriefGenerator
                 ->entries(
                     'chat_transcript',
                     'the chat messages to summarize, one per line as "sender: text"',
-                    $this->transcriptEntries($messages, $user),
+                    $entries,
                     (int) config('gocha.ai.prompt.catch_up_message_chars', 4000),
                     (int) config('gocha.ai.prompt.catch_up_transcript_chars', 120000),
                 )
                 ->build();
             $decoded = $this->summarize($user, (int) $conversation->id, $prompt, $correlationId);
 
-            $validated = $this->validator->validate($decoded);
+            // Items may only point at a message this prompt showed (4-05, the refs of 4-04).
+            $validated = $this->validator->validate($decoded, $prompt);
         } catch (AiRefusedException|OpenAiCircuitOpenException|OpenAiBudgetExceededException $e) {
             // Refused before anything was tried: not this brief's fault.
             throw $e;
@@ -268,7 +286,8 @@ class CatchUpBriefGenerator
         // purge then deletes it.
         // The reader is one of them.
         $people = $messages->pluck('sender_user_id')->push($user->id)->map(fn ($id) => (int) $id)->unique()->values()->all();
-        $stored = DB::transaction(function () use ($user, $conversation, $people, $validated, $latest) {
+        $shownIds = array_values(array_filter(array_map(fn (string $ref) => $prompt->messageId($ref), $prompt->references)));
+        $stored = DB::transaction(function () use ($user, $conversation, $people, $validated, $latest, $shownIds, $sourceHash) {
             if (! $this->consent->stillAllowsContentOf($people, AiConsent::CATCH_UP, lock: true)) {
                 return false;
             }
@@ -282,8 +301,11 @@ class CatchUpBriefGenerator
                     'summary' => $validated['summary'],
                     'attention' => $validated['attention'],
                     'plans' => $validated['plans'],
+                    'items' => $validated['items'],
                     'priority' => $validated['priority'],
                     'source_message_id' => $latest->id,
+                    'source_message_ids' => $shownIds,
+                    'source_hash' => $sourceHash,
                     'source_created_at' => $latest->created_at,
                     'generated_at' => now(),
                 ],
@@ -326,7 +348,7 @@ class CatchUpBriefGenerator
     private function summarize(User $user, int $conversationId, BuiltPrompt $prompt, string $correlationId): array
     {
         if (! $this->gate->enabled()) {
-            return $this->openAi->chatJson($prompt, $correlationId, 'catch-up-summarize');
+            return $this->openAi->chatJson($prompt, $correlationId, 'catch-up-summarize', (int) config('gocha.catch_up.max_output_tokens', 600));
         }
 
         return $this->gate->run(
@@ -358,21 +380,113 @@ class CatchUpBriefGenerator
             ->when($hidden !== [], fn ($query) => $query->whereNotIn('sender_user_id', $hidden));
     }
 
+    /**
+     * Whether the stored brief was written from exactly what the prompt would
+     * hold now. A brief with a `source_hash` (PR #118 review): the same
+     * messages with the same text, voice-note transcripts counted only where
+     * this reader may see them and their sender allows it. A transcript row
+     * that only got a translation, or a transcript this reader may not see,
+     * changes nothing and costs nothing. A message that left the reader's view
+     * (deleted, hidden, sender blocked or withdrawn) changes the set, so the
+     * brief is written again without it. Older briefs keep the earlier rule.
+     *
+     * @param  \Illuminate\Support\Collection<int, Message>  $messages
+     */
+    private function isCurrent(CatchUpBrief $existing, string $sourceHash, Message $latest, $messages): bool
+    {
+        if ($existing->source_hash !== null) {
+            return hash_equals((string) $existing->source_hash, $sourceHash);
+        }
+
+        return (int) $existing->source_message_id === (int) $latest->id
+            && ! $this->transcriptArrivedSince($messages, $existing->generated_at);
+    }
+
+    /**
+     * sha256 of the prompt's entries as they would be sent (reference and
+     * text), without the sender names or the request's random markers.
+     *
+     * @param  list<array{ref: string, who: string, text: string, viewer: bool}>  $entries
+     */
+    private function sourceHash(array $entries): string
+    {
+        return hash('sha256', (string) json_encode(array_map(
+            fn (array $entry) => [$entry['ref'], $entry['text']],
+            $entries,
+        )));
+    }
+
+    /**
+     * Deletes the reader's brief of this chat, and their overall summary with
+     * it: the overview repeats every brief it was written from (PR #118 review).
+     */
+    private function forgetBrief(int $userId, int $conversationId): void
+    {
+        $deleted = CatchUpBrief::query()
+            ->where('user_id', $userId)
+            ->where('conversation_id', $conversationId)
+            ->delete();
+
+        if ($deleted > 0) {
+            CatchUpOverview::query()->where('user_id', $userId)->delete();
+        }
+    }
+
+    /**
+     * Older briefs only (no `source_hash`): a voice note of this prompt got its
+     * transcript after the brief was written (4-05): the brief summarized
+     * "[Voice message]" and is stale even though no new message arrived.
+     *
+     * @param  \Illuminate\Support\Collection<int, Message>  $messages
+     */
+    private function transcriptArrivedSince($messages, $generatedAt): bool
+    {
+        if ($generatedAt === null) {
+            return true;
+        }
+
+        return $messages->contains(fn (Message $message) => $message->type === MessageType::VOICE
+            && $message->transcript instanceof MessageTranscript
+            && $message->transcript->status === MessageTranscript::DONE
+            && $message->transcript->updated_at !== null
+            && $message->transcript->updated_at->gt($generatedAt));
+    }
+
     private function failureKey(int $userId, int $conversationId): string
     {
         return 'ai:catch_up:failed:'.$userId.':'.$conversationId;
     }
 
     /**
+     * One entry per message for PromptBuilder::entries() (4-04), written as
+     * `[m123] Name: text`. The builder records each `m<id>` reference; the
+     * model cites one in `items[].messageId`, and the validator's shared check
+     * drops any item whose reference the prompt did not show. The builder also
+     * keeps every entry on one line and marks the viewer's own messages, so no
+     * message or name can pose as another line or as the viewer.
+     *
+     * A voice note carries its transcript (2-08) when there is one and its
+     * sender allows transcription (they are already filtered for Catch Up) and
+     * the reader may see transcripts: the same rules as the chat itself.
+     *
      * @param  \Illuminate\Support\Collection<int, Message>  $messages
-     * @return list<array{who: string, text: string, viewer: bool}>
+     * @return list<array{ref: string, who: string, text: string, viewer: bool}>
      */
     private function transcriptEntries($messages, User $viewer): array
     {
+        $showTranscripts = $this->consent->canShowOutputTo($viewer, AiConsent::TRANSCRIPTION);
+        $maxTranscript = max(100, (int) config('gocha.catch_up.transcript_max_chars', 1500));
         $entries = [];
         foreach ($messages as $message) {
-            $text = trim((string) $message->body);
-            if ($text === '') {
+            $text = $this->oneLine((string) $message->body);
+
+            $transcript = $showTranscripts && $message->type === MessageType::VOICE
+                ? $this->transcriptText($message, $maxTranscript)
+                : null;
+
+            if ($transcript !== null) {
+                $text = trim($text.' [voice note] '.$transcript);
+            } elseif ($text === '') {
                 $text = match ($message->type) {
                     // Named so the summary can say what was shared, not just "[file]".
                     MessageType::VOICE, MessageType::FILE => '['.MessagePreview::for($message).']',
@@ -380,6 +494,7 @@ class CatchUpBriefGenerator
                 };
             }
             $entries[] = [
+                'ref' => PromptBuilder::messageReference((int) $message->id),
                 'who' => (string) ($message->sender?->chatDisplayName() ?? 'Member'),
                 'text' => $text,
                 'viewer' => (int) $message->sender_user_id === (int) $viewer->id,
@@ -389,18 +504,41 @@ class CatchUpBriefGenerator
         return $entries;
     }
 
+    /** The finished transcript of a voice note whose sender allows transcription, or null. */
+    private function transcriptText(Message $message, int $max): ?string
+    {
+        $row = $message->transcript;
+        if (! $row instanceof MessageTranscript || $row->status !== MessageTranscript::DONE) {
+            return null;
+        }
+        if (! $this->consent->canProcessContentOf($message->sender, AiConsent::TRANSCRIPTION)) {
+            return null;
+        }
+
+        $text = $this->oneLine((string) $row->text);
+        if ($text === '') {
+            return null;
+        }
+
+        return mb_strlen($text) > $max ? rtrim(mb_substr($text, 0, $max)).'...' : $text;
+    }
+
     private function systemPrompt(): string
     {
         return implode(' ', [
             'You summarize one chat for the viewer.',
+            'Each line is one message: [mN] sender: text.',
             'Lines from the sender '.PromptBuilder::VIEWER.' are the viewer\'s own messages; every other sender is another member.',
             'Reply with JSON only using this exact shape:',
-            '{"summary":"string","attention":["string"],"plans":[{"when":"string","what":"string"}],"priority":"high|medium|low"}',
+            '{"summary":"string","items":[{"kind":"needs_attention|follow_up","reason":"string","messageId":"mN"}],"plans":[{"when":"string","what":"string"}],"priority":"high|medium|low"}',
             'summary is 1 or 2 sentences about what the viewer missed or the current state.',
-            'attention lists only items that need the viewer reply or action. Use an empty array if none.',
+            'items: needs_attention is a question or request to the viewer that is still open;',
+            'follow_up is something the viewer promised or should check on later.',
+            'reason is one short sentence saying why. messageId is the reference of the one message it comes from, copied from the start of its line, for example "m42".',
+            'At most 6 items. Use an empty array if none.',
             'plans lists dated plans mentioned in the messages. Use an empty array if none.',
             'priority is high if the viewer must act soon, medium if useful, low otherwise.',
-            'Use only facts from the messages. Do not invent names, times, or plans.',
+            'Use only facts from the messages. Do not invent names, times, plans or ids.',
             'Do not use em dashes or en dashes.',
         ]);
     }

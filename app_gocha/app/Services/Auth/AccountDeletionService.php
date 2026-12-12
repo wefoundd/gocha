@@ -5,6 +5,7 @@ namespace App\Services\Auth;
 use App\Models\BusinessDraftUpload;
 use App\Models\BusinessListing;
 use App\Models\CatchUpBrief;
+use App\Models\CatchUpOverview;
 use App\Models\CommunityGroup;
 use App\Models\CommunityGroupMembership;
 use App\Models\Conversation;
@@ -78,7 +79,21 @@ class AccountDeletionService
                 ->delete();
 
             // Other people's AI summaries may quote this user; they regenerate.
-            CatchUpBrief::query()->whereIn('conversation_id', $conversationIds)->delete();
+            // Also of a group the user left but wrote in (as the consent purger).
+            // Their overall summaries (4-05) repeat those briefs, so they go too:
+            // the readers are read from the brief rows before they are deleted,
+            // so one who has left the chat is not missed (PR #118 review).
+            $catchUpChats = array_values(array_unique(array_merge(
+                array_map('intval', $conversationIds),
+                Message::query()->where('sender_user_id', $user->id)->distinct()->pluck('conversation_id')->map(fn ($id) => (int) $id)->all(),
+            )));
+            foreach (array_chunk($catchUpChats, 500) as $chunk) {
+                $readerIds = CatchUpBrief::query()->whereIn('conversation_id', $chunk)->distinct()->pluck('user_id')->all();
+                CatchUpBrief::query()->whereIn('conversation_id', $chunk)->delete();
+                foreach (array_chunk($readerIds, 500) as $readers) {
+                    CatchUpOverview::query()->whereIn('user_id', $readers)->delete();
+                }
+            }
 
             // Orders and reservations stay as records of a sale (their user
             // link becomes NULL); what the customer typed does not. A paid

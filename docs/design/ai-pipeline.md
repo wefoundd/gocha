@@ -165,11 +165,13 @@ monthly budgets it may spend into. As the day's spend rises, work drops out lowe
 | Global spend | What happens |
 |---|---|
 | from 80% | Saver mode: every call uses the cheap tier. `suggested_replies` (low, ceiling 80) stops. |
-| from 90% | `attention` and `retrieval_index` (normal, ceiling 90) stop. |
+| from 90% | `attention`, `retrieval_index` and `catch_up_overview` (normal, ceiling 90) stop. |
 | from 95% | `catch_up` (high, ceiling 95) stops. The sweep stops with it. |
 | 100% | `assistant_chat` (interactive, ceiling 100) stops. Nothing is spent until the period ends. |
 
-`catch_up` has a consumer, and `retrieval_index` has one while `GOCHA_AI_RETRIEVAL_ENABLED` is on
+`catch_up` has a consumer, `catch_up_overview` (4-05: the overall Catch Up summary, own daily
+budget `GOCHA_AI_BUDGET_CATCH_UP_OVERVIEW_DAILY_MICROS`, start value $0.50, 250 output tokens) is
+paid by the sweep (below), and `retrieval_index` has one while `GOCHA_AI_RETRIEVAL_ENABLED` is on
 (4-03); the other names are reserved with their settings so the order is fixed before 4-05 to
 4-08 add them. What the user sees at a limit is the feature's
 existing "nothing new" state (Catch Up keeps showing the last briefs).
@@ -315,7 +317,7 @@ through `AiGate::run`; ask `$run->canCall()` before each call; safe to run twice
 |---|---|
 | 4-02 consent | Done: `docs/design/ai-consent.md`. Versions per feature, re-ask, withdrawal purgers. |
 | 4-03 retrieval | Done, off (`GOCHA_AI_RETRIEVAL_ENABLED`): `docs/design/ai-retrieval.md`. Consumer `retrieval_index` (listed only while its flag is on; `dm` and `group`) embeds consented messages (`filterMessages(…, RETRIEVAL_INDEX)`, consent version 2) through `AiGate::runEmbedding` and `MeteredOpenAiClient::embeddingsFor`; purger `RetrievalEmbeddingPurger`. A search question is embedded as `assistant_chat`, from the request, through the same gate. |
-| 4-05 Catch Up upgrade | Extends `CatchUpConsumer` / the generator (transcripts, per-chat and overall). Already behind the gate. |
+| 4-05 Catch Up upgrade | Done. Same consumer and generator; the brief now carries `items` (needs attention / follow up, each citing a message ref of its `BuiltPrompt`, checked by the shared 4-04 `OutputValidator`) and voice-note transcripts. A transcript that arrives re-arms the conversation (`ChatRealtime`, reason `transcript`) and makes the brief stale. The overall summary is `CatchUpOverviewGenerator`, feature `catch_up_overview`, run by the sweep after the briefs (section 12). |
 | 4-06 attention | Consumer `attention`, priority normal: runs in the same job after Catch Up, on the same batch. |
 | 4-07 suggested replies | Consumer `suggested_replies`, priority low: only for conversations 4-06 flagged; first to be dropped under load or near the budget. |
 
@@ -350,8 +352,49 @@ bounds the extra queries of a broadcast send at 3 whatever its size.
   flag on, failed attempts count toward the sweep's `max_calls_per_run` (40), and briefs in
   their failure cooldown are skipped (section 3). With the flag off failures do not count
   there, as shipped: the hourly call budget bounds them.
+- **Overall summary (4-05), flag on only.** After the per-chat briefs, `gocha:catch-up-generate`
+  runs `CatchUpOverviewGenerator::refreshDue` (own cache lock, at most `catch_up.overview.max_per_run`
+  10 calls and 60 s per run): for each reader with at least 2 briefs whose overview is missing or
+  older than their newest brief and older than 15 minutes, one call through `AiGate::run` as
+  `catch_up_overview` over **the reader's per-chat summaries and item reasons only, never message
+  text** (newest 12 chats they are still in), sent as one marked `PromptBuilder::dataJson()` block
+  (4-04: summaries are model output, names are chosen by members). Unchanged briefs (sha256 fingerprint of ids and times)
+  cost nothing. Stored in `catch_up_overviews` only if the reader still allows it and every source
+  brief is unchanged (brief rows locked). With the flag off nothing is written and the app shows the
+  shipped `briefing` line. Kill switch `GOCHA_CATCH_UP_OVERVIEW_ENABLED`.
+- **The overview at read time (PR #118 review).** `GET /api/catch-up` reads it only through
+  `CatchUpOverviewGenerator::current()`: null unless the flag and the kill switch are on, the
+  reader's current `sourceBriefs()` are at least `min_conversations` and their fingerprint equals
+  the stored `source_fingerprint`. `sourceBriefs()` takes only chats the reader may open
+  (`Conversation::scopeListedFor`: a participant row, a broadcast list only for its owner) and drops
+  any brief one of whose `source_message_ids` the reader can no longer see
+  (`CatchUpItemVisibility::visibleMessageIds`: deleted for everyone, hidden by the reader, sender
+  blocked either way or no longer allowing Catch Up). So a block, a deletion for everyone or leaving
+  a chat hides the overview at once. A stale row is deleted on read (only if no newer one was written
+  meanwhile), so the next sweep writes it again; the flag or the kill switch only hides it. Deleting
+  a brief (nothing left to summarize, a broadcast recipient's brief) deletes the reader's overview
+  too. The `open` reasons in the overview prompt come from the configured item source and pass
+  `CatchUpItemVisibility`. `dueReaderIds` counts only briefs `sourceBriefs()` would use, skips
+  readers with fewer than `min_conversations`, and also returns an overview past the refresh time
+  that was written from another number of briefs. Every paid overview call counts toward
+  `max_per_run`, also one whose answer was discarded (`DISCARDED`).
+- **When a brief is written again (PR #118 review).** Each brief stores `source_message_ids` (the
+  messages its prompt showed) and `source_hash` (sha256 of the prompt entries, ref and text,
+  transcripts included only where the reader may see them and the sender allows it). The sweep and
+  the pipeline skip a brief whose hash is unchanged: a transcript row that only got a translation,
+  or a transcript this reader may not see, costs nothing; a message that left the reader's view
+  changes the set, so the brief is written again without it. Briefs from before keep the earlier
+  rule (newest message id, transcript arrived since) until they are next written.
+- **Broadcast lists (PR #118 review).** A broadcast list is only open to its owner, so only the
+  owner gets a brief of it: the sweep skips recipients' participant rows, `refresh()` asks
+  `Conversation::allowsParticipant` and deletes a brief it may not keep, and the read paths
+  (`GET /api/catch-up`, `CatchUpItemVisibility`, `sourceBriefs()`) use `scopeListedFor`. Migration
+  `2026_12_12_000001_delete_broadcast_recipient_catch_up_briefs` deletes recipients' briefs written
+  before (rows only; the same file is on main and phase/3).
 - **What a brief may contain, flag on and off**: the reader's latest 20 visible messages, and of
-  those only the ones whose sender agreed to AI (`AiConsent`). Visible means: not deleted for
+  those only the ones whose sender agreed to AI (`AiConsent`). Since 4-05 a voice note carries its
+  finished transcript (cut to 1500 characters) when its sender allows `transcription` and the reader
+  may see transcripts; otherwise it stays "[Voice message]". Visible means: not deleted for
   everyone (`deleted_at`; the body stays on the row), not deleted by the reader for themselves
   (`message_hides`), and not from someone blocked in either direction
   (`UserBlock::hiddenUserIdsFor`, the same rule as search and push). `CatchUpPrivacyTest`.

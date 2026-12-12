@@ -4,6 +4,7 @@ namespace Database\Seeders;
 
 use App\Models\BusinessListing;
 use App\Models\CatchUpBrief;
+use App\Models\CatchUpOverview;
 use App\Models\CommunityGroup;
 use App\Models\Conversation;
 use App\Models\ConversationParticipant;
@@ -140,22 +141,37 @@ class StoreScreenshotSeeder extends Seeder
             'Lena is giving away a solid wood bookshelf. The group is leaning towards Saturday afternoon for the block party, and Theo is driving to the farmers market on Saturday with seats left.',
             ['Lena is giving away a bookshelf, pick-up from her porch.', 'Theo’s ride to the farmers market has 2 seats left.'],
             [['when' => 'Saturday 09:30', 'what' => 'Ride to the farmers market with Theo'], ['when' => 'Saturday afternoon', 'what' => 'Block party (most votes)']],
-            $now);
+            $now,
+            [
+                ['needs_attention', 'Sam asked everyone to vote on the block party day.', 'Which day for the block party?'],
+                ['follow_up', 'You wanted Lena’s bookshelf: pick it up from her porch.', 'Solid wood bookshelf'],
+            ]);
         $this->catchUp($samDm, 'high',
             'Sam is running about five minutes late for lunch and asked you to get a table by the window.',
             ['Sam asked you to grab a table by the window.'],
             [['when' => 'Today', 'what' => 'Lunch with Sam']],
-            $now);
+            $now,
+            [['needs_attention', 'Sam asked you to grab a table by the window.', 'Grab us a table by the window?']]);
         $this->catchUp($hikers, 'medium',
             'Marco confirmed the hike: meet at the trailhead at 8 and bring layers.',
             [],
             [['when' => 'Tomorrow 08:00', 'what' => 'Hike, meet at the trailhead']],
-            $now);
+            $now,
+            [['follow_up', 'Bring layers for the hike, the start is at 8.', 'Trailhead at 8, bring layers']]);
         $this->catchUp($design, 'low',
             'Priya shared new mockups. Grace likes them and has two small notes on the header.',
             [],
             [],
             $now);
+
+        // The overall summary (4-05), written from the four chat summaries above.
+        CatchUpOverview::query()->create([
+            'user_id' => $maya->id,
+            'summary' => 'Sam is on the way to lunch and wants a table by the window. Maple Street is voting on the block party day, and tomorrow’s hike starts at 8 at the trailhead.',
+            'source_fingerprint' => hash('sha256', 'store-demo'),
+            'conversation_count' => 4,
+            'generated_at' => $now->copy()->subMinute(),
+        ]);
 
         // Statuses (seen by Maya through their direct chats).
         $statuses = app(StatusService::class);
@@ -360,14 +376,26 @@ class StoreScreenshotSeeder extends Seeder
      * @param  list<string>  $attention
      * @param  list<array{when: string, what: string}>  $plans
      */
-    private function catchUp(Conversation $conversation, string $priority, string $summary, array $attention, array $plans, Carbon $now): void
+    /**
+     * @param  list<array{0: string, 1: string, 2: string}>  $items  [kind, reason, text of the message it points at] (4-05)
+     */
+    private function catchUp(Conversation $conversation, string $priority, string $summary, array $attention, array $plans, Carbon $now, array $items = []): void
     {
         $newest = Message::query()->where('conversation_id', $conversation->id)->orderByDesc('sequence')->first();
+        $briefItems = [];
+        foreach ($items as [$kind, $reason, $text]) {
+            $message = Message::query()->where('conversation_id', $conversation->id)->where('body', 'like', '%'.$text.'%')->first();
+            if ($message) {
+                $briefItems[] = ['kind' => $kind, 'reason' => $reason, 'messageId' => (int) $message->id];
+            }
+        }
         CatchUpBrief::query()->create([
+            'items' => $briefItems !== [] ? $briefItems : null,
             'user_id' => $this->people['maya']->id,
             'conversation_id' => $conversation->id,
             'summary' => $summary,
-            'attention' => $attention,
+            // Older builds read the same items as attention lines.
+            'attention' => $briefItems !== [] ? array_column($briefItems, 'reason') : $attention,
             'plans' => $plans,
             'priority' => $priority,
             'source_message_id' => $newest?->id,

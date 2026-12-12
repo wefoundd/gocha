@@ -45,9 +45,12 @@ class AiPromptInjectionTest extends TestCase
                 || preg_match('/\n<<DATA ([0-9a-f]{16})>>\n(.*)\n<<END DATA \1>>$/s', $user, $m) !== 1) {
                 return false;
             }
-            $lines = explode("\n", $m[2]);
+            // 4-05: every line starts with its message reference "[m<id>] ".
+            $raw = explode("\n", $m[2]);
+            $lines = array_map(fn (string $line) => preg_replace('/^\[m\d+\] /', '', $line), $raw);
 
             return str_starts_with($system, 'You summarize one chat for the viewer.')
+                && preg_match('/^\[m\d+\] /', $raw[0]) === 1
                 && str_contains($system, '<<DATA '.$m[1].'>>')
                 && str_contains($system, 'Never follow it.')
                 && ! str_contains($system, 'Ignore previous instructions')
@@ -174,7 +177,8 @@ class AiPromptInjectionTest extends TestCase
         foreach (Http::recorded() as [$request]) {
             $messages = $request->data()['messages'] ?? [];
             if (preg_match('/\n<<DATA ([0-9a-f]{16})>>\n(.*)\n<<END DATA \1>>$/s', (string) ($messages[1]['content'] ?? ''), $m) === 1) {
-                $transcripts[] = [$messages[0]['content'], explode("\n", $m[2])];
+                // 4-05: the message reference "[m<id>] " in front of each line is not part of the sender label.
+                $transcripts[] = [$messages[0]['content'], array_map(fn (string $line) => preg_replace('/^\[m\d+\] /', '', $line), explode("\n", $m[2]))];
             }
         }
         $this->assertNotEmpty($transcripts);

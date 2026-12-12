@@ -13,6 +13,9 @@ final class AiFeature
 {
     public const CATCH_UP = 'catch_up';
 
+    /** 4-05: the overall Catch Up summary, written from a reader's per-chat summaries. */
+    public const CATCH_UP_OVERVIEW = 'catch_up_overview';
+
     /** Reserved for 4-03. */
     public const RETRIEVAL_INDEX = 'retrieval_index';
 
