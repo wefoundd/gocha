@@ -7,14 +7,19 @@ use App\Models\Message;
 use App\Models\MessageHide;
 use App\Models\MessageTranscript;
 use App\Models\User;
+use App\Services\Ai\Retrieval\RetrievalIndexer;
 use App\Support\MessagePreview;
 use App\Support\MessageType;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use InvalidArgumentException;
 
 class MessageDeletionService
 {
+    /** Remembered once the retrieval tables were seen (forgetEmbeddings). */
+    private static bool $retrievalTablesExist = false;
+
     public function delete(Conversation $conversation, Message $message, User $actor, string $scope): void
     {
         if ((int) $message->conversation_id !== (int) $conversation->id) {
@@ -38,6 +43,11 @@ class MessageDeletionService
                 $message->forceFill(['deleted_at' => now()])->save();
                 // The transcript goes with the note (2-08).
                 MessageTranscript::query()->where('message_id', $message->id)->delete();
+                // So do its embeddings (4-03). Only while retrieval is on: with it off the
+                // tables may not exist yet, and a search never returns a deleted message anyway.
+                if (config('gocha.ai_retrieval.enabled')) {
+                    $this->forgetEmbeddings((int) $message->id);
+                }
                 $this->refreshConversationLastMessage($conversation);
             });
 
@@ -52,6 +62,24 @@ class MessageDeletionService
             'message_id' => $message->id,
             'user_id' => $actor->id,
         ]);
+    }
+
+    /**
+     * Delete-for-everyone must never fail because of the retrieval index: the
+     * flag may be on before `php artisan migrate` created its tables. Then the
+     * chunks are left to the daily `gocha:ai-retrieval prune`, and the search
+     * never returns a deleted message anyway. The check is remembered for the
+     * process once the tables exist (they are not dropped while it runs).
+     */
+    private function forgetEmbeddings(int $messageId): void
+    {
+        if (! self::$retrievalTablesExist) {
+            if (! Schema::hasTable('ai_retrieval_chunks') || ! Schema::hasTable('ai_retrieval_dirty')) {
+                return;
+            }
+            self::$retrievalTablesExist = true;
+        }
+        app(RetrievalIndexer::class)->forget($messageId);
     }
 
     private function refreshConversationLastMessage(Conversation $conversation): void

@@ -5,6 +5,8 @@ namespace App\Services\Ai\Pipeline;
 use App\Jobs\Ai\PurgeAiDerivedData;
 use App\Models\Message;
 use App\Models\User;
+use Carbon\CarbonInterface;
+use Illuminate\Contracts\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
@@ -86,6 +88,60 @@ class AiConsent
     public function filterMessages(Collection $messages, string $feature): Collection
     {
         return $messages->filter(fn (Message $message) => $this->canProcessMessage($message, $feature))->values();
+    }
+
+    /**
+     * Since when this person's content is covered by the wording a feature
+     * needs: the time they agreed to the version they hold now (at least the
+     * feature's). Null when the feature does not cover them now, or no time was
+     * recorded (fail closed). A later, higher version moves the time forward.
+     */
+    public function contentCoveredSince(?User $sender, string $feature): ?CarbonInterface
+    {
+        if ($sender === null || ! $this->canProcessContentOf($sender, $feature)) {
+            return null;
+        }
+
+        return $sender->ai_consent_version_agreed_at;
+    }
+
+    /**
+     * Like filterMessages, and only messages sent at or after their sender
+     * agreed to the wording the feature needs: nothing older is used (the 4-03
+     * index, owner decision until the lawyer rules on a backfill).
+     *
+     * @param  Collection<int, Message>  $messages
+     * @return Collection<int, Message>
+     */
+    public function filterMessagesSentSinceAgreement(Collection $messages, string $feature): Collection
+    {
+        return $messages->filter(function (Message $message) use ($feature) {
+            $sender = $message->relationLoaded('sender') ? $message->sender : $message->sender()->first();
+            $since = $this->contentCoveredSince($sender instanceof User ? $sender : null, $feature);
+
+            return $since !== null && $message->created_at !== null && $message->created_at->greaterThanOrEqualTo($since);
+        })->values();
+    }
+
+    /**
+     * Limit a query of messages (or anything with a sender column) to senders
+     * who allow this feature now, in SQL, so a LIMIT counts only usable rows.
+     * The same rule as canProcessContentOf; callers still ask it per row.
+     *
+     * @template TBuilder of Builder
+     *
+     * @param  TBuilder  $query
+     * @return TBuilder
+     */
+    public function whereSenderAllows(Builder $query, string $feature, string $column = 'sender_user_id'): Builder
+    {
+        $version = $this->featureVersion($feature);
+
+        return $query->whereIn($column, User::query()
+            ->select('id')
+            ->where('ai_features_enabled', true)
+            // agreedVersion(): a person who is on without a recorded version holds version 1.
+            ->when($version > self::FIRST_VERSION, fn ($users) => $users->where('ai_consent_version', '>=', $version)));
     }
 
     /**
@@ -233,27 +289,34 @@ class AiConsent
      */
     public function withdraw(User $user): void
     {
-        $at = now()->startOfSecond();
-        $user->forceFill([
-            'ai_features_enabled' => false,
-            'ai_consent_decided_at' => $at,
-            'ai_consent_version' => null,
-            'ai_consent_version_agreed_at' => null,
-            'ai_consent_reask_deferred_version' => null,
-            // Durable until a purge succeeds: gocha:ai-consent-purge-retry runs it again.
-            'ai_purge_pending_at' => $at,
-        ])->save();
+        DB::transaction(function () use ($user) {
+            // The withdrawal time is read only once the user row is ours. A result
+            // being stored for this person holds that lock (stillAllowsContentOf
+            // with lock) and is written before we get it, so it is made no later
+            // than this time and the purge's `before` covers it.
+            User::query()->whereKey($user->id)->lockForUpdate()->first();
+            $at = now()->startOfSecond();
+            $user->forceFill([
+                'ai_features_enabled' => false,
+                'ai_consent_decided_at' => $at,
+                'ai_consent_version' => null,
+                'ai_consent_version_agreed_at' => null,
+                'ai_consent_reask_deferred_version' => null,
+                // Durable until a purge succeeds: gocha:ai-consent-purge-retry runs it again.
+                'ai_purge_pending_at' => $at,
+            ])->save();
 
-        $userId = (int) $user->id;
-        DB::afterCommit(function () use ($userId, $at) {
-            // The switch is saved and the marker is set, so a failure here must not
-            // turn "AI off" into an error: on a sync queue the purge runs inside
-            // this request. It is reported and the scheduled retry finishes it.
-            try {
-                Bus::dispatch(new PurgeAiDerivedData($userId, $at->getTimestamp()));
-            } catch (Throwable $e) {
-                report($e);
-            }
+            $userId = (int) $user->id;
+            DB::afterCommit(function () use ($userId, $at) {
+                // The switch is saved and the marker is set, so a failure here must not
+                // turn "AI off" into an error: on a sync queue the purge runs inside
+                // this request. It is reported and the scheduled retry finishes it.
+                try {
+                    Bus::dispatch(new PurgeAiDerivedData($userId, $at->getTimestamp()));
+                } catch (Throwable $e) {
+                    report($e);
+                }
+            });
         });
     }
 

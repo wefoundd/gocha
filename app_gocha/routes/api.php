@@ -25,6 +25,7 @@ use App\Http\Controllers\Api\ReservationController;
 use App\Http\Controllers\Api\CallController;
 use App\Http\Controllers\Api\CallWebhookController;
 use App\Http\Controllers\Api\CatchUpController;
+use App\Http\Controllers\Api\AiRetrievalController;
 use App\Http\Controllers\Api\GochaAiController;
 use App\Http\Controllers\Api\CommunityGroupController;
 use App\Http\Controllers\Api\ConversationController;
@@ -260,6 +261,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/catch-up', [CatchUpController::class, 'show']);
     Route::post('/gocha-ai/chat', [GochaAiController::class, 'chat'])
         ->middleware('throttle:30,1');
+    // Retrieval (4-03): internal for 4-08, 404 while GOCHA_AI_RETRIEVAL_ENABLED is off.
+    Route::post('/ai/retrieval/search', [AiRetrievalController::class, 'search'])
+        ->middleware('throttle:20,1');
 
     Route::get('/profile-cards', [ProfileCardController::class, 'index']);
     Route::post('/profile-cards', [ProfileCardController::class, 'store']);

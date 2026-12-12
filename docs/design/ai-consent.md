@@ -38,6 +38,8 @@ least the version the feature needs.
 | Voice transcription (2-08) | `VoiceTranscriptionService` | Sender `canProcessContentOf` at queue, job start and again before the text is stored; viewer `canShowOutputTo` at read time; translations only for members who may see output. |
 | Gocha AI chat | `GochaAiChatService` | `canTrigger` in the controller (403 `AI_CONSENT_REQUIRED`) and again in the service. The history is the user's own chat with the assistant. |
 | AI business draft (3-05) | `BusinessDraftService` | `canTrigger(listing owner)`, read from the database at start, upload and every job stage. |
+| Retrieval index (4-03, off) | `RetrievalIndexer` | Each message: `filterMessagesSentSinceAgreement` (sender, `retrieval_index`, version 2, and only messages sent at or after `contentCoveredSince`, the time they agreed; owner's interim decision, `filterMessages` when `gocha.ai_retrieval.index.index_before_consent` is on). The gate asks `canTrigger(sender)`. Before the vectors are stored the sender is asked again (`stillAllowsContentOf`, row locked) and their agreement time read again. |
+| Retrieval search (4-03, off) | `RetrievalSearch` | Asker: `canTrigger(asker, retrieval_index)` before the question is sent. Keyword half: `whereSenderAllows` in SQL before its `LIMIT`. Every result, keyword or vector: `canProcessMessage` (its sender, now). The question's embedding goes through the gate as `assistant_chat`. |
 | Website reader (3-04) | none | Makes no model call. It fetches the business's own public website; the text only reaches the model through the AI business draft above. |
 
 **Business drafts: the owner's rule.** The website text and the menu files are the business
@@ -71,7 +73,8 @@ proof: it cannot see whether the right person is asked. `AiConsentTest` covers b
 | 1 | Shipped: "Message translation, Catch Up summaries and Gocha AI send the text of your messages to OpenAI" | `translation`, `catch_up`, `assistant_chat`, `transcription`, `business_draft` |
 | 2 | Always-on (**draft, needs lawyer review**) | Everything in 1, plus `retrieval_index`, `attention`, `suggested_replies` and any feature not listed |
 
-- Stored on `users`: `ai_consent_version`, `ai_consent_version_agreed_at`,
+- Stored on `users`: `ai_consent_version`, `ai_consent_version_agreed_at` (also the start of
+  what the 4-03 index may use: `contentCoveredSince`),
   `ai_consent_reask_deferred_version` (migration `2026_12_25_000001`). Users with AI on were
   backfilled to version 1 with the time of their choice. A migration never raises a version.
 - Config `gocha.ai.consent`: `required_version` (env `GOCHA_AI_CONSENT_REQUIRED_VERSION`,
@@ -137,9 +140,13 @@ proof: it cannot see whether the right person is asked. `AiConsentTest` covers b
 | `TranscriptPurger` | Text and translations of the transcripts of their voice notes (rows become `unavailable`, chats are told) |
 | `MessageTranslationPurger` | Stored translations of their messages (`messages.metadata.translations`); the message and its detected language stay. Each row is read fresh under a row lock and only `translations` is removed, so a write to another metadata key at the same time is kept |
 | `BusinessDraftPurger` | AI business drafts and the uploaded menu files of their listings |
+| `RetrievalEmbeddingPurger` (4-03) | The embeddings made from their messages, file names and voice transcripts (`ai_retrieval_chunks` by `sender_id`), and their messages waiting to be indexed: **all** of them while the person does not allow `retrieval_index` when the purge runs, only those made up to the withdrawal when they agreed again. Runs with the retrieval flag off too |
 
-   - **Only what was made up to the withdrawal.** The job carries the withdrawal time and each
-     purger deletes only data made up to it: transcripts queued, messages sent (their
+   - **Only what was made up to the withdrawal.** `withdraw()` locks the user row before it reads
+     the withdrawal time, so a result stored meanwhile under that lock (the indexer, Catch Up,
+     translations) is made no later than it. The job carries the time and each
+     purger deletes only data made up to it (the retrieval purger: everything, while the person's
+     AI is still off): transcripts queued, messages sent (their
      translations), briefs generated, drafts and uploads created. On a slow worker queue, or when
      the scheduled retry runs later, what was made after the person turned AI back on stays.
      A translation of an older message made after AI was turned back on cannot be told apart and
@@ -155,9 +162,9 @@ proof: it cannot see whether the right person is asked. `AiConsentTest` covers b
      answers 200 with AI off, because the switch is already saved; the marker makes the scheduled
      retry finish the deletion. A dispatch that fails on a worker queue (queue down) is handled
      the same way.
-   - **Embeddings (4-03): the hook.** 4-03 adds a class implementing
-     `App\Services\Ai\Consent\AiDerivedDataPurger` (`purge(userId, before)`) to
-     `gocha.ai.consent.purgers`. Nothing else changes.
+   - **Embeddings (4-03).** `RetrievalEmbeddingPurger` is in the list
+     (`docs/design/ai-retrieval.md` section 5). Before it runs the person's content is already
+     not found: the search asks `canProcessMessage` for every result at query time.
    - Transcripts are deleted on every withdrawal, not only "on request" as the plan allows. This
      is the behaviour 2-08 shipped with and it is the stricter one.
    - Not deleted: `ai_usage_ledger` and `ai_budget_counters` (ids and money, no content).

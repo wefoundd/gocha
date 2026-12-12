@@ -481,14 +481,20 @@ return [
             ],
         ],
         // Feature class => handler. Each handler calls OpenAI only through AiGate::run.
-        'consumers' => [
+        // The retrieval indexer (4-03) is only listed while GOCHA_AI_RETRIEVAL_ENABLED is
+        // on, so with it off the pipeline queues and runs exactly what it did before.
+        'consumers' => array_filter([
             'catch_up' => \App\Services\Ai\Pipeline\Consumers\CatchUpConsumer::class,
-        ],
+            'retrieval_index' => env('GOCHA_AI_RETRIEVAL_ENABLED', false)
+                ? \App\Services\Ai\Pipeline\Consumers\RetrievalIndexConsumer::class
+                : null,
+        ]),
         // Conversation types each consumer handles (all when missing). A message in a
         // conversation no consumer handles queues nothing. Catch Up leaves out the
         // broadcast list itself: only its owner sees it, and the copies land in direct chats.
         'consumer_types' => [
             'catch_up' => ['dm', 'group'],
+            'retrieval_index' => ['dm', 'group'],
         ],
         // Model per tier. The cheap tier is the default for every feature.
         'tiers' => [
@@ -501,6 +507,8 @@ return [
         // values. A model missing here is charged at default_price (set high on purpose).
         'prices' => [
             'gpt-4o-mini' => [150, 600],
+            // Embeddings (4-03): input only. START VALUE, check the price page.
+            'text-embedding-3-small' => [20, 0],
         ],
         'default_price' => [5_000, 15_000],
         // Circuit breaker around every OpenAI call while the pipeline is on.
@@ -528,6 +536,66 @@ return [
         // gocha:ai-reservations-expire closes ledger rows still `reserved` after this
         // many minutes (their worker died between reserve and settle).
         'stale_reservation_minutes' => 15,
+    ],
+
+    // Retrieval (4-03, docs/design/ai-retrieval.md): an index of consented chat
+    // content and the "find it" search over it. Built off. It also needs the
+    // pipeline flag (every embedding call goes through AiGate) and, for anyone
+    // to be indexed, consent version 2.
+    'ai_retrieval' => [
+        'enabled' => (bool) env('GOCHA_AI_RETRIEVAL_ENABLED', false),
+        // 'blob' works on every database (MariaDB 10.11, SQLite): exact cosine in PHP
+        // over a bounded candidate set. 'mariadb_vector' needs MariaDB 11.7+ (same table,
+        // the database computes the distance); on an older server it falls back to blob.
+        // Check with `php artisan gocha:ai-retrieval check`.
+        'store' => env('GOCHA_AI_RETRIEVAL_STORE', 'blob'),
+        // START VALUES. The model's price is in gocha.ai_pipeline.prices. Changing the
+        // model or the dimensions makes the old rows unusable until they are indexed again.
+        'embedding_model' => env('GOCHA_AI_EMBEDDING_MODEL', 'text-embedding-3-small'),
+        'dimensions' => (int) env('GOCHA_AI_EMBEDDING_DIMENSIONS', 512),
+        'chunk' => [
+            // Characters per chunk and shared between neighbours.
+            'max_chars' => 800,
+            'overlap_chars' => 100,
+            // Shorter texts ("ok", "thanks") are left to keyword search.
+            'min_chars' => 12,
+            // A longer source is cut off here (a pasted document).
+            'max_source_chars' => 20_000,
+        ],
+        'index' => [
+            // Chunks per embeddings call, and messages looked at per job: a window
+            // of this many sequence numbers of the conversation.
+            'batch_chunks' => 64,
+            'scan_messages' => 200,
+            // A window with nothing to embed (emoji, calls, senders who did not agree)
+            // costs no call: the job moves on through up to this many of them.
+            'max_empty_windows' => 10,
+            // Older messages are not indexed.
+            'history_days' => 365,
+            // OWNER DECISION (interim, until the lawyer rules): false = a message is
+            // indexed only when it was sent after its sender agreed to the wording
+            // retrieval needs (consent version 2); nothing older is backfilled. Set
+            // true only if the lawyer approves a backfill and the version 2 wording
+            // says so. docs/design/ai-retrieval.md section 5.
+            'index_before_consent' => (bool) env('GOCHA_AI_RETRIEVAL_INDEX_BEFORE_CONSENT', false),
+            // A message put aside (its sender's daily budget was spent, a call failed) is tried again after this.
+            'retry_minutes' => 30,
+            'max_attempts' => 5,
+        ],
+        'search' => [
+            // The blob store scores at most this many of the newest chunks of the asker's conversations.
+            'candidate_limit' => 2000,
+            // Keyword matches read per page (newest first) and at most this many pages
+            // when consent or the hit checks leave too few results.
+            'keyword_limit' => 200,
+            'keyword_pages' => 3,
+            // A vector hit below this cosine similarity is not a match.
+            'min_similarity' => 0.25,
+            'default_limit' => 10,
+            'max_limit' => 25,
+            'snippet_chars' => 200,
+            'max_query_chars' => 300,
+        ],
     ],
 
     'alerts' => [
@@ -571,6 +639,8 @@ return [
                 App\Services\Ai\Consent\Purgers\TranscriptPurger::class,
                 App\Services\Ai\Consent\Purgers\MessageTranslationPurger::class,
                 App\Services\Ai\Consent\Purgers\BusinessDraftPurger::class,
+                // 4-03: embeddings made from the person's messages, file names and transcripts.
+                App\Services\Ai\Consent\Purgers\RetrievalEmbeddingPurger::class,
             ],
         ],
         'forbidden_characters' => ['—', '–'],

@@ -48,6 +48,11 @@ class MeteredOpenAiClient
             throw new OpenAiNotSentException('OpenAI base URL is not allowlisted.');
         }
 
+        // An embeddings reservation was priced for the embedding model, not for a chat.
+        if ($reservation->tier === AiModelTiers::EMBEDDING) {
+            throw new OpenAiNotSentException('An embeddings reservation cannot pay for a chat call.');
+        }
+
         // The estimate was taken for a prompt of this size; a bigger one could cost more than was reserved.
         if (AiGate::promptBytes($messages) > $reservation->maxPromptBytes) {
             throw new OpenAiNotSentException('The prompt is larger than its budget reservation.');
@@ -105,6 +110,115 @@ class MeteredOpenAiClient
         );
         if (! is_array($decoded)) {
             throw new OpenAiUnusableAnswerException('OpenAI returned non-JSON content.', $result);
+        }
+
+        return $result;
+    }
+
+    /**
+     * One embeddings call for a pipeline feature (4-03, docs/design/ai-retrieval.md).
+     * Like chatJsonFor it needs the reservation only AiGate hands out
+     * (AiGate::runEmbedding), so consent, the breaker and the money budgets were
+     * checked and the call is in the ledger. One HTTP attempt.
+     *
+     * The answer's `json` is `['vectors' => list<list<float>>]`, one vector per
+     * input in the same order. Logs carry the correlation id, step, model and
+     * the number of inputs only: never the texts or the vectors.
+     *
+     * @param  list<string>  $inputs
+     */
+    public function embeddingsFor(AiReservation $reservation, array $inputs, string $step, ?int $dimensions = null): OpenAiCallResult
+    {
+        if (Cache::get('openai:circuit')) {
+            throw new OpenAiCircuitOpenException('OpenAI circuit breaker is open.');
+        }
+
+        $apiKey = config('gocha.openai.api_key');
+        if (! is_string($apiKey) || $apiKey === '') {
+            throw new OpenAiNotSentException('OPENAI_API_KEY is not configured.');
+        }
+
+        $url = rtrim((string) config('gocha.openai.base_url', 'https://api.openai.com/v1'), '/').'/embeddings';
+        if (! str_starts_with($url, 'https://api.openai.com/')) {
+            throw new OpenAiNotSentException('OpenAI base URL is not allowlisted.');
+        }
+
+        // A chat reservation was priced for a chat model and would send that model here.
+        if ($reservation->tier !== AiModelTiers::EMBEDDING) {
+            throw new OpenAiNotSentException('An embeddings call needs an embeddings reservation.');
+        }
+
+        $inputs = array_values($inputs);
+        foreach ($inputs as $input) {
+            if (! is_string($input) || trim($input) === '') {
+                throw new OpenAiNotSentException('An embeddings input is empty.');
+            }
+        }
+        if ($inputs === [] || AiGate::inputBytes($inputs) > $reservation->maxPromptBytes) {
+            throw new OpenAiNotSentException('The embeddings input is larger than its budget reservation.');
+        }
+
+        $body = ['model' => $reservation->model, 'input' => $inputs, 'encoding_format' => 'float'];
+        if ($dimensions !== null && $dimensions > 0) {
+            $body['dimensions'] = $dimensions;
+        }
+
+        $started = microtime(true);
+        $response = $this->postWithRetry(
+            fn () => Http::timeout((int) config('gocha.openai.timeout', 20))
+                ->connectTimeout((int) config('gocha.openai.connect_timeout', 5))
+                ->withToken($apiKey)
+                ->acceptJson()
+                ->post($url, $body),
+            $reservation->correlationId,
+            $step,
+            1,
+            (int) config('gocha.ai_pipeline.breaker.slow_ms', 12_000),
+        );
+        $latencyMs = (int) round((microtime(true) - $started) * 1000);
+
+        $payload = $response->json();
+        $vectors = [];
+        $usable = is_array($payload) && is_array($payload['data'] ?? null) && count($payload['data']) === count($inputs);
+        if ($usable) {
+            foreach ($payload['data'] as $position => $row) {
+                $vector = is_array($row) ? ($row['embedding'] ?? null) : null;
+                $index = is_array($row) && is_int($row['index'] ?? null) ? $row['index'] : $position;
+                if (! is_array($vector) || $vector === [] || ($dimensions !== null && $dimensions > 0 && count($vector) !== $dimensions)
+                    || $index < 0 || $index >= count($inputs) || isset($vectors[$index])) {
+                    $usable = false;
+                    break;
+                }
+                foreach ($vector as $value) {
+                    if (! is_int($value) && ! is_float($value)) {
+                        $usable = false;
+                        break 2;
+                    }
+                }
+                $vectors[$index] = array_map('floatval', array_values($vector));
+            }
+            ksort($vectors);
+        }
+
+        Log::info('gocha.openai.call', [
+            'correlation_id' => $reservation->correlationId,
+            'step' => $step,
+            'model' => $reservation->model,
+            'tier' => $reservation->tier,
+            'inputs' => count($inputs),
+        ]);
+
+        // Tokens are read before the answer is judged: a useless answer is still billed.
+        $tokens = (int) (data_get($payload, 'usage.prompt_tokens') ?? data_get($payload, 'usage.total_tokens', 0));
+        $result = new OpenAiCallResult(
+            ['vectors' => $usable ? array_values($vectors) : []],
+            $reservation->model,
+            $tokens,
+            0,
+            $latencyMs,
+        );
+        if (! $usable) {
+            throw new OpenAiUnusableAnswerException('OpenAI returned unusable embeddings.', $result);
         }
 
         return $result;

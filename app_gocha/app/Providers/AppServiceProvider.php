@@ -35,6 +35,9 @@ class AppServiceProvider extends ServiceProvider
         // Website reader (3-04): the real DNS lookup; tests bind a fake.
         $this->app->bind(HostResolver::class, DnsHostResolver::class);
 
+        // Retrieval (4-03): where embeddings are kept, from gocha.ai_retrieval.store.
+        $this->app->bind(\App\Services\Ai\Retrieval\VectorStore::class, fn () => \App\Services\Ai\Retrieval\VectorStoreFactory::make());
+
         // Stripe (3-14): every Stripe call goes through this; tests bind a fake.
         // Built only when first used, so a server without keys still boots.
         $this->app->singleton(StripeGateway::class, function () {

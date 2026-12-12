@@ -40,6 +40,11 @@ class AiConsentArchitectureTest extends TestCase
         'Services/Chat/VoiceTranscriptionService.php' => ['canProcessContentOf', 'stillAllows', 'canShowOutputTo'],
         // The listing owner is sender and viewer.
         'Services/Business/Extraction/BusinessDraftService.php' => ['canTrigger'],
+        // 4-03 index: each message by its sender, only what was sent after they agreed (unless the owner
+        // allowed a backfill); the sender and their agreement time again (row locked) before storing.
+        'Services/Ai/Retrieval/RetrievalIndexer.php' => ['filterMessages', 'filterMessagesSentSinceAgreement', 'stillAllowsContentOf', 'contentCoveredSince'],
+        // 4-03 search: the asker may trigger; sender consent in SQL and again for every result, at query time.
+        'Services/Ai/Retrieval/RetrievalSearch.php' => ['canTrigger', 'whereSenderAllows', 'canProcessMessage'],
     ];
 
     /** The client itself and files that only name it in a comment. */
