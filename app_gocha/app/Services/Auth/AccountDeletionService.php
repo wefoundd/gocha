@@ -26,9 +26,11 @@ use App\Services\Push\PushTokenRegistry;
 use App\Support\CommunityGroupMembershipStatus;
 use App\Support\MessagePreview;
 use App\Support\OrderStatus;
+use Closure;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
+use LogicException;
 use Throwable;
 
 /**
@@ -40,8 +42,36 @@ use Throwable;
  */
 class AccountDeletionService
 {
+    /** Attempts of the deletion transaction: a deadlock or a lock wait timeout runs it again. */
+    public const ATTEMPTS = 3;
+
+    /**
+     * How long one lock wait of the deletion may take, in seconds (MySQL and
+     * MariaDB; the server default is 50). The worst case is then about
+     * ATTEMPTS x this, 30 s, under nginx's 60 s default fastcgi_read_timeout
+     * (deploy/nginx has no override), so the app gets an answer and not a 504.
+     */
+    public const LOCK_WAIT_SECONDS = 10;
+
+    /**
+     * Transactions open around every call that are not a caller's: 0 in the
+     * app. A test wrapped in a transaction of its own (RefreshDatabase on
+     * MySQL) sets that level (tests/TestCase); Laravel cannot retry there,
+     * and those tests run one request at a time.
+     */
+    public static int $ambientTransactionLevel = 0;
+
     public function delete(User $user): void
     {
+        // Laravel retries only an outermost transaction: inside another one a
+        // deadlock would fail the deletion at once, and the store rules say
+        // it must not fail. The snapshot rule below needs it too.
+        throw_if(
+            DB::transactionLevel() > self::$ambientTransactionLevel,
+            LogicException::class,
+            'Account deletion must not run inside another database transaction: it could not retry a deadlock.',
+        );
+
         $files = $this->collectFiles($user);
 
         // Read before the transaction on purpose: inside it, the first plain
@@ -73,9 +103,10 @@ class AccountDeletionService
         //   deleted after the transaction returns.
         // - The user is deleted with a query, not $user->delete(): that marks
         //   the model as gone, and on a second attempt would skip the delete.
-        // Laravel retries only an outermost transaction; nothing calls this
-        // inside another one.
-        DB::transaction(function () use ($user, $conversationIds, $businessChatIds) {
+        // Laravel retries only an outermost transaction; the guard at the top
+        // refuses to run inside another one. Each lock wait is capped at
+        // LOCK_WAIT_SECONDS for all the attempts (withShortLockWaits).
+        $this->withShortLockWaits(fn () => DB::transaction(function () use ($user, $conversationIds, $businessChatIds) {
             // Lock order (docs/design/orders.md section 5): the conversations
             // first, as a message send does, then the user. A sender in one of
             // these chats, or an order placed in a business chat, waits for
@@ -118,12 +149,43 @@ class AccountDeletionService
 
             // The user's messages are gone (cascade); fix list previews that showed them.
             $this->refreshLastMessages($conversationIds);
-        }, 3);
+        }, self::ATTEMPTS));
         $user->exists = false;
 
         $this->deleteFiles($user, $files);
 
         Log::info('gocha.account.deleted', ['user_id' => $user->id]);
+    }
+
+    /**
+     * Run the deletion's transaction with this connection's lock wait
+     * timeout at LOCK_WAIT_SECONDS, and put the previous value back
+     * afterwards, also when it throws (the connection is reused: a queue
+     * worker, or Octane). Set around the transaction rather than in each
+     * attempt: SET SESSION is not undone by a rollback, and one set covers
+     * every attempt. Reading the variable reads no table, so it fixes no
+     * snapshot. SQLite has no such setting and no row locks.
+     */
+    private function withShortLockWaits(Closure $work): void
+    {
+        if (! in_array(DB::connection()->getDriverName(), ['mysql', 'mariadb'], true)) {
+            $work();
+
+            return;
+        }
+
+        $previous = (int) DB::selectOne('select @@session.innodb_lock_wait_timeout as seconds')->seconds;
+        DB::statement('set session innodb_lock_wait_timeout = '.self::LOCK_WAIT_SECONDS);
+        try {
+            $work();
+        } finally {
+            try {
+                DB::statement('set session innodb_lock_wait_timeout = '.$previous);
+            } catch (Throwable $e) {
+                // A broken connection must not hide why the deletion failed.
+                report($e);
+            }
+        }
     }
 
     /**

@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\BusinessListing;
 use App\Models\CatalogItem;
 use App\Models\User;
+use App\Services\Business\CatalogService;
 use App\Support\BusinessListingStatus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -326,6 +327,20 @@ class CatalogTest extends TestCase
         $this->actingAs($owner)->getJson($base)->assertOk()->assertJsonCount(0, 'items');
         $this->actingAs($owner)->putJson("{$base}/{$id}", ['priceMinor' => 5])->assertNotFound();
         $this->actingAs($owner)->deleteJson("{$base}/{$id}")->assertNotFound();
+    }
+
+    public function test_deleting_an_item_whose_business_is_already_gone_does_not_fail(): void
+    {
+        $owner = User::factory()->create();
+        $listing = $this->listing($owner);
+        $item = CatalogItem::query()->findOrFail($this->createItem($owner, $listing));
+
+        // The business went (its owner deleted it) after the item was loaded.
+        BusinessListing::query()->whereKey($listing->id)->delete();
+
+        app(CatalogService::class)->delete($item);
+
+        $this->assertNull(BusinessListing::query()->find($listing->id));
     }
 
     public function test_reorder_needs_every_live_item_exactly_once(): void

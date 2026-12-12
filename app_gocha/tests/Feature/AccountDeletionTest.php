@@ -6,8 +6,11 @@ use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\StatusItem;
 use App\Models\User;
+use App\Services\Auth\AccountDeletionService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use LogicException;
 use Tests\TestCase;
 
 class AccountDeletionTest extends TestCase
@@ -67,5 +70,23 @@ class AccountDeletionTest extends TestCase
     {
         $this->postJson('/api/account/delete', ['confirm' => 'DELETE'])
             ->assertUnauthorized();
+    }
+
+    /**
+     * Laravel retries only an outermost transaction. Inside a caller's, the
+     * deletion could not retry a deadlock, so it refuses to start.
+     */
+    public function test_account_deletion_refuses_to_run_inside_another_transaction(): void
+    {
+        $user = User::factory()->create();
+
+        try {
+            DB::transaction(fn () => app(AccountDeletionService::class)->delete($user));
+            $this->fail('The deletion ran inside a transaction.');
+        } catch (LogicException $e) {
+            $this->assertStringContainsString('inside another database transaction', $e->getMessage());
+        }
+
+        $this->assertNotNull(User::query()->find($user->id));
     }
 }

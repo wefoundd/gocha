@@ -211,11 +211,13 @@ class CatalogService
      * InnoDB then takes a shared lock on the business row, after the item.
      * An account or business deletion holds the business and locks the item
      * when an order gives its stock back (docs/design/orders.md section 5).
+     * Locked by the item's business id, not through `$item->business`: a
+     * business deleted meanwhile is then no row to lock, not a TypeError.
      */
     public function delete(CatalogItem $item): void
     {
         DB::transaction(function () use ($item) {
-            $this->lockBusiness($item->business);
+            BusinessListing::query()->whereKey($item->business_listing_id)->lockForUpdate()->first(['id']);
             $item->delete();
         });
     }
