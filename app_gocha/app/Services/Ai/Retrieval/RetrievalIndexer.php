@@ -12,6 +12,7 @@ use App\Services\Ai\Pipeline\AiPipelineRun;
 use App\Services\Ai\Pipeline\AiRefusedException;
 use App\Services\Ai\Pipeline\AiReservation;
 use Exception;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -22,8 +23,9 @@ use Illuminate\Support\Facades\Log;
  * inside a pipeline job, never inside a request.
  *
  * What is indexed: the text, file name and voice transcript of messages whose
- * **sender** agreed to `retrieval_index` (consent version 2), that are not
- * deleted for everyone. Per chunk it stores an embedding and where it came
+ * **sender** agreed to `retrieval_index` (consent version 2), sent **after** they
+ * agreed (unless `index_before_consent` is on), that are not deleted for
+ * everyone. Per chunk it stores an embedding and where it came
  * from; no text, and no list of who may read it. Every embeddings call goes
  * through AiGate::runEmbedding and is paid from the sender's daily budget.
  *
@@ -60,11 +62,32 @@ class RetrievalIndexer
         return true;
     }
 
+    /**
+     * Index messages sent before their sender agreed to the wording the index
+     * needs? Off by default (owner decision until the lawyer rules,
+     * docs/design/ai-retrieval.md section 5).
+     */
+    public static function indexBeforeConsent(): bool
+    {
+        return (bool) config('gocha.ai_retrieval.index.index_before_consent', false);
+    }
+
     /** The message was deleted for everyone: its chunks go at once. */
     public function forget(int $messageId): void
     {
-        $this->store->deleteForMessage($messageId);
-        DB::table('ai_retrieval_dirty')->where('message_id', $messageId)->delete();
+        $this->forgetMany([$messageId]);
+    }
+
+    /** @param  list<int>  $messageIds */
+    private function forgetMany(array $messageIds): void
+    {
+        if ($messageIds === []) {
+            return;
+        }
+        $this->store->deleteForMessages($messageIds);
+        foreach (array_chunk($messageIds, 500) as $ids) {
+            DB::table('ai_retrieval_dirty')->whereIn('message_id', $ids)->delete();
+        }
     }
 
     public function indexConversation(AiPipelineRun $run): void
@@ -75,6 +98,10 @@ class RetrievalIndexer
 
         $conversationId = (int) $run->conversation->id;
         $settings = (array) config('gocha.ai_retrieval.index');
+
+        // Senders refused for themselves (their daily budget) in this job: the rest
+        // of their messages waits for the time set for them, not for a follow-up.
+        $refused = [];
 
         // 1. Messages put aside earlier.
         $dirtyIds = DB::table('ai_retrieval_dirty')
@@ -89,34 +116,66 @@ class RetrievalIndexer
             $messages = Message::query()->with(['sender', 'transcript'])->whereIn('id', $dirtyIds)->orderBy('id')->get();
             // Rows whose message is gone.
             DB::table('ai_retrieval_dirty')->whereIn('message_id', $dirtyIds)->whereNotIn('message_id', $messages->modelKeys())->delete();
-            $this->indexMessages($run, $messages);
+            $this->indexMessages($run, $messages, $refused);
         }
 
-        // 2. Messages after the cursor, oldest first.
-        $cursor = (int) (DB::table('ai_retrieval_cursors')->where('conversation_id', $conversationId)->value('last_message_id') ?? 0);
+        // 2. Messages after the cursor, a window of `scan_messages` sequence numbers at
+        // a time, walked through the (conversation_id, sequence) index. Each window
+        // reads at most that many rows, however old the conversation is.
         $scan = max(1, (int) ($settings['scan_messages'] ?? 200));
-        $messages = Message::query()
-            ->with(['sender', 'transcript'])
-            ->where('conversation_id', $conversationId)
-            ->where('id', '>', $cursor)
-            ->whereIn('type', RetrievalSources::indexableTypes())
-            ->where('created_at', '>=', now()->subDays(max(1, (int) ($settings['history_days'] ?? 365))))
-            ->orderBy('id')
-            ->limit($scan)
-            ->get();
-        if ($messages->isEmpty()) {
+        $maxWindows = max(1, (int) ($settings['max_empty_windows'] ?? 10));
+        $cutoff = now()->subDays(max(1, (int) ($settings['history_days'] ?? 365)));
+        $last = (int) (Message::query()->where('conversation_id', $conversationId)->max('sequence') ?? 0);
+        $cursor = (int) (DB::table('ai_retrieval_cursors')->where('conversation_id', $conversationId)->value('last_sequence') ?? 0);
+        if ($cursor >= $last) {
             return;
         }
 
-        // Whatever could not be embedded now is on the dirty list afterwards, so the
-        // cursor moves on. (A refusal that stops everyone throws before this line.)
-        $this->indexMessages($run, $messages);
-        $this->moveCursor($conversationId, (int) $messages->last()->id);
+        // Nothing older than `history_days`: start at the first message inside it
+        // (one row through the (conversation_id, created_at) index).
+        $first = Message::query()
+            ->where('conversation_id', $conversationId)
+            ->where('created_at', '>=', $cutoff)
+            ->whereNotNull('sequence')
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->value('sequence');
+        if ($first === null) {
+            $this->moveCursor($conversationId, $last);
 
-        if ($messages->count() === $scan) {
-            // More history is waiting. Getting through a full window is progress (the
-            // cursor moved, so this cannot repeat), and a follow-up job carries on.
-            $run->madeProgress();
+            return;
+        }
+        $cursor = max($cursor, (int) $first - 1);
+
+        for ($window = 0; $window < $maxWindows && $cursor < $last; $window++) {
+            $end = min($last, $cursor + $scan);
+            $messages = Message::query()
+                ->with(['sender', 'transcript'])
+                ->where('conversation_id', $conversationId)
+                ->where('sequence', '>', $cursor)
+                ->where('sequence', '<=', $end)
+                ->whereIn('type', RetrievalSources::indexableTypes())
+                ->where('created_at', '>=', $cutoff)
+                ->orderBy('sequence')
+                ->get();
+
+            // Whatever could not be embedded now is on the dirty list afterwards, so the
+            // cursor moves on. (A refusal that stops everyone throws before the move.)
+            $hadWork = $messages->isNotEmpty() && $this->indexMessages($run, $messages, $refused);
+            $this->moveCursor($conversationId, $end);
+            $cursor = $end;
+
+            if ($hadWork) {
+                // One window with real work per job; the rest is for a follow-up job,
+                // which is queued only when this one stored something (madeProgress).
+                break;
+            }
+            // Nothing to embed in it (emoji, calls, senders who did not agree): no
+            // call was made, so the next window is looked at in this job. Such a
+            // window is not progress and never queues a follow-up on its own.
+        }
+
+        if ($cursor < $last) {
             $run->leaveRest();
         }
     }
@@ -127,33 +186,32 @@ class RetrievalIndexer
      * sender's daily budget was spent, a call failed).
      *
      * @param  Collection<int, Message>  $messages  in id order, sender and transcript loaded
+     * @param  array<int, string>  $skipSenders  sender id => reason, for senders refused for
+     *                                           themselves earlier in this job; filled here
+     * @return bool whether any of them needed an embedding (work was found,
+     *              whether or not it could be done now)
      *
      * @throws AiRefusedException when the refusal stops everyone (a global or feature
      *                            budget, the breaker, the kill switch); the dirty list
      *                            and the cursor are then as they were
      */
-    private function indexMessages(AiPipelineRun $run, Collection $messages): void
+    private function indexMessages(AiPipelineRun $run, Collection $messages, array &$skipSenders): bool
     {
         $conversationId = (int) $run->conversation->id;
         $chunkSettings = (array) config('gocha.ai_retrieval.chunk');
         $model = (string) config('gocha.ai_retrieval.embedding_model', 'text-embedding-3-small');
         $dimensions = max(1, (int) config('gocha.ai_retrieval.dimensions', 512));
 
-        // Deleted for everyone: nothing of it stays in the index.
-        foreach ($messages->filter(fn (Message $message) => $message->deleted_at !== null) as $message) {
-            $this->forget((int) $message->id);
-        }
         $live = $messages->filter(fn (Message $message) => $message->deleted_at === null)->values();
 
-        // Only content whose sender agreed to this feature. Chunks of someone who
-        // has not (or no longer) are removed here too, whatever the purge did.
-        $allowed = $this->consent->filterMessages($live, AiFeature::RETRIEVAL_INDEX);
-        $allowedIds = array_flip($allowed->modelKeys());
-        foreach ($live as $message) {
-            if (! isset($allowedIds[$message->id])) {
-                $this->forget((int) $message->id);
-            }
-        }
+        // Only content whose sender agreed to this feature, and (unless the owner
+        // allowed a backfill) only what they sent after agreeing. Deleted messages,
+        // and chunks of someone who has not or no longer agreed, are removed here
+        // too, whatever the purge did.
+        $allowed = self::indexBeforeConsent()
+            ? $this->consent->filterMessages($live, AiFeature::RETRIEVAL_INDEX)
+            : $this->consent->filterMessagesSentSinceAgreement($live, AiFeature::RETRIEVAL_INDEX);
+        $this->forgetMany(array_values(array_diff($messages->modelKeys(), $allowed->modelKeys())));
 
         // What needs an embedding: per message and source, unless the stored hash still matches.
         $stored = DB::table('ai_retrieval_chunks')
@@ -210,21 +268,28 @@ class RetrievalIndexer
         }
 
         $retryAt = now()->addMinutes(max(1, (int) config('gocha.ai_retrieval.index.retry_minutes', 30)));
-        $skipSenders = [];
         foreach ($queue as $position => $batch) {
             $sender = $batch[0]['message']->sender;
             if (isset($skipSenders[(int) $sender->id])) {
+                // Refused earlier in this job: the same answer, without asking again.
+                $this->setAsideRefused($batch, $conversationId, $skipSenders[(int) $sender->id]);
+
                 continue;
             }
 
             if (! $run->canCall()) {
-                // The rest waits on the dirty list for the follow-up job.
+                // The rest waits on the dirty list for the follow-up job. A sender
+                // refused earlier in this job keeps what their refusal set (their
+                // daily budget: the next UTC day), never "as soon as possible".
                 $run->leaveRest();
                 foreach (array_slice($queue, $position) as $left) {
-                    $this->putAsideAll($left, $conversationId, null, false);
+                    $reason = $skipSenders[(int) $left[0]['message']->sender_user_id] ?? null;
+                    $reason === null
+                        ? $this->putAsideAll($left, $conversationId, null, false)
+                        : $this->setAsideRefused($left, $conversationId, $reason);
                 }
 
-                return;
+                return true;
             }
 
             try {
@@ -233,19 +298,10 @@ class RetrievalIndexer
                 if ($e->stopsEveryone()) {
                     throw $e;
                 }
-                // About this person only. Their daily budget: try again tomorrow (UTC).
-                // Their consent, withdrawn a moment ago: nothing to keep.
-                $skipSenders[(int) $sender->id] = true;
-                foreach (array_slice($queue, $position) as $left) {
-                    if ((int) $left[0]['message']->sender_user_id !== (int) $sender->id) {
-                        continue;
-                    }
-                    if ($e->reason === AiRefusedException::CONSENT) {
-                        DB::table('ai_retrieval_dirty')->whereIn('message_id', $this->messageIds($left))->delete();
-                    } else {
-                        $this->putAsideAll($left, $conversationId, now()->utc()->addDay()->startOfDay(), false);
-                    }
-                }
+                // About this person only, for the rest of this job (their later
+                // batches are handled by the check at the top of the loop).
+                $skipSenders[(int) $sender->id] = $e->reason;
+                $this->setAsideRefused($batch, $conversationId, $e->reason);
 
                 continue;
             } catch (Exception $e) {
@@ -260,10 +316,13 @@ class RetrievalIndexer
                 ]);
                 $this->putAsideAll($batch, $conversationId, $retryAt, true);
                 foreach (array_slice($queue, $position + 1) as $left) {
-                    $this->putAsideAll($left, $conversationId, $retryAt, false);
+                    $reason = $skipSenders[(int) $left[0]['message']->sender_user_id] ?? null;
+                    $reason === null
+                        ? $this->putAsideAll($left, $conversationId, $retryAt, false)
+                        : $this->setAsideRefused($left, $conversationId, $reason);
                 }
 
-                return;
+                return true;
             }
 
             $run->countCall();
@@ -272,6 +331,8 @@ class RetrievalIndexer
                 $run->madeProgress();
             }
         }
+
+        return $queue !== [];
     }
 
     /**
@@ -317,6 +378,14 @@ class RetrievalIndexer
             if (! $this->consent->stillAllowsContentOf([(int) $sender->id], AiFeature::RETRIEVAL_INDEX, true)) {
                 return false;
             }
+            // They may have withdrawn and agreed again during the call: the agreement
+            // time is read again (the row is locked now) for the "sent after agreeing" rule.
+            $since = self::indexBeforeConsent()
+                ? null
+                : $this->consent->contentCoveredSince(User::query()->whereKey($sender->id)->lockForUpdate()->first(), AiFeature::RETRIEVAL_INDEX);
+            if (! self::indexBeforeConsent() && $since === null) {
+                return false;
+            }
 
             $ids = array_values(array_unique(array_map(fn (array $item) => (int) $item['message']->id, $batch)));
             $alive = array_flip(Message::query()->whereIn('id', $ids)->whereNull('deleted_at')->lockForUpdate()->pluck('id')->all());
@@ -337,7 +406,10 @@ class RetrievalIndexer
                 if (! isset($alive[$message->id])) {
                     continue;
                 }
-                $this->store->replace($conversationId, (int) $message->id, (int) $sender->id, $item['source'], $item['hash'], $model, $message->created_at, $chunks);
+                if ($since !== null && ($message->created_at === null || $message->created_at->lessThan($since))) {
+                    continue;
+                }
+                $this->store->replace($conversationId, (int) $message->id, (int) $sender->id, (string) $message->type, $item['source'], $item['hash'], $model, $message->created_at, $chunks);
                 $storedAny = true;
             }
 
@@ -375,6 +447,23 @@ class RetrievalIndexer
     }
 
     /**
+     * A batch of a sender the gate refused for themselves. Their daily budget:
+     * try again on the next UTC day. Their consent (withdrawn a moment ago):
+     * nothing to keep, so off the dirty list.
+     *
+     * @param  list<array{message: Message}>  $batch
+     */
+    private function setAsideRefused(array $batch, int $conversationId, string $reason): void
+    {
+        if ($reason === AiRefusedException::CONSENT) {
+            DB::table('ai_retrieval_dirty')->whereIn('message_id', $this->messageIds($batch))->delete();
+
+            return;
+        }
+        $this->putAsideAll($batch, $conversationId, now()->utc()->addDay()->startOfDay(), false);
+    }
+
+    /**
      * @param  list<array{message: Message}>  $batch
      * @return list<int>
      */
@@ -406,6 +495,15 @@ class RetrievalIndexer
             return;
         }
 
+        // "Try again soon" never brings forward a later time already set (a
+        // sender's daily budget: their next UTC day). markDirty() clears the row
+        // first, so a changed message still starts afresh.
+        if ($existing && $existing->not_before !== null && ! $failed
+            && ($notBefore === null || Carbon::parse($existing->not_before)->greaterThan($notBefore))
+            && Carbon::parse($existing->not_before)->isFuture()) {
+            $notBefore = Carbon::parse($existing->not_before);
+        }
+
         $values = ['conversation_id' => $conversationId, 'attempts' => $attempts, 'not_before' => $notBefore, 'updated_at' => now()];
         if ($existing) {
             DB::table('ai_retrieval_dirty')->where('message_id', $messageId)->update($values);
@@ -414,11 +512,11 @@ class RetrievalIndexer
         }
     }
 
-    private function moveCursor(int $conversationId, int $messageId): void
+    private function moveCursor(int $conversationId, int $sequence): void
     {
         DB::table('ai_retrieval_cursors')->updateOrInsert(
             ['conversation_id' => $conversationId],
-            ['last_message_id' => $messageId, 'updated_at' => now(), 'created_at' => now()],
+            ['last_sequence' => $sequence, 'updated_at' => now(), 'created_at' => now()],
         );
     }
 }

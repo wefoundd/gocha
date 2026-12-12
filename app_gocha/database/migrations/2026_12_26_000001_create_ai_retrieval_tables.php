@@ -28,6 +28,8 @@ return new class extends Migration
             $table->unsignedBigInteger('sender_id');
             // body | file_name | transcript
             $table->string('source', 20);
+            // Copied from the message (a message's type never changes): the search's type filter.
+            $table->string('message_type', 20);
             $table->unsignedSmallInteger('chunk_index')->default(0);
             // The chunk's place in the source text, in characters.
             $table->unsignedInteger('char_start')->default(0);
@@ -42,15 +44,22 @@ return new class extends Migration
             $table->timestamp('message_created_at')->nullable();
             $table->timestamps();
 
-            $table->index(['conversation_id', 'message_created_at']);
+            // The blob store's candidate query reads only this index: every column it
+            // filters on and the order it wants (newest first), then loads the
+            // chosen rows' blobs by primary key. Also serves the conversation foreign key.
+            $table->index(
+                ['conversation_id', 'model', 'dimensions', 'message_created_at', 'id', 'sender_id', 'source', 'message_type'],
+                'ai_retrieval_chunks_candidates_index',
+            );
             $table->index(['message_id', 'source']);
             $table->index(['sender_id', 'created_at']);
         });
 
-        // How far each conversation has been indexed.
+        // How far each conversation has been indexed: the last `messages.sequence`
+        // looked at (the (conversation_id, sequence) index walks it).
         Schema::create('ai_retrieval_cursors', function (Blueprint $table) {
             $table->foreignId('conversation_id')->primary()->constrained()->cascadeOnDelete();
-            $table->unsignedBigInteger('last_message_id')->default(0);
+            $table->unsignedBigInteger('last_sequence')->default(0);
             $table->timestamps();
         });
 

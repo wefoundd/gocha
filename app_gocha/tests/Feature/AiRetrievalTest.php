@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Jobs\Ai\PurgeAiDerivedData;
 use App\Models\AiUsageLedger;
+use App\Models\Conversation;
 use App\Models\ConversationParticipant;
 use App\Models\Message;
 use App\Models\MessageHide;
@@ -17,8 +18,11 @@ use App\Services\Ai\Pipeline\AiFeature;
 use App\Services\Ai\Pipeline\AiGate;
 use App\Services\Ai\Pipeline\AiModelTiers;
 use App\Services\Ai\Pipeline\AiPipeline;
+use App\Services\Ai\Pipeline\AiPipelineRun;
 use App\Services\Ai\Pipeline\Consumers\RetrievalIndexConsumer;
+use App\Services\Ai\Retrieval\RetrievalIndexer;
 use App\Services\Ai\Retrieval\RetrievalSearch;
+use App\Services\Ai\Retrieval\RetrievalSources;
 use App\Services\Ai\Retrieval\Stores\BlobVectorStore;
 use App\Services\Ai\Retrieval\Stores\MariaDbVectorStore;
 use App\Services\Ai\Retrieval\TextChunker;
@@ -27,13 +31,17 @@ use App\Services\Ai\Retrieval\VectorQuery;
 use App\Services\Ai\Retrieval\VectorStore;
 use App\Services\Ai\Retrieval\VectorStoreFactory;
 use App\Services\Chat\ChatRealtime;
+use App\Services\Chat\MessageDeletionService;
 use App\Support\MessageType;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Facades\Schema;
+use ReflectionProperty;
 use Tests\Support\InteractsWithAiPipeline;
 use Tests\TestCase;
 
@@ -96,6 +104,8 @@ class AiRetrievalTest extends TestCase
         $this->assertArrayNotHasKey('retrieval_index', $shipped['ai_pipeline']['consumers']);
         $this->assertSame(2, $shipped['ai']['consent']['feature_versions']['retrieval_index']);
         $this->assertContains(RetrievalEmbeddingPurger::class, $shipped['ai']['consent']['purgers']);
+        // Owner's interim decision: nothing sent before a person agreed is indexed.
+        $this->assertFalse($shipped['ai_retrieval']['index']['index_before_consent']);
     }
 
     public function test_with_the_pipeline_off_nothing_is_indexed(): void
@@ -202,6 +212,62 @@ class AiRetrievalTest extends TestCase
 
         Http::fake(function (Request $request) use ($alice) {
             $alice->forceFill(['ai_features_enabled' => false, 'ai_consent_version' => null])->save();
+
+            return $this->embeddingResponse($request);
+        });
+        app(AiPipeline::class)->process($conversationId);
+
+        $this->assertDatabaseCount('ai_retrieval_chunks', 0);
+    }
+
+    public function test_only_messages_sent_after_the_sender_agreed_are_indexed_also_on_reindex(): void
+    {
+        [$alice, $bob, $conversationId] = $this->chat();
+        $this->sendAiText($alice, $conversationId, 'Written before agreeing about the old apartment');
+        $before = Message::query()->where('conversation_id', $conversationId)->latest('id')->firstOrFail();
+        // Sent the day before she agreed to version 2.
+        Message::query()->whereKey($before->id)->toBase()->update(['created_at' => now()->subDay()]);
+        $this->sendAiText($alice, $conversationId, 'Written after agreeing about the new apartment');
+        $after = Message::query()->where('conversation_id', $conversationId)->latest('id')->firstOrFail();
+
+        app(AiPipeline::class)->process($conversationId);
+
+        $indexed = fn () => DB::table('ai_retrieval_chunks')->pluck('message_id')->map(fn ($id) => (int) $id)->all();
+        $this->assertSame([(int) $after->id], $indexed());
+        foreach ($this->embeddingInputs() as $input) {
+            $this->assertStringNotContainsString('old apartment', $input);
+        }
+
+        // A reindex walks the conversation again under the same rule.
+        $this->artisan('gocha:ai-retrieval', ['action' => 'reindex', '--conversation' => $conversationId])->assertSuccessful();
+        app(AiPipeline::class)->process($conversationId);
+        $this->assertSame([(int) $after->id], $indexed());
+        foreach ($this->embeddingInputs() as $input) {
+            $this->assertStringNotContainsString('old apartment', $input);
+        }
+
+        // The owner's switch, for when the lawyer approves a backfill: then the reindex takes it.
+        config(['gocha.ai_retrieval.index.index_before_consent' => true]);
+        $this->artisan('gocha:ai-retrieval', ['action' => 'reindex', '--conversation' => $conversationId])->assertSuccessful();
+        app(AiPipeline::class)->process($conversationId);
+        $this->assertEqualsCanonicalizing([(int) $before->id, (int) $after->id], $indexed());
+        $this->assertContains('Written before agreeing about the old apartment', $this->embeddingInputs());
+
+        // And off again: the next look at the message removes what the backfill made.
+        config(['gocha.ai_retrieval.index.index_before_consent' => false]);
+        $this->artisan('gocha:ai-retrieval', ['action' => 'reindex', '--conversation' => $conversationId])->assertSuccessful();
+        app(AiPipeline::class)->process($conversationId);
+        $this->assertSame([(int) $after->id], $indexed());
+    }
+
+    public function test_a_sender_who_agreed_again_during_the_call_is_not_stored_for_what_came_before(): void
+    {
+        [$alice, , $conversationId] = $this->chat();
+        $this->sendAiText($alice, $conversationId, 'The invoice for the kitchen is attached');
+
+        Http::fake(function (Request $request) use ($alice) {
+            // She turned AI off and on again while the model answered: her agreement is now newer than the message.
+            $alice->forceFill(['ai_consent_version_agreed_at' => now()->addMinute()])->save();
 
             return $this->embeddingResponse($request);
         });
@@ -322,6 +388,42 @@ class AiRetrievalTest extends TestCase
         $this->assertDatabaseCount('ai_retrieval_chunks', 0);
     }
 
+    public function test_prune_walks_the_whole_chunk_table_in_id_ranges(): void
+    {
+        [$alice, , $conversationId] = $this->chat();
+        $this->sendAiText($alice, $conversationId, 'The invoice for the kitchen is attached');
+        $this->sendAiText($alice, $conversationId, 'Thanks, I will pay the invoice on Friday');
+        $this->sendAiText($alice, $conversationId, 'A third message that stays where it is');
+        app(AiPipeline::class)->process($conversationId);
+        [$first, $second, $kept] = Message::query()->where('conversation_id', $conversationId)->orderBy('id')->get()->all();
+        // A chunk far beyond the first id range of the walk.
+        DB::table('ai_retrieval_chunks')->where('message_id', $second->id)->update(['id' => 4321]);
+        Message::query()->whereKey([$first->id, $second->id])->toBase()->update(['deleted_at' => now()]);
+
+        $this->artisan('gocha:ai-retrieval', ['action' => 'prune'])->expectsOutput('ai_retrieval_pruned=2')->assertSuccessful();
+
+        $this->assertSame([(int) $kept->id], DB::table('ai_retrieval_chunks')->pluck('message_id')->map(fn ($id) => (int) $id)->all());
+    }
+
+    public function test_delete_for_everyone_works_with_the_flag_on_before_the_tables_exist(): void
+    {
+        // Dropping tables commits on MySQL/MariaDB and would break the other tests' isolation.
+        if (DB::connection()->getDriverName() !== 'sqlite') {
+            $this->markTestSkipped('Drops tables inside the test transaction: SQLite only.');
+        }
+        [$alice, , $conversationId] = $this->chat();
+        $this->sendAiText($alice, $conversationId, 'The invoice for the kitchen is attached');
+        $message = Message::query()->where('conversation_id', $conversationId)->firstOrFail();
+        // The flag is on, but `php artisan migrate` has not run yet.
+        Schema::drop('ai_retrieval_dirty');
+        Schema::drop('ai_retrieval_chunks');
+        (new ReflectionProperty(MessageDeletionService::class, 'retrievalTablesExist'))->setValue(null, false);
+
+        $this->actingAs($alice)->postJson("/api/conversations/{$conversationId}/messages/{$message->id}/delete", ['scope' => 'everyone'])->assertSuccessful();
+
+        $this->assertNotNull($message->fresh()->deleted_at);
+    }
+
     // ---------------------------------------------------------- withdrawal
 
     public function test_withdrawing_consent_removes_the_persons_embeddings_and_only_theirs(): void
@@ -375,6 +477,26 @@ class AiRetrievalTest extends TestCase
         $this->assertDatabaseCount('ai_retrieval_chunks', 0);
     }
 
+    public function test_the_purge_removes_every_chunk_of_a_person_whose_ai_is_still_off_whatever_the_time(): void
+    {
+        [$alice, $bob, $conversationId] = $this->chat();
+        $this->sendAiText($alice, $conversationId, 'The invoice for the kitchen is attached');
+        $this->sendAiText($bob, $conversationId, 'Thanks, I will pay the invoice on Friday');
+        app(AiPipeline::class)->process($conversationId);
+        $fromAlice = (int) Message::query()->where('sender_user_id', $alice->id)->value('id');
+
+        $this->actingAs($alice)->postJson('/api/profile/ai-consent', ['enabled' => false])->assertOk();
+        // A row stored just after the withdrawal time was taken (the second boundary):
+        // made later than the time the purge job carries.
+        DB::table('ai_retrieval_chunks')->where('sender_id', $alice->id)->update(['created_at' => now()->addSeconds(2)]);
+        DB::table('ai_retrieval_dirty')->insert(['message_id' => $fromAlice, 'conversation_id' => $conversationId, 'attempts' => 0, 'created_at' => now()->addSeconds(2), 'updated_at' => now()->addSeconds(2)]);
+        Queue::pushed(PurgeAiDerivedData::class)->each(fn (PurgeAiDerivedData $job) => $job->handle());
+
+        $this->assertDatabaseMissing('ai_retrieval_chunks', ['sender_id' => $alice->id]);
+        $this->assertDatabaseMissing('ai_retrieval_dirty', ['message_id' => $fromAlice]);
+        $this->assertDatabaseHas('ai_retrieval_chunks', ['sender_id' => $bob->id]);
+    }
+
     // ------------------------------------------------- the gate and budgets
 
     public function test_a_spent_feature_budget_stops_indexing_before_anything_is_sent(): void
@@ -422,6 +544,53 @@ class AiRetrievalTest extends TestCase
         app(AiPipeline::class)->process($conversationId);
         $this->assertSame(2, DB::table('ai_retrieval_chunks')->count());
         $this->assertDatabaseCount('ai_retrieval_dirty', 0);
+    }
+
+    public function test_a_job_out_of_calls_keeps_the_next_day_time_of_a_sender_refused_earlier_in_it(): void
+    {
+        config(['gocha.ai_pipeline.job.max_calls' => 1]);
+        [$alice, $bob, $conversationId] = $this->chat();
+        $this->spendDailyBudget($alice);
+        $this->sendAiText($alice, $conversationId, 'Alice writes about the summer holiday plans');
+        $this->sendAiText($bob, $conversationId, 'Bob answers about the train tickets to Lisbon');
+        $this->sendAiText($alice, $conversationId, 'Alice adds a note about the hotel booking');
+        [$first, $fromBob, $second] = Message::query()->where('conversation_id', $conversationId)->orderBy('id')->get()->all();
+        // The first two wait on the dirty list; the third is new (after the cursor).
+        foreach ([$first, $fromBob] as $message) {
+            DB::table('ai_retrieval_dirty')->insert(['message_id' => $message->id, 'conversation_id' => $conversationId, 'attempts' => 0, 'created_at' => now(), 'updated_at' => now()]);
+        }
+        DB::table('ai_retrieval_cursors')->insert(['conversation_id' => $conversationId, 'last_sequence' => $fromBob->sequence, 'created_at' => now(), 'updated_at' => now()]);
+
+        // Dirty list: Alice is refused (her budget), Bob uses the job's only call.
+        // History: Alice's new message meets a job with no call left.
+        app(AiPipeline::class)->process($conversationId);
+
+        $this->assertSame([(int) $bob->id], DB::table('ai_retrieval_chunks')->pluck('sender_id')->map(fn ($id) => (int) $id)->all());
+        $tomorrow = now()->utc()->addDay()->startOfDay()->format('Y-m-d H:i:s');
+        foreach ([$first, $second] as $message) {
+            $this->assertSame($tomorrow, $this->notBefore((int) $message->id), 'Her messages wait for her next day, not for the follow-up job.');
+        }
+    }
+
+    public function test_try_again_soon_never_brings_a_later_time_forward(): void
+    {
+        config(['gocha.ai_pipeline.job.max_calls' => 1]);
+        [$alice, $bob, $conversationId] = $this->chat();
+        $this->sendAiText($alice, $conversationId, 'Alice writes about the summer holiday plans');
+        $this->sendAiText($bob, $conversationId, 'Bob answers about the train tickets to Lisbon');
+        [$fromAlice, $fromBob] = Message::query()->where('conversation_id', $conversationId)->orderBy('id')->get()->all();
+        // Alice was refused in an earlier job today; Bob's message is due now. The
+        // cursor is back at the start (a reindex), so the walk meets hers again.
+        $tomorrow = now()->utc()->addDay()->startOfDay();
+        DB::table('ai_retrieval_dirty')->insert([
+            ['message_id' => $fromAlice->id, 'conversation_id' => $conversationId, 'attempts' => 0, 'not_before' => $tomorrow, 'created_at' => now(), 'updated_at' => now()],
+            ['message_id' => $fromBob->id, 'conversation_id' => $conversationId, 'attempts' => 0, 'not_before' => null, 'created_at' => now(), 'updated_at' => now()],
+        ]);
+
+        app(AiPipeline::class)->process($conversationId);
+
+        $this->assertSame([(int) $bob->id], DB::table('ai_retrieval_chunks')->pluck('sender_id')->map(fn ($id) => (int) $id)->all());
+        $this->assertSame($tomorrow->format('Y-m-d H:i:s'), $this->notBefore((int) $fromAlice->id));
     }
 
     public function test_an_open_breaker_stops_indexing_and_a_search_falls_back_to_keywords(): void
@@ -651,6 +820,134 @@ class AiRetrievalTest extends TestCase
         $this->assertSame([], TextChunker::chunk("  \n "));
     }
 
+    public function test_keyword_matches_of_senders_without_consent_do_not_use_up_the_limit(): void
+    {
+        config(['gocha.ai_retrieval.search.keyword_limit' => 2, 'gocha.ai_retrieval.search.keyword_pages' => 1]);
+        [$alice, $bob, $conversationId] = $this->chat();
+        $oldWording = User::factory()->aiEnabled()->create();
+        $other = $this->startAiConversation($bob, $oldWording);
+        $this->sendAiText($alice, $conversationId, 'The invoice for the kitchen is attached');
+        foreach ([1, 2, 3] as $i) {
+            $this->sendAiText($oldWording, $other, "Another invoice reminder, number {$i}");
+        }
+        // Keywords only.
+        Cache::put('openai:circuit', 1, 600);
+
+        $found = app(RetrievalSearch::class)->search($bob, 'invoice');
+
+        $this->assertSame(RetrievalSearch::KEYWORD_ONLY, $found['mode']);
+        $this->assertSame(
+            [(string) Message::query()->where('sender_user_id', $alice->id)->value('id')],
+            array_column($found['results'], 'messageId'),
+        );
+    }
+
+    public function test_keyword_matches_dropped_after_sql_are_refilled_from_older_pages(): void
+    {
+        config(['gocha.ai_retrieval.search.keyword_limit' => 1, 'gocha.ai_retrieval.search.keyword_pages' => 3]);
+        [$alice, $bob, $conversationId] = $this->chat();
+        $this->sendAiText($alice, $conversationId, 'The quarterly report is in the abc folder');
+        foreach ([1, 2] as $i) {
+            // The word is only in the storage path: the LIKE matches, the check after it does not.
+            Message::query()->create(['conversation_id' => $conversationId, 'sender_user_id' => $alice->id, 'type' => MessageType::FILE, 'body' => '', 'metadata' => ['fileName' => "scan-{$i}.pdf", 'mediaPath' => "chat/1/abc-{$i}.pdf"]]);
+        }
+        Cache::put('openai:circuit', 1, 600);
+
+        $found = app(RetrievalSearch::class)->search($bob, 'abc');
+
+        $this->assertSame(
+            [(string) Message::query()->where('type', MessageType::TEXT)->value('id')],
+            array_column($found['results'], 'messageId'),
+        );
+        config(['gocha.ai_retrieval.search.keyword_pages' => 1]);
+        $this->assertSame([], app(RetrievalSearch::class)->search($bob, 'abc')['results']);
+    }
+
+    public function test_hidden_vector_hits_do_not_starve_the_result(): void
+    {
+        [$alice, $bob, $conversationId] = $this->chat();
+        foreach (range(1, 6) as $i) {
+            $this->sendAiText($alice, $conversationId, 'The invoice for the kitchen is attached');
+        }
+        app(AiPipeline::class)->process($conversationId);
+        $ids = Message::query()->where('conversation_id', $conversationId)->orderBy('id')->pluck('id')->all();
+        // Equal scores rank the newest first: Bob deleted the five newest for himself.
+        foreach (array_slice($ids, 1) as $id) {
+            MessageHide::query()->create(['message_id' => $id, 'user_id' => $bob->id]);
+        }
+
+        // "bill" is not in the text (no keyword match); the fake maps it to "invoice".
+        $found = app(RetrievalSearch::class)->search($bob, 'bill', ['limit' => 1]);
+
+        $this->assertSame(RetrievalSearch::HYBRID, $found['mode']);
+        $this->assertSame([(string) $ids[0]], array_column($found['results'], 'messageId'));
+        $this->assertSame(['semantic'], $found['results'][0]['matched']);
+    }
+
+    public function test_a_type_filter_is_applied_by_the_store_before_its_candidate_limit(): void
+    {
+        [$alice, , $conversationId] = $this->chat();
+        $file = Message::query()->create(['conversation_id' => $conversationId, 'sender_user_id' => $alice->id, 'type' => MessageType::FILE, 'body' => '', 'metadata' => ['fileName' => 'lease-agreement-2026.pdf']]);
+        foreach (['The invoice for the kitchen is attached', 'We should book the train tickets to Lisbon', 'Dinner on Friday at the new place?'] as $text) {
+            $this->sendAiText($alice, $conversationId, $text);
+        }
+        app(AiPipeline::class)->process($conversationId);
+        $vector = VectorMath::normalize($this->vectorFor('lease agreement'));
+
+        // Two candidates, newest first: without the filter only text chunks are scored.
+        $hits = app(VectorStore::class)->nearest($vector, new VectorQuery([$conversationId], 'text-embedding-3-small', self::DIMENSIONS, 5, 2, types: [MessageType::FILE]));
+        $this->assertSame([(int) $file->id], array_map(fn ($hit) => $hit->messageId, $hits));
+        $this->assertSame(['body', 'file_name'], RetrievalSources::sourcesFor([MessageType::FILE]));
+        $this->assertSame([], app(VectorStore::class)->nearest($vector, new VectorQuery([$conversationId], 'text-embedding-3-small', self::DIMENSIONS, 5, 2, types: [MessageType::VOICE])));
+        $this->assertSame(['body'], RetrievalSources::sourcesFor([MessageType::TEXT]));
+        $this->assertSame(['body', 'transcript'], RetrievalSources::sourcesFor([MessageType::VOICE]));
+    }
+
+    public function test_history_is_walked_by_sequence_and_a_window_with_nothing_to_embed_queues_no_follow_up(): void
+    {
+        config(['gocha.ai_retrieval.index.scan_messages' => 2, 'gocha.ai_retrieval.index.max_empty_windows' => 2]);
+        [$alice, , $conversationId] = $this->chat();
+        foreach (range(1, 6) as $i) {
+            Message::query()->create(['conversation_id' => $conversationId, 'sender_user_id' => $alice->id, 'type' => MessageType::CALL, 'body' => 'A call log entry that is long enough']);
+        }
+        $this->sendAiText($alice, $conversationId, 'The invoice for the kitchen is attached');
+        $first = (int) Message::query()->where('conversation_id', $conversationId)->min('sequence');
+        $last = (int) Message::query()->where('conversation_id', $conversationId)->max('sequence');
+        $cursor = fn () => (int) DB::table('ai_retrieval_cursors')->where('conversation_id', $conversationId)->value('last_sequence');
+
+        // Two windows of calls: no call to the model, the cursor moved on, no follow-up.
+        $run = $this->pipelineRun($conversationId);
+        app(RetrievalIndexer::class)->indexConversation($run);
+        $this->assertSame($first + 3, $cursor());
+        $this->assertTrue($run->unfinished());
+        $this->assertFalse($run->wantsFollowUp());
+        Http::assertNothingSent();
+
+        // The next job goes on from there and reaches the text.
+        $run = $this->pipelineRun($conversationId);
+        app(RetrievalIndexer::class)->indexConversation($run);
+        $this->assertSame($last, $cursor());
+        $this->assertDatabaseCount('ai_retrieval_chunks', 1);
+        $this->assertFalse($run->unfinished());
+    }
+
+    public function test_a_window_with_work_ends_the_job_and_asks_for_a_follow_up(): void
+    {
+        config(['gocha.ai_retrieval.index.scan_messages' => 2]);
+        [$alice, , $conversationId] = $this->chat();
+        foreach (['The invoice for the kitchen is attached', 'We should book the train tickets to Lisbon', 'Remember the automobile papers for the garage', 'Dinner on Friday at the new place?'] as $text) {
+            $this->sendAiText($alice, $conversationId, $text);
+        }
+        $first = (int) Message::query()->where('conversation_id', $conversationId)->min('sequence');
+
+        $run = $this->pipelineRun($conversationId);
+        app(RetrievalIndexer::class)->indexConversation($run);
+
+        $this->assertDatabaseCount('ai_retrieval_chunks', 2);
+        $this->assertSame($first + 1, (int) DB::table('ai_retrieval_cursors')->where('conversation_id', $conversationId)->value('last_sequence'));
+        $this->assertTrue($run->wantsFollowUp());
+    }
+
     // ---------------------------------------------------------- the stores
 
     public function test_vectors_survive_packing_and_the_store_is_chosen_from_the_server_version(): void
@@ -719,6 +1016,29 @@ class AiRetrievalTest extends TestCase
         $bob = User::factory()->aiAlwaysOn()->create();
 
         return [$alice, $bob, $this->startAiConversation($alice, $bob)];
+    }
+
+    private function pipelineRun(int $conversationId): AiPipelineRun
+    {
+        return new AiPipelineRun(Conversation::query()->findOrFail($conversationId), 'test-'.$conversationId, 12, microtime(true) + 50);
+    }
+
+    private function spendDailyBudget(User $user): void
+    {
+        DB::table('ai_budget_counters')->insert([
+            'scope' => 'user:'.$user->id,
+            'period' => now()->utc()->format('Y-m-d'),
+            'spent_micros' => (int) config('gocha.ai_pipeline.budgets.user_daily_micros'),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+    }
+
+    private function notBefore(int $messageId): ?string
+    {
+        $value = DB::table('ai_retrieval_dirty')->where('message_id', $messageId)->value('not_before');
+
+        return $value === null ? null : Carbon::parse($value)->format('Y-m-d H:i:s');
     }
 
     private function fakeEmbeddings(): void

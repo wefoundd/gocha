@@ -111,9 +111,11 @@ jobs:
 
       # Retrieval (docs/design/ai-retrieval.md): the migration and the portable blob
       # store on the engine and version CI has (10.11 has no VECTOR type; the
-      # MariaDB 11.7+ store test skips itself here).
+      # MariaDB 11.7+ store test skips itself here). AiRetrievalQueryPlanTest
+      # EXPLAINs the search queries (index range, not a whole-table walk); it is
+      # skipped on SQLite, so it only runs here.
       - name: Run AI retrieval tests on MariaDB
-        run: php artisan test --filter=AiRetrievalTest
+        run: php artisan test --filter='AiRetrievalTest|AiRetrievalQueryPlanTest'
 
       # The admin audit log is append-only through database triggers
       # (docs/design/admin.md). SQLite has its own trigger syntax, so the

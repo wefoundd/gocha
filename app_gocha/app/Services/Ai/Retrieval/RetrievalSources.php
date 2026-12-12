@@ -36,6 +36,32 @@ final class RetrievalSources
     }
 
     /**
+     * The sources messages of these types can have, for the vector store's
+     * filter: every indexable type has a body; only files have a file name and
+     * only voice notes a transcript. The exact type is checked on the message.
+     *
+     * @param  list<string>  $types
+     * @return list<string>
+     */
+    public static function sourcesFor(array $types): array
+    {
+        $types = array_values(array_intersect($types, self::indexableTypes()));
+        if ($types === []) {
+            return [];
+        }
+
+        $sources = [self::BODY];
+        if (in_array(MessageType::FILE, $types, true)) {
+            $sources[] = self::FILE_NAME;
+        }
+        if (in_array(MessageType::VOICE, $types, true)) {
+            $sources[] = self::TRANSCRIPT;
+        }
+
+        return $sources;
+    }
+
+    /**
      * Every source text of the message, longest allowed length applied.
      * `$message->transcript` is used when loaded (null = none).
      *

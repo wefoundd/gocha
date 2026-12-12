@@ -24,6 +24,9 @@ class AiRetrievalCommand extends Command
 
     protected $description = 'Retrieval index: check the database version, show status, prune or re-index.';
 
+    /** Chunk ids looked at per prune step. */
+    private const PRUNE_RANGE = 1000;
+
     public function handle(VectorStore $store): int
     {
         return match ((string) $this->argument('action')) {
@@ -72,7 +75,13 @@ class AiRetrievalCommand extends Command
         return self::SUCCESS;
     }
 
-    /** A safety net: delete-for-everyone already removes chunks while the flag is on. */
+    /**
+     * A safety net: delete-for-everyone already removes chunks while the flag is on.
+     *
+     * Walks the chunk table in primary-key ranges of PRUNE_RANGE ids. Each step
+     * reads one range through a join to `messages` and deletes what it found by
+     * primary key, so no statement scans or locks the whole table.
+     */
     private function prune(): int
     {
         if (! Schema::hasTable('ai_retrieval_chunks')) {
@@ -81,9 +90,22 @@ class AiRetrievalCommand extends Command
             return self::SUCCESS;
         }
 
-        $removed = DB::table('ai_retrieval_chunks')
-            ->whereIn('message_id', DB::table('messages')->select('id')->whereNotNull('deleted_at'))
-            ->delete();
+        $removed = 0;
+        $from = (int) (DB::table('ai_retrieval_chunks')->min('id') ?? 0);
+        $last = (int) (DB::table('ai_retrieval_chunks')->max('id') ?? 0);
+        while ($from > 0 && $from <= $last) {
+            $to = $from + self::PRUNE_RANGE - 1;
+            $ids = DB::table('ai_retrieval_chunks')
+                ->join('messages', 'messages.id', '=', 'ai_retrieval_chunks.message_id')
+                ->whereBetween('ai_retrieval_chunks.id', [$from, $to])
+                ->whereNotNull('messages.deleted_at')
+                ->pluck('ai_retrieval_chunks.id')
+                ->all();
+            if ($ids !== []) {
+                $removed += DB::table('ai_retrieval_chunks')->whereIn('id', $ids)->delete();
+            }
+            $from = $to + 1;
+        }
         $this->line('ai_retrieval_pruned='.$removed);
 
         return self::SUCCESS;

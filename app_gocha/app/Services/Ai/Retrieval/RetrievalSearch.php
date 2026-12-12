@@ -47,6 +47,9 @@ class RetrievalSearch
 
     public const NO_CONSENT = 'consent';
 
+    /** `messages (conversation_id, created_at)`, from the 2026_08_27 conversations migration. */
+    private const MESSAGES_CONVERSATION_INDEX = 'messages_conversation_id_created_at_index';
+
     /** Reciprocal rank fusion: a result's weight in each list is 1 / (RRF_K + rank). */
     private const RRF_K = 60;
 
@@ -104,6 +107,7 @@ class RetrievalSearch
         if ($types === []) {
             return ['mode' => self::KEYWORD_ONLY, 'results' => []];
         }
+        $narrowed = count($types) < count(RetrievalSources::indexableTypes());
 
         $visible = fn () => $this->visibleMessages($asker, $conversationIds, $hidden)
             ->whereIn('type', $types)
@@ -112,15 +116,17 @@ class RetrievalSearch
             ->when($to !== null, fn (Builder $inner) => $inner->where('created_at', '<=', $to));
 
         $terms = $this->terms($query);
+        $snippetChars = max(40, (int) ($settings['snippet_chars'] ?? 200));
 
         // ---- vector half
         $mode = self::HYBRID;
-        $hits = [];
+        /** @var array<int, array{message: Message, source: string, snippet: string}> $semantic best first */
+        $semantic = [];
         $vector = $this->queryVector($asker, $query);
         if ($vector === null) {
             $mode = self::KEYWORD_ONLY;
         } else {
-            $hits = $this->store->nearest($vector, new VectorQuery(
+            $semantic = $this->semanticMatches($vector, $visible, $terms, $limit, $snippetChars, new VectorQuery(
                 $conversationIds,
                 (string) config('gocha.ai_retrieval.embedding_model', 'text-embedding-3-small'),
                 count($vector),
@@ -130,49 +136,34 @@ class RetrievalSearch
                 $senderId,
                 $from,
                 $to,
-            ));
-            $minimum = (float) ($settings['min_similarity'] ?? 0.25);
-            $hits = array_values(array_filter($hits, fn (VectorHit $hit) => $hit->score >= $minimum));
+                // A type filter is pushed into the store, so its candidate set holds only
+                // chunks that can be results (not the newest chunks of any type).
+                $narrowed ? RetrievalSources::sourcesFor($types) : [],
+                $narrowed ? $types : [],
+            ), (float) ($settings['min_similarity'] ?? 0.25));
         }
 
         // ---- keyword half
-        $keywordMessages = $terms === [] ? collect() : $this->keywordMessages($visible(), $terms, max(1, (int) ($settings['keyword_limit'] ?? 200)));
+        $keywordMessages = $terms === [] ? collect() : $this->keywordMessages(
+            $visible,
+            $terms,
+            max(1, (int) ($settings['keyword_limit'] ?? 200)),
+            max(1, (int) ($settings['keyword_pages'] ?? 3)),
+            $limit,
+        );
 
-        // ---- every vector hit is checked against the messages table again
-        $hitMessages = $hits === []
-            ? collect()
-            : $visible()->with(['sender', 'transcript'])->whereIn('id', array_map(fn (VectorHit $hit) => $hit->messageId, $hits))->get()->keyBy('id');
-
-        $snippetChars = max(40, (int) ($settings['snippet_chars'] ?? 200));
         /** @var array<int, array{message: Message, score: float, matched: list<string>, source: string, snippet: string}> $found */
         $found = [];
 
         $rank = 0;
-        foreach ($hits as $hit) {
-            $message = $hitMessages->get($hit->messageId);
-            if (! $message instanceof Message || isset($found[$hit->messageId]) || ! $this->consent->canProcessMessage($message, AiFeature::RETRIEVAL_INDEX)) {
-                continue;
-            }
-            $text = RetrievalSources::textsOf($message)[$hit->source] ?? null;
-            // The source changed since it was indexed: the vector no longer describes it.
-            if ($text === null || ! hash_equals($hit->contentHash, RetrievalSources::hash($text))) {
-                continue;
-            }
+        foreach ($semantic as $messageId => $row) {
             $rank++;
-            $found[$hit->messageId] = [
-                'message' => $message,
-                'score' => 1 / (self::RRF_K + $rank),
-                'matched' => ['semantic'],
-                'source' => $hit->source,
-                'snippet' => $this->snippet(mb_substr($text, $hit->charStart, $hit->charLength), $terms, $snippetChars),
-            ];
+            $found[$messageId] = $row + ['score' => 1 / (self::RRF_K + $rank), 'matched' => ['semantic']];
         }
 
         $rank = 0;
+        // keywordMessages() asked canProcessMessage for each of them.
         foreach ($keywordMessages as [$message, $source, $text]) {
-            if (! $this->consent->canProcessMessage($message, AiFeature::RETRIEVAL_INDEX)) {
-                continue;
-            }
             $rank++;
             $weight = 1 / (self::RRF_K + $rank);
             if (isset($found[$message->id])) {
@@ -289,17 +280,142 @@ class RetrievalSearch
     }
 
     /**
+     * The vector half: the store's nearest chunks, each checked against the
+     * messages table again (deleted, hidden, blocked, filters, sender consent)
+     * and against its source text (changed since it was indexed). When those
+     * checks leave fewer than $limit and the store had more to give, it is
+     * asked again for more neighbours, up to `limit * 50` (at most 500), so
+     * dropped hits do not starve the result.
+     *
+     * @param  callable(): Builder<Message>  $visible
+     * @param  list<string>  $terms
+     * @return array<int, array{message: Message, source: string, snippet: string}> message id => match, best first
+     */
+    private function semanticMatches(array $vector, callable $visible, array $terms, int $limit, int $snippetChars, VectorQuery $query, float $minimum): array
+    {
+        $ceiling = min(500, $limit * 50);
+        $want = $query->limit;
+        while (true) {
+            $hits = $this->store->nearest($vector, $query->withLimit($want));
+            $returned = count($hits);
+            $hits = array_values(array_filter($hits, fn (VectorHit $hit) => $hit->score >= $minimum));
+            // Best first: once one hit is under the floor, every further neighbour is too.
+            $moreAboveFloor = $returned >= $want && count($hits) === $returned;
+
+            $messages = $hits === []
+                ? collect()
+                : $visible()->with(['sender', 'transcript'])->whereIn('id', array_values(array_unique(array_map(fn (VectorHit $hit) => $hit->messageId, $hits))))->get()->keyBy('id');
+
+            $matches = [];
+            foreach ($hits as $hit) {
+                $message = $messages->get($hit->messageId);
+                if (! $message instanceof Message || isset($matches[$hit->messageId]) || ! $this->consent->canProcessMessage($message, AiFeature::RETRIEVAL_INDEX)) {
+                    continue;
+                }
+                $text = RetrievalSources::textsOf($message)[$hit->source] ?? null;
+                // The source changed since it was indexed: the vector no longer describes it.
+                if ($text === null || ! hash_equals($hit->contentHash, RetrievalSources::hash($text))) {
+                    continue;
+                }
+                $matches[$hit->messageId] = [
+                    'message' => $message,
+                    'source' => $hit->source,
+                    'snippet' => $this->snippet(mb_substr($text, $hit->charStart, $hit->charLength), $terms, $snippetChars),
+                ];
+            }
+
+            // Enough, nothing more above the floor, or the bound: done.
+            if (count($matches) >= $limit || ! $moreAboveFloor || $want >= $ceiling) {
+                return $matches;
+            }
+            $want = min($ceiling, $want * 4);
+        }
+    }
+
+    /**
      * Plain text search of message text and file names (transcripts are
      * encrypted at rest and are only found by the vector half). Best first:
      * more of the question's words, then newer.
      *
-     * @param  Builder<Message>  $visible
+     * Newest first by `created_at`, so MariaDB reads the asker's conversations
+     * through the (conversation_id, created_at) index instead of walking the
+     * whole table backwards by primary key (PR #114 review, H1). A page holds
+     * $pageSize matches; when the checks after SQL leave fewer than $want, the
+     * next older page is read, at most $pages in all.
+     *
+     * @param  callable(): Builder<Message>  $visible
      * @param  list<string>  $terms
      * @return Collection<int, array{0: Message, 1: string, 2: string}> message, source, matched text
      */
-    private function keywordMessages(Builder $visible, array $terms, int $limit): Collection
+    private function keywordMessages(callable $visible, array $terms, int $pageSize, int $pages, int $want): Collection
     {
-        $messages = $visible
+        $scored = [];
+        $last = null;
+        for ($page = 0; $page < $pages; $page++) {
+            $messages = $this->keywordQuery($visible(), $terms)
+                ->when($last !== null, fn (Builder $older) => $older
+                    ->where('created_at', '<=', $last->created_at)
+                    ->where(fn (Builder $before) => $before
+                        ->where('created_at', '<', $last->created_at)
+                        ->orWhere('id', '<', $last->id)))
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
+                ->limit($pageSize)
+                ->get();
+
+            foreach ($messages as $message) {
+                if (! $this->consent->canProcessMessage($message, AiFeature::RETRIEVAL_INDEX)) {
+                    continue;
+                }
+                $best = null;
+                foreach (RetrievalSources::textsOf($message->setRelation('transcript', null)) as $source => $text) {
+                    $count = 0;
+                    foreach ($terms as $term) {
+                        if (mb_stripos($text, $term) !== false) {
+                            $count++;
+                        }
+                    }
+                    if ($count > 0 && ($best === null || $count > $best[0])) {
+                        $best = [$count, $source, $text];
+                    }
+                }
+                // The LIKE on metadata can match another key than the file name.
+                if ($best !== null) {
+                    $scored[] = [$best[0], $message, $best[1], $best[2]];
+                }
+            }
+
+            if (count($scored) >= $want || $messages->count() < $pageSize) {
+                break;
+            }
+            $last = $messages->last();
+        }
+        usort($scored, fn (array $a, array $b) => [$b[0], $b[1]->id] <=> [$a[0], $a[1]->id]);
+
+        return collect($scored)->map(fn (array $row) => [$row[1], $row[2], $row[3]]);
+    }
+
+    /**
+     * The keyword condition: any of the words in the text, or in a file message's metadata.
+     *
+     * @param  Builder<Message>  $visible
+     * @param  list<string>  $terms
+     * @return Builder<Message>
+     */
+    private function keywordQuery(Builder $visible, array $terms): Builder
+    {
+        // Sender consent in SQL, so the LIMIT counts only usable rows (each row is
+        // still asked again in PHP).
+        $query = $this->consent->whereSenderAllows($visible, AiFeature::RETRIEVAL_INDEX);
+        // MariaDB: read `messages` through the asker's conversation range. Without
+        // the hint the optimizer may start from `users` (the consent subquery) and
+        // walk every message of every consenting person, or walk the primary key
+        // backwards (PR #114 review; AiRetrievalQueryPlanTest).
+        if (in_array($query->getConnection()->getDriverName(), ['mysql', 'mariadb'], true)) {
+            $query->forceIndex(self::MESSAGES_CONVERSATION_INDEX);
+        }
+
+        return $query
             ->with('sender')
             ->where(function (Builder $any) use ($terms) {
                 foreach ($terms as $term) {
@@ -309,33 +425,7 @@ class RetrievalSearch
                             ->where('type', MessageType::FILE)
                             ->whereRaw("metadata LIKE ? ESCAPE '!'", [$like]));
                 }
-            })
-            ->orderByDesc('id')
-            ->limit($limit)
-            ->get();
-
-        $scored = [];
-        foreach ($messages as $message) {
-            $best = null;
-            foreach (RetrievalSources::textsOf($message->setRelation('transcript', null)) as $source => $text) {
-                $count = 0;
-                foreach ($terms as $term) {
-                    if (mb_stripos($text, $term) !== false) {
-                        $count++;
-                    }
-                }
-                if ($count > 0 && ($best === null || $count > $best[0])) {
-                    $best = [$count, $source, $text];
-                }
-            }
-            // The LIKE on metadata can match another key than the file name.
-            if ($best !== null) {
-                $scored[] = [$best[0], $message, $best[1], $best[2]];
-            }
-        }
-        usort($scored, fn (array $a, array $b) => [$b[0], $b[1]->id] <=> [$a[0], $a[1]->id]);
-
-        return collect($scored)->map(fn (array $row) => [$row[1], $row[2], $row[3]]);
+            });
     }
 
     /**

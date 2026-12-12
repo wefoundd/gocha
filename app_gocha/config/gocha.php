@@ -563,11 +563,21 @@ return [
             'max_source_chars' => 20_000,
         ],
         'index' => [
-            // Chunks per embeddings call, and messages looked at per job.
+            // Chunks per embeddings call, and messages looked at per job: a window
+            // of this many sequence numbers of the conversation.
             'batch_chunks' => 64,
             'scan_messages' => 200,
+            // A window with nothing to embed (emoji, calls, senders who did not agree)
+            // costs no call: the job moves on through up to this many of them.
+            'max_empty_windows' => 10,
             // Older messages are not indexed.
             'history_days' => 365,
+            // OWNER DECISION (interim, until the lawyer rules): false = a message is
+            // indexed only when it was sent after its sender agreed to the wording
+            // retrieval needs (consent version 2); nothing older is backfilled. Set
+            // true only if the lawyer approves a backfill and the version 2 wording
+            // says so. docs/design/ai-retrieval.md section 5.
+            'index_before_consent' => (bool) env('GOCHA_AI_RETRIEVAL_INDEX_BEFORE_CONSENT', false),
             // A message put aside (its sender's daily budget was spent, a call failed) is tried again after this.
             'retry_minutes' => 30,
             'max_attempts' => 5,
@@ -575,7 +585,10 @@ return [
         'search' => [
             // The blob store scores at most this many of the newest chunks of the asker's conversations.
             'candidate_limit' => 2000,
+            // Keyword matches read per page (newest first) and at most this many pages
+            // when consent or the hit checks leave too few results.
             'keyword_limit' => 200,
+            'keyword_pages' => 3,
             // A vector hit below this cosine similarity is not a match.
             'min_similarity' => 0.25,
             'default_limit' => 10,

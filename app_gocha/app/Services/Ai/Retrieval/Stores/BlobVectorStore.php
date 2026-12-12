@@ -21,14 +21,17 @@ class BlobVectorStore implements VectorStore
 {
     protected const TABLE = 'ai_retrieval_chunks';
 
+    /** Candidate blobs loaded per query (about 2 KB each at 512 dimensions). */
+    private const LOAD_PAGE = 500;
+
     public function name(): string
     {
         return 'blob';
     }
 
-    public function replace(int $conversationId, int $messageId, int $senderId, string $source, string $contentHash, string $model, ?CarbonInterface $messageCreatedAt, array $chunks): void
+    public function replace(int $conversationId, int $messageId, int $senderId, string $messageType, string $source, string $contentHash, string $model, ?CarbonInterface $messageCreatedAt, array $chunks): void
     {
-        DB::transaction(function () use ($conversationId, $messageId, $senderId, $source, $contentHash, $model, $messageCreatedAt, $chunks) {
+        DB::transaction(function () use ($conversationId, $messageId, $senderId, $messageType, $source, $contentHash, $model, $messageCreatedAt, $chunks) {
             $this->deleteForMessage($messageId, $source);
 
             $now = now();
@@ -38,6 +41,7 @@ class BlobVectorStore implements VectorStore
                     'message_id' => $messageId,
                     'sender_id' => $senderId,
                     'source' => $source,
+                    'message_type' => $messageType,
                     'chunk_index' => (int) $chunk['chunk_index'],
                     'char_start' => (int) $chunk['char_start'],
                     'char_length' => (int) $chunk['char_length'],
@@ -61,6 +65,16 @@ class BlobVectorStore implements VectorStore
             ->delete();
     }
 
+    public function deleteForMessages(array $messageIds): int
+    {
+        $removed = 0;
+        foreach (array_chunk(array_values(array_unique(array_map('intval', $messageIds))), 500) as $ids) {
+            $removed += DB::table(self::TABLE)->whereIn('message_id', $ids)->delete();
+        }
+
+        return $removed;
+    }
+
     public function deleteForSender(int $senderId, ?CarbonInterface $before = null): int
     {
         return DB::table(self::TABLE)
@@ -75,28 +89,40 @@ class BlobVectorStore implements VectorStore
             return [];
         }
 
-        // Newest first: when a person has more chunks than the candidate limit, the oldest are not scored.
-        $rows = $this->filtered(DB::table(self::TABLE), $query, self::TABLE)
+        // 1. Which chunks: the newest `candidateLimit` of the asker's conversations.
+        // Every column this reads is in `ai_retrieval_chunks_candidates_index`, so
+        // it is answered from the index alone and no blob is read for a chunk that
+        // is not a candidate. When a person has more chunks, the oldest are not scored.
+        $ids = $this->filtered(DB::table(self::TABLE), $query, self::TABLE)
             ->orderByDesc('message_created_at')
             ->orderByDesc('id')
             ->limit(max(1, $query->candidateLimit))
-            ->cursor();
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
 
+        // 2. Their blobs, by primary key, a page at a time.
         $best = [];
         $floor = -INF;
-        foreach ($rows as $row) {
-            $candidate = VectorMath::unpack($this->bytes($row->embedding));
-            if (count($candidate) !== $query->dimensions) {
-                continue;
-            }
-            $score = VectorMath::dot($vector, $candidate);
-            if (count($best) >= $query->limit && $score <= $floor) {
-                continue;
-            }
-            $best[] = [$score, $row];
-            if (count($best) > $query->limit * 2) {
-                $best = $this->top($best, $query->limit);
-                $floor = $best[count($best) - 1][0];
+        foreach (array_chunk($ids, self::LOAD_PAGE) as $page) {
+            $rows = DB::table(self::TABLE)
+                ->whereIn('id', $page)
+                ->get(['id', 'message_id', 'conversation_id', 'source', 'char_start', 'char_length', 'content_hash', 'embedding']);
+            foreach ($rows as $row) {
+                $candidate = VectorMath::unpack($this->bytes($row->embedding));
+                if (count($candidate) !== $query->dimensions) {
+                    continue;
+                }
+                $score = VectorMath::dot($vector, $candidate);
+                if (count($best) >= $query->limit && $score <= $floor) {
+                    continue;
+                }
+                unset($row->embedding);
+                $best[] = [$score, $row];
+                if (count($best) > $query->limit * 2) {
+                    $best = $this->top($best, $query->limit);
+                    $floor = $best[count($best) - 1][0];
+                }
             }
         }
 
@@ -106,7 +132,10 @@ class BlobVectorStore implements VectorStore
         );
     }
 
-    /** The membership, model and filter conditions every implementation applies. */
+    /**
+     * The membership, model and filter conditions every implementation applies.
+     * Every column here is in `ai_retrieval_chunks_candidates_index`.
+     */
     protected function filtered(Builder $builder, VectorQuery $query, string $table): Builder
     {
         return $builder
@@ -117,7 +146,8 @@ class BlobVectorStore implements VectorStore
             ->when($query->senderId !== null, fn (Builder $inner) => $inner->where($table.'.sender_id', $query->senderId))
             ->when($query->from !== null, fn (Builder $inner) => $inner->where($table.'.message_created_at', '>=', $query->from))
             ->when($query->to !== null, fn (Builder $inner) => $inner->where($table.'.message_created_at', '<=', $query->to))
-            ->when($query->sources !== [], fn (Builder $inner) => $inner->whereIn($table.'.source', $query->sources));
+            ->when($query->sources !== [], fn (Builder $inner) => $inner->whereIn($table.'.source', $query->sources))
+            ->when($query->types !== [], fn (Builder $inner) => $inner->whereIn($table.'.message_type', $query->types));
     }
 
     protected function hit(object $row, float $score): VectorHit
@@ -140,7 +170,8 @@ class BlobVectorStore implements VectorStore
      */
     private function top(array $scored, int $limit): array
     {
-        usort($scored, fn (array $a, array $b) => $b[0] <=> $a[0]);
+        // Equal scores: the newer chunk first, whatever order the page was read in.
+        usort($scored, fn (array $a, array $b) => [$b[0], (int) $b[1]->id] <=> [$a[0], (int) $a[1]->id]);
 
         return array_slice($scored, 0, $limit);
     }
