@@ -1772,7 +1772,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
         const priorMessages = store.get(chatId);
         setAssistantTypingForChat(chatId, true);
         void sendGochaAiMessage(trimmed, priorMessages)
-          .then((reply) => {
+          .then(({ reply, foundMessages }) => {
             appendMessage(chatId, {
               id: `ai-${Date.now()}`,
               type: 'text',
@@ -1780,6 +1780,7 @@ export function ChatProvider({ children }: { children: ReactNode }) {
               sentAt: formatTimeLabel(),
               sentAtMs: Date.now(),
               isOutgoing: false,
+              ...(foundMessages.length > 0 ? { foundMessages } : {}),
             });
           })
           .catch((error: unknown) => {

@@ -8,7 +8,7 @@ use App\Services\Ai\Pipeline\AiFeature;
 use App\Services\Ai\Retrieval\RetrievalSearch;
 
 /**
- * Who gets "Find it" (4-08, docs/design/ai-pipeline.md section 15).
+ * Who gets "Find it" (4-08, docs/design/ai-pipeline.md section 16).
  *
  * On only when its own switch (`gocha.gocha_ai.find_it.enabled`), the AI
  * pipeline and retrieval (4-03) are all on. A person uses it when they may

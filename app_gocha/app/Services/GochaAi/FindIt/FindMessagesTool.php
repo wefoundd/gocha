@@ -17,7 +17,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 
 /**
- * `find_messages` (4-08, docs/design/ai-pipeline.md section 15): the
+ * `find_messages` (4-08, docs/design/ai-pipeline.md section 16): the
  * read-only retrieval tool of Gocha AI chat. It runs through ToolRegistry, so
  * inside ToolSideEffectGuard.
  *

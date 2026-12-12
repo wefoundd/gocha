@@ -125,6 +125,8 @@ export type ChatMessage = {
   durationSec?: number;
   /** Voice notes only (2-08): absent when there is nothing to show. */
   transcript?: import('./voiceTranscript').VoiceTranscript;
+  /** Gocha AI answers only (4-08 Find it): messages of the user's chats the answer points to. */
+  foundMessages?: import('../api/client').FoundMessage[];
   /**
    * Only on a message this device is still uploading (or failed to). Absent on
    * everything that came from the server.

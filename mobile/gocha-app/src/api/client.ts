@@ -352,6 +352,8 @@ export type AppMeta = {
    * the website step (menu files only).
    */
   businessAi?: { extraction?: boolean; websiteReader?: boolean } | null;
+  /** 4-08. Absent (older API) or `enabled: false`: no Find it in search or Gocha AI chat. */
+  findIt?: { enabled?: boolean } | null;
 };
 
 export type OtpVerifyResult = {
@@ -1273,6 +1275,31 @@ export async function globalSearch(query: string): Promise<GlobalSearchResponse>
   );
 }
 
+/**
+ * One "Find it" result (4-08): a message of the user's own chats, checked by
+ * the server when it answered. `snippet` is the message's own words.
+ */
+export type FoundMessage = {
+  messageId: string;
+  conversationId: number;
+  conversationName: string;
+  isGroup: boolean;
+  senderName: string | null;
+  isOutgoing: boolean;
+  type: string;
+  fileName: string | null;
+  snippet: string;
+  sentAt: string | null;
+};
+
+/** 4-08 Find it section of search. 404 while it is off; 403 without the retrieval consent. */
+export async function findInChats(query: string): Promise<{ mode: string; results: unknown[] }> {
+  return apiRequest<{ mode: string; results: unknown[] }>(API_PATHS.findIt, {
+    method: 'POST',
+    body: JSON.stringify({ q: query }),
+  });
+}
+
 export type ConversationMemberRecord = {
   id: number;
   displayName: string;
@@ -1792,6 +1819,8 @@ export type GochaAiHistoryItem = {
 export type GochaAiChatResponse = {
   reply: string;
   correlationId?: string;
+  /** 4-08, only while Find it is on: the messages the reply points to (src/chat/findIt.ts reads it). */
+  findIt?: { messages?: unknown[] } | null;
 };
 
 export async function postGochaAiChat(

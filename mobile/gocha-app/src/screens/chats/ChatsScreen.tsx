@@ -30,14 +30,19 @@ import {
   searchLocalConversations,
 } from '../../chat/globalSearchLocal';
 import type { ChatRecord } from '../../chat/types';
+import { findItAvailable, foundMessageRoute, normalizeFoundMessages } from '../../chat/findIt';
+import { GOCHA_AI_CHAT_ID } from '../../chat/gochaAiChat';
 import { useOtherAccountUnread } from '../../accounts/useOtherAccountUnread';
 import { shouldShowAccountLogoBadge } from '../../accounts/otherAccountUnread';
 import { useAccounts } from '../../context/AccountsContext';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../i18n/LanguageContext';
 import {
+  fetchAppMeta,
   fetchStatusFeed,
+  findInChats,
   globalSearch,
+  type FoundMessage,
   type GlobalSearchContactResult,
   type GlobalSearchMessageResult,
   type PublicUserProfile,
@@ -88,10 +93,52 @@ export function ChatsScreen() {
   const [startingChatUserId, setStartingChatUserId] = useState<number | null>(null);
   const [statusMine, setStatusMine] = useState<StatusAuthorRecord | null>(null);
   const [statusRecent, setStatusRecent] = useState<StatusAuthorRecord[]>([]);
+  // 4-08 Find it: shown only when the server has it on and this person agreed to retrieval.
+  const [findItOn, setFindItOn] = useState(false);
+  const [findItState, setFindItState] = useState<'idle' | 'loading' | 'done' | 'error'>('idle');
+  const [findItResults, setFindItResults] = useState<FoundMessage[]>([]);
+  const findItQueryRef = useRef('');
 
   const accountMenuTop = insets.top + theme.spacing.sm + theme.sizes.header;
   const trimmedQuery = query.trim();
   const isSearching = trimmedQuery.length > 0;
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchAppMeta()
+      .then((meta) => {
+        if (!cancelled) setFindItOn(findItAvailable(meta, user));
+      })
+      .catch(() => {
+        if (!cancelled) setFindItOn(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  // A new question starts Find it again; it only runs when asked (each run is a paid lookup).
+  useEffect(() => {
+    findItQueryRef.current = trimmedQuery;
+    setFindItState('idle');
+    setFindItResults([]);
+  }, [trimmedQuery]);
+
+  const runFindIt = useCallback(() => {
+    const asked = trimmedQuery;
+    if (asked.length < 2) return;
+    setFindItState('loading');
+    findInChats(asked)
+      .then((payload) => {
+        if (findItQueryRef.current !== asked) return;
+        setFindItResults(normalizeFoundMessages(payload.results, 10));
+        setFindItState('done');
+      })
+      .catch(() => {
+        // 403/404/offline: a short note. Never a sign-out.
+        if (findItQueryRef.current === asked) setFindItState('error');
+      });
+  }, [trimmedQuery]);
 
   useEffect(() => {
     if (trimmedQuery.length < 2) {
@@ -224,6 +271,19 @@ export function ChatsScreen() {
 
   function openConversationById(conversationId: number) {
     openChat(String(conversationId));
+  }
+
+  /** A Find it result: the chat, at its message (the Catch Up jump). */
+  function openFoundMessage(found: FoundMessage) {
+    chat.openChat(String(found.conversationId));
+    navigation.navigate('ChatDetail', { ...foundMessageRoute(found), jumpSource: 'findIt' });
+  }
+
+  /** Hands the question to Gocha AI chat, which can search with its find_messages tool. */
+  function askGochaAi() {
+    if (trimmedQuery.length < 2) return;
+    chat.sendTextMessage(GOCHA_AI_CHAT_ID, trimmedQuery);
+    openChat(GOCHA_AI_CHAT_ID);
   }
 
   useFocusEffect(
@@ -500,6 +560,17 @@ export function ChatsScreen() {
           onOpenMessage={openConversationById}
           onStartChatWithPerson={startChatWithUser}
           onLongPressChat={setContextChat}
+          findIt={
+            findItOn
+              ? {
+                  state: findItState,
+                  results: findItResults,
+                  onSearch: runFindIt,
+                  onAsk: askGochaAi,
+                  onOpen: openFoundMessage,
+                }
+              : undefined
+          }
         />
       ) : showEmpty ? (
         <EmptyState

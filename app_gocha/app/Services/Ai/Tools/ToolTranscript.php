@@ -7,7 +7,7 @@ use App\Services\Ai\Prompt\PromptBuilder;
 
 /**
  * The tool rounds of one assistant turn (4-08, docs/design/ai-pipeline.md
- * section 15). A BuiltPrompt is fixed when it is built; the turns the model
+ * section 16). A BuiltPrompt is fixed when it is built; the turns the model
  * and the tools add afterwards are kept here, and only in two shapes:
  *
  * - the model's own tool calls, cut to a registered-looking name, a safe id

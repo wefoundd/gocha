@@ -30,6 +30,7 @@ import {
   ActionSheet,
   ChatComposer,
   DurationPickerSheet,
+  FoundMessageCards,
   type ComposerSendPayload,
   MessageBubble,
   TypingIndicator,
@@ -59,6 +60,7 @@ import { toUploadFile } from '../../chat/pickMedia';
 import { createJumpHold, JUMP_SETTLE_MS } from '../../chat/jumpHold';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { GOCHA_AI_SUGGESTIONS } from '../../chat/gochaAiChat';
+import { foundMessageRoute } from '../../chat/findIt';
 import type { ChatMessage } from '../../chat/types';
 import { copyText } from '../../utils/copyText';
 import { formatLongDate } from '../../utils/formatDateTime';
@@ -201,6 +203,7 @@ export function ChatDetailScreen() {
   // Jump to a message (4-05, Catch Up items): the message to show, once it is loaded.
   const jumpMessageId = route.params.messageId;
   const jumpAt = route.params.jumpAt;
+  const jumpSource = route.params.jumpSource;
   const pendingJumpRef = useRef<string | null>(null);
   const jumpRetriesRef = useRef(0);
   const jumpWaitRef = useRef(0);
@@ -217,6 +220,8 @@ export function ChatDetailScreen() {
   /** While row heights settle after a jump, keep the target in view. */
   const jumpSettleRef = useRef<{ index: number; until: number } | null>(null);
   const [highlightId, setHighlightId] = useState<string | null>(null);
+  const jumpSourceRef = useRef<'findIt' | undefined>(undefined);
+  const [highlightSource, setHighlightSource] = useState<'findIt' | undefined>(undefined);
   const [jumpMissing, setJumpMissing] = useState(false);
   const [loadedChatId, setLoadedChatId] = useState<string | null>(null);
   const visibleMessagesRef = useRef<ChatMessage[]>([]);
@@ -323,6 +328,7 @@ export function ChatDetailScreen() {
       return;
     }
     pendingJumpRef.current = jumpMessageId;
+    jumpSourceRef.current = jumpSource;
     jumpRetriesRef.current = 0;
     jumpWaitRef.current = 0;
     setJumpMissing(false);
@@ -353,7 +359,7 @@ export function ChatDetailScreen() {
       }
       pendingJumpRef.current = null;
       setJumpMissing(true);
-      navigation.setParams({ messageId: undefined, jumpAt: undefined });
+      navigation.setParams({ messageId: undefined, jumpAt: undefined, jumpSource: undefined });
       return;
     }
     pendingJumpRef.current = null;
@@ -362,7 +368,8 @@ export function ChatDetailScreen() {
     jumpSettleRef.current = { index, until: Date.now() + JUMP_SETTLE_MS };
     listRef.current?.scrollToIndex({ index, viewPosition: 0.4, animated: false });
     setHighlightId(target);
-    navigation.setParams({ messageId: undefined, jumpAt: undefined });
+    setHighlightSource(jumpSourceRef.current);
+    navigation.setParams({ messageId: undefined, jumpAt: undefined, jumpSource: undefined });
   }, [chatId, loadedChatId, navigation]);
   const tryJumpRef = useRef(tryJump);
   tryJumpRef.current = tryJump;
@@ -893,7 +900,11 @@ export function ChatDetailScreen() {
                 <DateSeparator label={daySeparatorLabel(item.sentAtMs, t)} />
               ) : null}
               <View
-                accessibilityLabel={highlightId === item.id ? t('chat.jumpedTo') : undefined}
+                accessibilityLabel={
+                  highlightId === item.id
+                    ? t(highlightSource === 'findIt' ? 'chat.jumpedToFindIt' : 'chat.jumpedTo')
+                    : undefined
+                }
                 style={
                   highlightId === item.id
                     ? { backgroundColor: colors.primarySoft, borderRadius: theme.radii.card }
@@ -922,6 +933,16 @@ export function ChatDetailScreen() {
                 onLongPress={() => setMessageMenu(item)}
                 onCallBack={canCallBack ? (kind) => calls.start(Number(chat.id), kind, chat.name) : undefined}
               />
+              {chat.isGochaAi && item.foundMessages && item.foundMessages.length > 0 ? (
+                // 4-08 Find it: the messages the answer points to; each opens its chat at the message.
+                <FoundMessageCards
+                  messages={item.foundMessages}
+                  onOpen={(found) => {
+                    chatApi.openChat(String(found.conversationId));
+                    navigation.push('ChatDetail', { ...foundMessageRoute(found), jumpSource: 'findIt' });
+                  }}
+                />
+              ) : null}
               </View>
             </>
           );

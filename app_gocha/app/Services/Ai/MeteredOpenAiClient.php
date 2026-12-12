@@ -120,7 +120,7 @@ class MeteredOpenAiClient
 
     /**
      * One chat call that may ask for tools (4-08, docs/design/ai-pipeline.md
-     * section 15). Like chatJsonFor it needs the reservation only AiGate hands
+     * section 16). Like chatJsonFor it needs the reservation only AiGate hands
      * out, and the prompt is a BuiltPrompt; the tool rounds so far come from a
      * ToolTranscript (the model's re-encoded calls and ToolResult::forModel()
      * answers only). `$tools` is ToolRegistry::definitions(); empty sends no

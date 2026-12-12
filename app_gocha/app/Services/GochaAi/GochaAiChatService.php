@@ -86,7 +86,7 @@ class GochaAiChatService
     }
 
     /**
-     * Gocha AI chat with "Find it" (4-08, docs/design/ai-pipeline.md section 15).
+     * Gocha AI chat with "Find it" (4-08, docs/design/ai-pipeline.md section 16).
      * Only for a person FindIt::availableFor() lets in; the controller decides.
      *
      * The model may call the read-only `find_messages` tool through

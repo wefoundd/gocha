@@ -11,7 +11,7 @@ use Illuminate\Http\Request;
 
 /**
  * The "Find it" section of search (4-08, docs/design/ai-pipeline.md section
- * 15): retrieval over the caller's own chats (RetrievalSearch, 4-03), each
+ * 16): retrieval over the caller's own chats (RetrievalSearch, 4-03), each
  * result checked again and shaped for the app so it can open the message.
  * No chat model is called; the question is embedded through AiGate as
  * `assistant_chat` (the caller's budget), or keyword search alone.

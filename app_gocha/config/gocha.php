@@ -376,7 +376,7 @@ return [
     'gocha_ai' => [
         'max_history' => 20,
         'max_tokens' => 600,
-        // 4-08 "Find it" (docs/design/ai-pipeline.md section 15): Gocha AI chat may
+        // 4-08 "Find it" (docs/design/ai-pipeline.md section 16): Gocha AI chat may
         // call the read-only `find_messages` tool, and search gets a "Find it"
         // section. Off unless this, GOCHA_AI_PIPELINE_ENABLED and
         // GOCHA_AI_RETRIEVAL_ENABLED are all on; then every Gocha AI turn of a

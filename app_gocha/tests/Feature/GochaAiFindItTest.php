@@ -22,7 +22,7 @@ use Tests\Support\InteractsWithAiPipeline;
 use Tests\TestCase;
 
 /**
- * "Find it" (4-08, docs/design/ai-pipeline.md section 15): the read-only
+ * "Find it" (4-08, docs/design/ai-pipeline.md section 16): the read-only
  * find_messages tool in Gocha AI chat and the Find it section of search.
  * OpenAI is faked: chat completions answer from a script, embeddings with a
  * deterministic bag of words.
