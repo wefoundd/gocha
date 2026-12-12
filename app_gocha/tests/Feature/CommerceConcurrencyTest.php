@@ -10,6 +10,7 @@ use App\Models\OrderLine;
 use App\Models\PaymentLedgerEntry;
 use App\Models\Reservation;
 use App\Models\User;
+use App\Services\Auth\AccountDeletionService;
 use App\Services\Business\BusinessChatService;
 use App\Services\Commerce\CommerceService;
 use App\Support\CommerceReason;
@@ -17,10 +18,12 @@ use App\Support\OrderStatus;
 use App\Support\ReservationStatus;
 use Closure;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Database\QueryException;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use RuntimeException;
 use Symfony\Component\Process\Process;
 use Tests\Support\CommerceFixtures;
 use Tests\TestCase;
@@ -40,12 +43,27 @@ use Tests\TestCase;
  * The workers commit real rows, so after this class the next RefreshDatabase
  * test migrates afresh (see tearDownAfterClass): run together with other
  * tests on MySQL, those rows would otherwise leak into them.
+ *
+ * Every test also checks that InnoDB detected no deadlock while it ran
+ * (assertPostConditions): account deletion retries a deadlock, so the
+ * workers' answers alone would not show one. The counter is server-wide, so
+ * run this class serially (never with --parallel) on a database server
+ * nothing else uses at the time, as CI does. It is MariaDB's
+ * `Innodb_deadlocks` status, or on MySQL the `lock_deadlocks` metric of
+ * information_schema.INNODB_METRICS (enabled here if it is off). Where
+ * neither can be read, a test that passed is marked incomplete instead.
  */
 class CommerceConcurrencyTest extends TestCase
 {
     use CommerceFixtures;
 
     private static bool $migrated = false;
+
+    /** InnoDB's deadlock count when the test started; null where it cannot be read. */
+    private ?int $deadlocksAtStart = null;
+
+    /** @var list<array<string, mixed>> the workers' answers last collected, for the deadlock message */
+    private array $lastResults = [];
 
     protected function setUp(): void
     {
@@ -61,6 +79,31 @@ class CommerceConcurrencyTest extends TestCase
         }
 
         config(['orders.max_open_unpaid_per_customer' => 1000]);
+
+        $this->deadlocksAtStart = $this->deadlocks();
+    }
+
+    /**
+     * After every test that passed so far: InnoDB detected no deadlock while
+     * it ran. Deadlocks are counted server-wide (see the class comment).
+     */
+    protected function assertPostConditions(): void
+    {
+        parent::assertPostConditions();
+
+        if ($this->deadlocksAtStart === null) {
+            $this->markTestIncomplete(
+                'Passed, but deadlocks were not checked: this server has neither the Innodb_deadlocks status '
+                .'(MariaDB) nor a readable lock_deadlocks metric in information_schema.INNODB_METRICS.',
+            );
+        }
+
+        $this->assertSame(
+            $this->deadlocksAtStart,
+            $this->deadlocks(),
+            'InnoDB detected a deadlock during this test (a retried account deletion hides it from the answers): '
+            .json_encode($this->lastResults),
+        );
     }
 
     public static function tearDownAfterClass(): void
@@ -133,6 +176,8 @@ class CommerceConcurrencyTest extends TestCase
             $this->assertIsArray($result, 'Worker failed: '.$process->getOutput().$process->getErrorOutput());
             $results[] = $result;
         }
+
+        $this->lastResults = $results;
 
         foreach ($results as $result) {
             $this->assertNotSame('ERROR', $result['code'] ?? null, $result['error'] ?? '');
@@ -466,17 +511,15 @@ class CommerceConcurrencyTest extends TestCase
     /**
      * Force an interleaving: run `$hold` (locking reads) in a transaction of
      * this process, start the workers one by one, each only once the ones
-     * before it wait for a lock, then let go. Every worker must finish, and
-     * InnoDB must not have detected a deadlock in the meantime: account
-     * deletion retries one (AccountDeletionService), so the workers' results
-     * alone would not show it.
+     * before it wait for a lock, then let go. Every worker must finish
+     * (results), and InnoDB must not have detected a deadlock in the
+     * meantime, which every test of this class checks (assertPostConditions).
      *
      * @param  list<array<string, mixed>>  $jobs
      * @return list<array<string, mixed>> the workers' results, in order
      */
     private function forced(Closure $hold, array $jobs): array
     {
-        $deadlocks = $this->deadlocks();
         $processes = [];
         DB::beginTransaction();
         try {
@@ -489,20 +532,37 @@ class CommerceConcurrencyTest extends TestCase
             DB::commit();
         }
 
-        $results = $this->results($processes);
-        if ($deadlocks !== null) {
-            $this->assertSame($deadlocks, $this->deadlocks(), 'InnoDB detected a deadlock: '.json_encode($results));
-        }
-
-        return $results;
+        return $this->results($processes);
     }
 
-    /** Deadlocks InnoDB has detected since the server started (MariaDB), or null where the counter does not exist. */
+    /**
+     * Deadlocks InnoDB has detected: MariaDB's `Innodb_deadlocks` status
+     * (since the server started), or on MySQL, which has no such status, the
+     * `lock_deadlocks` metric (since it was enabled; switched on here if it
+     * is off). Null where neither can be read.
+     */
     private function deadlocks(): ?int
     {
         $row = DB::selectOne("show global status like 'Innodb_deadlocks'");
+        if ($row) {
+            return (int) $row->Value;
+        }
 
-        return $row ? (int) $row->Value : null;
+        $metric = fn () => DB::selectOne(
+            "select `count` as n, `status` as s from information_schema.INNODB_METRICS where `name` = 'lock_deadlocks'",
+        );
+        try {
+            $found = $metric();
+            if ($found && $found->s !== 'enabled') {
+                DB::statement("set global innodb_monitor_enable = 'lock_deadlocks'");
+                $found = $metric();
+            }
+
+            return $found && $found->s === 'enabled' ? (int) $found->n : null;
+        } catch (QueryException) {
+            // No such table, or no privilege to enable the metric.
+            return null;
+        }
     }
 
     public function test_a_customer_cancel_holding_its_order_while_the_owner_deletes_their_account_does_not_deadlock(): void
@@ -779,6 +839,59 @@ class CommerceConcurrencyTest extends TestCase
     }
 
     /**
+     * A customer deleting their account gives back the stock of two unpaid
+     * orders at a shop they do not own, while another customer places a
+     * first order there with both items. The deletion holds that business
+     * shared, so the new order does not queue behind it. Two cycles, both
+     * leaving the new order (one attempt) as the likely victim, a 500:
+     *
+     * - Items. Order 1 (the lower id, settled first) has the higher item,
+     *   order 2 the lower one; the new order locks the lower item, then the
+     *   higher. Settled order by order, the deletion held the higher item
+     *   and waited for the lower one, held by the new order, which waited
+     *   for the higher. settleDeletion now locks every item it needs in one
+     *   ascending pass before cancelling anything.
+     * - The customer index. The deletion found its customer's orders with a
+     *   locking scan of (customer_user_id, idempotency_key), which also
+     *   locked the gap after them. The buyer, the next user, has no order
+     *   yet, so its first one falls in that gap: its INSERT waited for the
+     *   deletion, which waited for the item the buyer held. The customer's
+     *   own rows are now locked by primary key.
+     *
+     * The lower item is held here: the new order queues for it first, then
+     * the deletion (which, before the fix, already held the higher item).
+     */
+    public function test_a_customer_deleting_their_account_while_another_customer_orders_the_same_items_does_not_deadlock(): void
+    {
+        $shop = $this->listing(User::factory()->create());
+        $low = $this->product($shop, ['name' => 'Bread', 'stock' => 10]);
+        $high = $this->product($shop, ['name' => 'Pizza', 'stock' => 10]);
+        $this->assertLessThan($high->id, $low->id);
+        $leaving = User::factory()->create();
+        $buyer = User::factory()->create();
+        $first = $this->placed($leaving, $shop, [['itemId' => $high->id, 'quantity' => 1]]);
+        $second = $this->placed($leaving, $shop, [['itemId' => $low->id, 'quantity' => 1]]);
+
+        [$order, $delete] = $this->forced(
+            fn () => DB::table('catalog_items')->where('id', $low->id)->lockForUpdate()->first(),
+            [
+                $this->orderJob($buyer, $shop->id, [['itemId' => $low->id, 'quantity' => 1], ['itemId' => $high->id, 'quantity' => 1]]),
+                ['action' => 'delete-account', 'userId' => $leaving->id],
+            ],
+        );
+
+        $this->assertTrue($order['ok'], json_encode($order));
+        $this->assertTrue($delete['ok'], json_encode($delete));
+        $this->assertNull(User::query()->find($leaving->id));
+        foreach ([$first, $second] as $cancelled) {
+            $this->assertSame(OrderStatus::CANCELLED, $cancelled->refresh()->status);
+        }
+        $this->assertStockReleasedOnce([$first->id, $second->id]);
+        // The leaver's units are back; the buyer's order took one of each.
+        $this->assertSame([9, 9], [$this->stock($low), $this->stock($high)]);
+    }
+
+    /**
      * @param  list<int>  $orderIds
      */
     private function assertStockReleasedOnce(array $orderIds): void
@@ -813,6 +926,46 @@ class CommerceConcurrencyTest extends TestCase
         $this->assertSame(0, Order::query()->whereNull('customer_user_id')->whereIn('status', OrderStatus::unpaid())->count());
         // Every unit taken by an order that is now cancelled is back.
         $this->assertSame(50, $this->stock($pizza));
+    }
+
+    /**
+     * Account deletion caps each lock wait at 10 s (3 attempts stay under
+     * nginx's 60 s), then puts this connection's own value back, also when
+     * the deletion fails.
+     */
+    public function test_account_deletion_shortens_lock_waits_and_restores_the_setting(): void
+    {
+        $timeout = fn () => (int) DB::selectOne('select @@session.innodb_lock_wait_timeout as s')->s;
+        $during = [];
+        $failNext = false;
+        DB::listen(function ($query) use (&$during, &$failNext, $timeout) {
+            if (str_starts_with($query->sql, 'delete from `users`')) {
+                $during[] = $timeout();
+                if ($failNext) {
+                    throw new RuntimeException('deletion failed');
+                }
+            }
+        });
+        DB::statement('set session innodb_lock_wait_timeout = 37');
+
+        $kept = User::factory()->create();
+        $failNext = true;
+        try {
+            app(AccountDeletionService::class)->delete($kept);
+            $this->fail('The deletion did not fail.');
+        } catch (RuntimeException $e) {
+            $this->assertSame('deletion failed', $e->getMessage());
+        }
+        $this->assertSame(37, $timeout());
+        $this->assertNotNull(User::query()->find($kept->id));
+
+        $failNext = false;
+        app(AccountDeletionService::class)->delete($kept);
+        $this->assertSame(37, $timeout());
+        $this->assertNull(User::query()->find($kept->id));
+        $this->assertSame([10, 10], $during);
+
+        DB::statement('set session innodb_lock_wait_timeout = default');
     }
 
     public function test_idempotency_keys_differing_only_in_case_are_distinct(): void

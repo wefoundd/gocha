@@ -11,6 +11,7 @@ use App\Models\CatalogItem;
 use App\Models\CommerceTransition;
 use App\Models\Conversation;
 use App\Models\Order;
+use App\Models\OrderLine;
 use App\Models\Reservation;
 use App\Models\User;
 use App\Models\UserBlock;
@@ -61,7 +62,8 @@ use Throwable;
  *      the business or its owner's account is deleted,
  *   3. the reservation row (when one is involved),
  *   4. the order row,
- *   5. catalog item rows, in ascending id.
+ *   5. catalog item rows, in ascending id (a deletion that closes several
+ *      orders and bookings takes all of its items in one pass, settleDeletion).
  * The system (payment webhook, expiry job, refunds) starts at step 2.
  *
  * Nothing here marks an order paid for a client. `markOrderPaid` and
@@ -800,21 +802,110 @@ class CommerceService
     {
         // Steps 3 and 4 for every row the cascade will touch: all the
         // reservations, then all the orders, of these businesses and of this
-        // customer. Locking reads see the latest rows, and nothing new can
-        // appear while the user and business locks above are held. Item locks
-        // (step 5) come only after all of them, when an order gives its stock
-        // back.
+        // customer. Nothing new can appear while the user and business locks
+        // above are held.
         //
-        // The plain reads after this see the snapshot the caller fixed before
-        // its lock waits (settleAccountDeletion: before the business locks;
-        // settleBusinessDeletion: at the first unlocked read in lockOrder or
-        // lockReservation below, after every lock but the item locks). Rows
-        // committed in that gap can only be orders and bookings of a
-        // business being deleted, made by a create that held the business
-        // (shared) when the snapshot was taken; the customer's own rows were
-        // all there, since a create holds its customer, locked before. Why
-        // each such read is safe:
+        // The rows of a business being deleted are found with locking reads
+        // (they see the latest rows, also those committed after the
+        // snapshot, see below). The business is held exclusively, so the gap
+        // locks of that index scan stop no create at it.
         //
+        // The customer's own rows are locked by primary key, from an
+        // unlocked read of their ids. That read is exact: a create holds its
+        // customer, so every row of this customer was committed before the
+        // user lock and is in the snapshot, and the link only becomes NULL
+        // with this deletion. Not a locking scan of the customer index: its
+        // gap locks stopped another customer's new order or booking whose
+        // index entry fell next to this customer's (a first order, say). That
+        // create, at a business the deletion holds only shared, already held
+        // its items, which the deletion then wanted: a deadlock, the create
+        // the likely victim.
+        $reservations = collect();
+        $orders = collect();
+        foreach ($listingIds as $listingId) {
+            $reservations = $reservations->merge(
+                Reservation::query()->where('business_listing_id', $listingId)->lockForUpdate()->get()->all(),
+            );
+        }
+        if ($customerId !== null) {
+            $ids = Reservation::query()->where('customer_user_id', $customerId)->pluck('id')->all();
+            $reservations = $reservations->merge(
+                $ids === [] ? [] : Reservation::query()->whereKey($ids)->orderBy('id')->lockForUpdate()->get()->all(),
+            );
+        }
+        foreach ($listingIds as $listingId) {
+            $orders = $orders->merge(
+                Order::query()->where('business_listing_id', $listingId)->lockForUpdate()->get()->all(),
+            );
+        }
+        if ($customerId !== null) {
+            $ids = Order::query()->where('customer_user_id', $customerId)->pluck('id')->all();
+            $orders = $orders->merge(
+                $ids === [] ? [] : Order::query()->whereKey($ids)->orderBy('id')->lockForUpdate()->get()->all(),
+            );
+        }
+        $reservations = $reservations->keyBy(fn (Reservation $reservation) => (int) $reservation->id)->sortKeys();
+        $orders = $orders->keyBy(fn (Order $order) => (int) $order->id)->sortKeys();
+
+        $closingBusiness = fn (mixed $listingId) => $listingId !== null
+            && in_array((int) $listingId, $listingIds, true);
+        // Why an order is cancelled here, or null when it stays as it is.
+        $reasonFor = function (Order $order) use ($closingBusiness): ?string {
+            // A reservation's payment moves with its reservation.
+            if ($order->isReservationPayment()) {
+                return null;
+            }
+            if ($closingBusiness($order->business_listing_id)) {
+                return in_array($order->status, OrderStatus::open(), true) ? CommerceReason::BUSINESS_DELETED : null;
+            }
+
+            // The customer's paid order stays: the business still fulfils it.
+            return in_array($order->status, OrderStatus::unpaid(), true) ? CommerceReason::CUSTOMER_DELETED : null;
+        };
+
+        // Step 5, once for the whole settling, before anything is cancelled:
+        // every catalog row this transaction will write or check, in one pass
+        // in ascending id. The products of the orders that give stock back
+        // (releaseStock locks them again, already held), and the services of
+        // the bookings it cancels (a reservation's status UPDATE checks its
+        // catalog item key, a shared lock). Locked order by order instead,
+        // the deletion held the item of one order and waited for the item of
+        // the next, while a new order at a business the deleting customer
+        // buys from (that business is held shared, so the create does not
+        // queue behind the deletion) held the second and waited for the
+        // first: a deadlock, and the create can be the victim.
+        $restocking = $orders->filter(fn (Order $order) => $reasonFor($order) !== null
+            && $order->stock_released_at === null
+            && in_array($order->status, OrderStatus::restockable(), true))->keys();
+        $itemIds = $restocking->isEmpty() ? [] : OrderLine::query()
+            ->whereIn('order_id', $restocking->all())
+            ->where('stock_decremented', true)
+            ->whereNotNull('catalog_item_id')
+            ->pluck('catalog_item_id')
+            ->all();
+        $serviceIds = $reservations
+            ->filter(fn (Reservation $reservation) => in_array($reservation->status, ReservationStatus::holdingSlot(), true))
+            ->pluck('catalog_item_id')
+            ->filter()
+            ->all();
+        $this->lockItems(array_merge($itemIds, $serviceIds));
+
+        // The plain reads from here on see the snapshot fixed before the lock
+        // waits (settleAccountDeletion: before the business locks;
+        // settleBusinessDeletion: at the read of the order lines just above,
+        // or the first unlocked read in lockReservation or lockOrder below,
+        // after every lock but the item locks). Rows committed in that gap
+        // can only be orders and bookings of a business being deleted, made
+        // by a create that held the business (shared) when the snapshot was
+        // taken; the customer's own rows were all there, since a create holds
+        // its customer, locked before. Why each such read is safe:
+        //
+        // - The order lines read above (and again by releaseStock) are
+        //   written once, with the order. An order missing from the snapshot
+        //   is at a business being deleted, whose catalog goes with it in the
+        //   cascade, so no stock is owed back and no item needs locking.
+        //   Everything else that decides the item locks is read from the
+        //   locked rows.
         // - lockReservation / lockOrder read the business id unlocked only to
         //   lock that business, shared. Every business of these rows is
         //   already locked here (exclusive or shared), so a stale id (a
@@ -824,44 +915,17 @@ class CommerceService
         //   link is written once, with the order. A payment order missing
         //   from the snapshot has no reservation found; its reservation is
         //   locked here already and the loop below skips payment orders.
-        // - releaseStock reads the order's lines unlocked: written once, with
-        //   the order. An order missing from the snapshot is at a business
-        //   being deleted, whose catalog goes with it in the cascade, so no
-        //   stock is owed back. Everything else it reads is locked (items).
-        // - CommerceCards reads the chat card message (written once a create
-        //   commits; a missing one only skips a card refresh) and the
-        //   business owner (never changes). An order or booking in a chat
-        //   cannot be in the gap: account deletion locks that business's
-        //   chats first (step 0), and a create in a chat locks it too.
+        // - CommerceCards::announce reads the chat card message (written once
+        //   a create commits) and the business owner (never changes). A card
+        //   missing from the snapshot would skip both the card refresh and
+        //   the "order cancelled" / "reservation cancelled" push, since the
+        //   push is sent only once the card is found. It cannot happen: an
+        //   order or booking with a card is in a chat, account deletion locks
+        //   that business's chats first (step 0), and a create in a chat
+        //   locks it too, so no carded row is in the gap.
         // - Everything else (status, payment, stock_released_at) is read
         //   from the locked rows.
-        $reservations = collect();
-        $orders = collect();
-        foreach ($listingIds as $listingId) {
-            $reservations = $reservations->merge(
-                Reservation::query()->where('business_listing_id', $listingId)->lockForUpdate()->get(['id']),
-            );
-        }
-        if ($customerId !== null) {
-            $reservations = $reservations->merge(
-                Reservation::query()->where('customer_user_id', $customerId)->lockForUpdate()->get(['id']),
-            );
-        }
-        foreach ($listingIds as $listingId) {
-            $orders = $orders->merge(
-                Order::query()->where('business_listing_id', $listingId)->lockForUpdate()->get(['id']),
-            );
-        }
-        if ($customerId !== null) {
-            $orders = $orders->merge(
-                Order::query()->where('customer_user_id', $customerId)->lockForUpdate()->get(['id']),
-            );
-        }
-
-        $closingBusiness = fn (mixed $listingId) => $listingId !== null
-            && in_array((int) $listingId, $listingIds, true);
-
-        foreach ($reservations->pluck('id')->map(fn ($id) => (int) $id)->unique()->sort() as $id) {
+        foreach ($reservations->keys() as $id) {
             [$reservation, $payment] = $this->lockReservation($id);
             if (! in_array($reservation->status, ReservationStatus::holdingSlot(), true)) {
                 continue;
@@ -874,22 +938,10 @@ class CommerceService
             $this->moveReservation($reservation, ReservationStatus::CANCELLED, OrderActor::SYSTEM, null, $reason);
         }
 
-        foreach ($orders->pluck('id')->map(fn ($id) => (int) $id)->unique()->sort() as $id) {
+        foreach ($orders->keys() as $id) {
             [$order] = $this->lockOrder($id);
-            // A reservation's payment moved with its reservation above.
-            if ($order->isReservationPayment()) {
-                continue;
-            }
-
-            if ($closingBusiness($order->business_listing_id)) {
-                if (! in_array($order->status, OrderStatus::open(), true)) {
-                    continue;
-                }
-                $reason = CommerceReason::BUSINESS_DELETED;
-            } elseif (in_array($order->status, OrderStatus::unpaid(), true)) {
-                $reason = CommerceReason::CUSTOMER_DELETED;
-            } else {
-                // The customer's paid order: the business still fulfils it.
+            $reason = $reasonFor($order);
+            if ($reason === null) {
                 continue;
             }
 
