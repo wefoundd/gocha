@@ -411,10 +411,11 @@ return [
         // with the pipeline on, `ai_pipeline.features.catch_up.max_output_tokens` applies.
         'max_output_tokens' => 600,
         // Where the "needs attention" / "follow up" items of GET /api/catch-up come
-        // from (App\Services\CatchUp\Items\CatchUpItemSource). 4-05: the briefs. 4-06
-        // can swap in its own detector here; the response shape and the read-time
-        // visibility check stay the same.
-        'item_source' => \App\Services\CatchUp\Items\BriefItemSource::class,
+        // from (App\Services\CatchUp\Items\CatchUpItemSource). 4-06: the briefs' items
+        // with their signal, minus resolved and dismissed ones (AttentionItemSource);
+        // with `gocha.attention.enabled` off it returns exactly what BriefItemSource
+        // does. The response shape and the read-time visibility check stay the same.
+        'item_source' => \App\Services\CatchUp\Items\AttentionItemSource::class,
         // 4-05 overall summary: one call over a reader's per-chat summaries (never raw
         // messages). Needs the AI pipeline flag (it is paid through AiGate as feature
         // `catch_up_overview`); with the flag off the app shows the old briefing line.
@@ -428,6 +429,31 @@ return [
             'min_refresh_seconds' => 900,
             // Overviews written per sweep run at most (after the per-chat briefs).
             'max_per_run' => 10,
+        ],
+    ],
+
+    // 4-06 attention / follow-up detection (docs/design/ai-pipeline.md section 15).
+    // Off unless turned on, and only with the AI pipeline flag on as well. It adds
+    // no model call: the per-chat Catch Up brief also names each item's signal.
+    'attention' => [
+        'enabled' => (bool) env('GOCHA_ATTENTION_ENABLED', false),
+        // A deadline is shown until this many days after its date (the reader's
+        // time zone is unknown; dates are UTC).
+        'deadline_grace_days' => 1,
+        // A date the model gives must lie between the message's day minus one and
+        // this many days after it; anything else is dropped (the item stays).
+        'max_due_days_ahead' => 366,
+        // Dismiss and undo, per user per minute.
+        'dismiss_per_minute' => 60,
+        'eval' => [
+            // The labelled set `gocha:ai-eval attention` runs.
+            'fixture' => resource_path('ai-eval/attention.json'),
+            // PLACEHOLDERS until agreed with the client: `--enforce` fails the
+            // command when a signal is below either number.
+            'thresholds' => [
+                'precision' => 0.80,
+                'recall' => 0.70,
+            ],
         ],
     ],
 
@@ -692,6 +718,8 @@ return [
             'purge_retry_batch' => 50,
             'purgers' => [
                 App\Services\Ai\Consent\Purgers\CatchUpBriefPurger::class,
+                // 4-06: the person's dismissed Catch Up items.
+                App\Services\Ai\Consent\Purgers\CatchUpDismissalPurger::class,
                 App\Services\Ai\Consent\Purgers\TranscriptPurger::class,
                 App\Services\Ai\Consent\Purgers\MessageTranslationPurger::class,
                 App\Services\Ai\Consent\Purgers\BusinessDraftPurger::class,

@@ -8,6 +8,9 @@ use App\Services\Ai\Output\OutputValidator;
 use App\Services\Ai\Output\TextRules;
 use App\Services\Ai\Prompt\BuiltPrompt;
 use App\Services\Ai\Prompt\PromptBuilder;
+use App\Services\CatchUp\Attention\AttentionContext;
+use App\Services\CatchUp\Attention\AttentionResolution;
+use App\Services\CatchUp\Attention\AttentionSignal;
 use InvalidArgumentException;
 
 class CatchUpBriefValidator
@@ -39,11 +42,20 @@ class CatchUpBriefValidator
      * the brief is read like one written before 4-05: its `attention` strings
      * (under the text rules) are shown without a message to jump to.
      *
+     * 4-06 (`$context` given, detection on): an item may also carry `signal`
+     * (question, promise, deadline) and `dueOn`. The kind then follows from the
+     * signal. Checked against our own rows, not the model's word: a question
+     * must cite a message of someone else and a promise one of the reader's
+     * own, otherwise the item is dropped; the signal is taken off (the item
+     * stays a plain 4-05 one) when the cited message's sender does not allow
+     * the `attention` feature; `dueOn` must be a real date near its message.
+     * Without `$context` those two fields are unknown fields: rejected.
+     *
      * @param  array<string, mixed>  $payload
      * @param  BuiltPrompt|null  $prompt  this chat's prompt; its message references (4-04) are the only ids an item may cite
-     * @return array{summary: string, attention: array<int, string>, plans: array<int, array{when: string, what: string}>, priority: string, items: array<int, array{kind: string, reason: string, messageId: int}>|null}
+     * @return array{summary: string, attention: array<int, string>, plans: array<int, array{when: string, what: string}>, priority: string, items: array<int, array{kind: string, reason: string, messageId: int, signal?: string, dueOn?: string}>|null}
      */
-    public function validate(array $payload, ?BuiltPrompt $prompt = null): array
+    public function validate(array $payload, ?BuiltPrompt $prompt = null, ?AttentionContext $context = null): array
     {
         $allowed = ['summary', 'attention', 'plans', 'priority', 'items'];
         $unknown = array_diff(array_keys($payload), $allowed);
@@ -124,7 +136,7 @@ class CatchUpBriefValidator
             throw new InvalidArgumentException('Catch Up priority must be high, medium, or low.');
         }
 
-        $items = $this->items($payload['items'] ?? [], $prompt);
+        $items = $this->items($payload['items'] ?? [], $prompt, $context);
         if (array_key_exists('items', $payload)) {
             // Older app builds read `attention` as "Needs attention": only those items.
             $attention = array_map(
@@ -164,9 +176,9 @@ class CatchUpBriefValidator
 
     /**
      * @param  mixed  $raw
-     * @return array<int, array{kind: string, reason: string, messageId: int}>
+     * @return array<int, array{kind: string, reason: string, messageId: int, signal?: string, dueOn?: string}>
      */
-    private function items($raw, ?BuiltPrompt $prompt): array
+    private function items($raw, ?BuiltPrompt $prompt, ?AttentionContext $context): array
     {
         if (! is_array($raw) || ! array_is_list($raw) || count($raw) > self::MAX_RAW_ITEMS) {
             throw new InvalidArgumentException('Catch Up items must be a list of up to '.self::MAX_RAW_ITEMS.' objects.');
@@ -179,11 +191,18 @@ class CatchUpBriefValidator
         $seen = [];
 
         foreach ($raw as $item) {
-            if (! is_array($item) || array_diff(array_keys($item), ['kind', 'reason', 'messageId']) !== []) {
+            $fields = $context !== null ? ['kind', 'signal', 'reason', 'messageId', 'dueOn'] : ['kind', 'reason', 'messageId'];
+            if (! is_array($item) || array_diff(array_keys($item), $fields) !== []) {
                 throw new InvalidArgumentException('Catch Up items must be objects with kind, reason and messageId.');
             }
 
             $kind = is_string($item['kind'] ?? null) ? strtolower(trim($item['kind'])) : '';
+            // 4-06: the signal decides the kind. Only read when detection is on.
+            $signal = $context !== null && is_string($item['signal'] ?? null) ? strtolower(trim($item['signal'])) : null;
+            $signal = AttentionSignal::isSignal($signal) ? $signal : null;
+            if ($signal !== null) {
+                $kind = AttentionSignal::kindFor($signal);
+            }
             if (! in_array($kind, self::KINDS, true) || ! is_string($item['reason'] ?? null) || $prompt === null) {
                 continue;
             }
@@ -207,19 +226,59 @@ class CatchUpBriefValidator
                 continue;
             }
 
-            $key = $kind.':'.$messageId;
+            $dueOn = null;
+            if ($signal !== null) {
+                $facts = $context->messages[$messageId] ?? null;
+                // A question comes from someone else, a promise from the reader: our rows decide.
+                if ($facts === null
+                    || ($signal === AttentionSignal::QUESTION && $facts['viewer'])
+                    || ($signal === AttentionSignal::PROMISE && ! $facts['viewer'])) {
+                    continue;
+                }
+                if (! $facts['allowed']) {
+                    // Its sender did not agree to the attention feature: a plain 4-05 item.
+                    $signal = null;
+                } elseif ($signal !== AttentionSignal::QUESTION) {
+                    $dueOn = self::dueOn($item['dueOn'] ?? null, $facts['day']);
+                }
+            }
+
+            $key = ($signal ?? $kind).':'.$messageId;
             if (isset($seen[$key])) {
                 continue;
             }
             $seen[$key] = true;
 
-            $items[] = ['kind' => $kind, 'reason' => $reason, 'messageId' => $messageId];
+            $items[] = ['kind' => $kind, 'reason' => $reason, 'messageId' => $messageId]
+                + ($signal !== null ? ['signal' => $signal] : [])
+                + ($dueOn !== null ? ['dueOn' => $dueOn] : []);
             if (count($items) >= $max) {
                 break;
             }
         }
 
         return $items;
+    }
+
+    /**
+     * The date an item is due, when the model gave a real one that lies near
+     * its message: from the day before the message to `max_due_days_ahead`
+     * after it. Anything else is no date (the item is kept).
+     */
+    private static function dueOn(mixed $value, string $messageDay): ?string
+    {
+        $due = AttentionResolution::day($value);
+        $sent = AttentionResolution::day($messageDay);
+        if ($due === null || $sent === null) {
+            return null;
+        }
+
+        $ahead = max(1, (int) config('gocha.attention.max_due_days_ahead', 366));
+        if ($due->lt($sent->copy()->subDay()) || $due->gt($sent->copy()->addDays($ahead))) {
+            return null;
+        }
+
+        return $due->format('Y-m-d');
     }
 
     private function itemSpec(): OutputSpec

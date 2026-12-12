@@ -1771,6 +1771,14 @@ export type CatchUpItem = {
   conversationName: string;
   messageId: string | null;
   tone: 'critical' | 'warning' | 'info';
+  /**
+   * 4-06, only sent while detection is on: what kind of item it is, the day
+   * it is due (YYYY-MM-DD), and the key to dismiss it with (null: cannot be
+   * dismissed).
+   */
+  signal?: 'question' | 'promise' | 'deadline' | null;
+  dueOn?: string | null;
+  dismissKey?: string | null;
 };
 
 export type CatchUpOverall = {
@@ -1809,6 +1817,22 @@ export type CatchUpPayload = {
 
 export async function fetchCatchUp(): Promise<CatchUpPayload> {
   return apiRequest<CatchUpPayload>(API_PATHS.catchUp);
+}
+
+/** 4-06: dismiss a Catch Up item (its `messageId` and `dismissKey`). It stays dismissed. */
+export async function dismissCatchUpItem(messageId: string, dismissKey: string): Promise<void> {
+  await apiRequest<{ dismissed: boolean }>(API_PATHS.catchUpDismissals, {
+    method: 'POST',
+    body: JSON.stringify({ messageId, signal: dismissKey }),
+  });
+}
+
+/** 4-06: take a dismissal back. */
+export async function restoreCatchUpItem(messageId: string, dismissKey: string): Promise<void> {
+  await apiRequest<{ dismissed: boolean }>(
+    `${API_PATHS.catchUpDismissals}/${encodeURIComponent(messageId)}/${encodeURIComponent(dismissKey)}`,
+    { method: 'DELETE' },
+  );
 }
 
 export type GochaAiHistoryItem = {

@@ -7,6 +7,7 @@ use App\Http\Controllers\Controller;
 use App\Models\CatchUpBrief;
 use App\Models\Conversation;
 use App\Services\CatchUp\CatchUpOverviewGenerator;
+use App\Services\CatchUp\Items\AttentionItemSource;
 use App\Services\CatchUp\Items\CatchUpItem;
 use App\Services\CatchUp\Items\CatchUpItemSource;
 use App\Services\CatchUp\Items\CatchUpItemVisibility;
@@ -26,6 +27,13 @@ use Illuminate\Http\Request;
  * and per conversation `isGroup`, `generatedAt`, `needsAttentionCount`,
  * `followUpCount`. Items come from the configured CatchUpItemSource and are
  * checked against what the reader can see now (CatchUpItemVisibility).
+ *
+ * 4-06 adds to each item, only while `gocha.attention.enabled` and the
+ * pipeline flag are on and the reader holds consent version 2
+ * (AttentionItemSource::activeFor): `signal` (question|promise|deadline|null), `dueOn`
+ * (Y-m-d|null) and `dismissKey` (what POST /api/catch-up/dismissals takes;
+ * null when the item has no message). Resolved and dismissed items are left
+ * out by the item source (AttentionItemSource).
  *
  * Only briefs of chats the reader may open are read (a participant row, and
  * a broadcast list only for its owner: Conversation::scopeListedFor). The
@@ -56,14 +64,10 @@ class CatchUpController extends Controller
             ]);
         }
 
-        // Only chats the reader may open: a broadcast list is its owner's alone.
-        $briefs = CatchUpBrief::query()
-            ->where('user_id', $user->id)
-            ->whereIn('conversation_id', Conversation::query()->listedFor($user)->select('conversations.id'))
-            ->with(['conversation.participants', 'conversation.participantRows'])
-            ->get()
-            ->filter(fn (CatchUpBrief $brief) => $brief->conversation !== null)
-            ->values();
+        $briefs = self::briefsOf($user);
+        // 4-06 fields are only sent while detection is on for this reader: the switch,
+        // the pipeline flag and consent version 2 (a reader below it gets the 4-05 response).
+        $attentionOn = app(AttentionItemSource::class)->activeFor($user);
 
         $items = app(CatchUpItemVisibility::class)->filter(
             $user,
@@ -111,6 +115,11 @@ class CatchUpController extends Controller
                     'tone' => $tone,
                     'rank' => $this->rank($item->priority),
                 ];
+                if ($attentionOn) {
+                    $row['signal'] = $item->signal;
+                    $row['dueOn'] = $item->dueOn;
+                    $row['dismissKey'] = $item->dismissKey();
+                }
                 if ($item->kind === CatchUpItem::FOLLOW_UP) {
                     $followUp[] = $row;
 
@@ -173,6 +182,23 @@ class CatchUpController extends Controller
             'needsAttention' => $this->sortItems($needsAttention),
             'followUp' => $this->sortItems($followUp),
         ]);
+    }
+
+    /**
+     * The reader's briefs of the chats they may open (a broadcast list is its
+     * owner's alone), conversations loaded.
+     *
+     * @return \Illuminate\Support\Collection<int, CatchUpBrief>
+     */
+    public static function briefsOf($user)
+    {
+        return CatchUpBrief::query()
+            ->where('user_id', $user->id)
+            ->whereIn('conversation_id', Conversation::query()->listedFor($user)->select('conversations.id'))
+            ->with(['conversation.participants', 'conversation.participantRows'])
+            ->get()
+            ->filter(fn (CatchUpBrief $brief) => $brief->conversation !== null)
+            ->values();
     }
 
     /**

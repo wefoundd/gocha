@@ -150,9 +150,15 @@ final class PromptBuilder
      * `Member "You"`, and colons are taken out of names, so a name cannot pose
      * as the viewer or as "sender: text" either.
      *
+     * An entry with a `day` ("Thu 2026-03-12", our code's date of the row,
+     * never content) is written as "[ref] (day) who: text": the day sits in
+     * the structured part of the line with the ref, before the sender, so a
+     * date typed into a message cannot pose as it (4-06, PR #122 review).
+     * Entries without `day` are written exactly as before.
+     *
      * When the block is over $maxChars the oldest entries are left out.
      *
-     * @param  iterable<array{who: string, text: string, ref?: string|null, viewer?: bool}>  $entries  oldest first
+     * @param  iterable<array{who: string, text: string, ref?: string|null, viewer?: bool, day?: string}>  $entries  oldest first
      */
     public function entries(string $label, string $description, iterable $entries, int $maxEntryChars, int $maxChars): self
     {
@@ -160,6 +166,13 @@ final class PromptBuilder
         foreach ($entries as $entry) {
             $who = ($entry['viewer'] ?? false) === true ? self::VIEWER : self::otherSender((string) ($entry['who'] ?? ''));
             $line = $who.': '.UntrustedText::line((string) ($entry['text'] ?? ''), $maxEntryChars);
+            $day = $entry['day'] ?? null;
+            if ($day !== null) {
+                if (! is_string($day) || preg_match('/^[A-Z][a-z]{2} \d{4}-\d{2}-\d{2}\z/', $day) !== 1) {
+                    throw new InvalidArgumentException('An entry day is written by our code as "Thu 2026-03-12".');
+                }
+                $line = '('.$day.') '.$line;
+            }
             $ref = $entry['ref'] ?? null;
             if ($ref !== null) {
                 if (! is_string($ref) || preg_match('/^[a-z][0-9]{1,18}$/', $ref) !== 1) {

@@ -75,6 +75,7 @@ export const API_PATHS = {
   broadcastingAuth: '/api/broadcasting/auth',
   statuses: '/api/statuses',
   catchUp: '/api/catch-up',
+  catchUpDismissals: '/api/catch-up/dismissals',
   gochaAiChat: '/api/gocha-ai/chat',
   profileCards: '/api/profile-cards',
   publicProfileCard: (slug: string) => `/api/c/${encodeURIComponent(slug)}`,
