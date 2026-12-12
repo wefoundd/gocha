@@ -55,12 +55,14 @@ use Throwable;
  *   1. the acting user's row (customer or owner): every customer and owner
  *      call takes it first, so the per-customer caps hold and the audit row's
  *      user reference never waits behind an order lock,
- *   2. the business listing row (shared when creating, exclusive when the
- *      business or its owner's account is deleted),
+ *   2. the business listing row: shared when creating and before an
+ *      existing order or reservation is locked (lockOrder, lockReservation;
+ *      a status change takes it anyway, see lockBusinessOf), exclusive when
+ *      the business or its owner's account is deleted,
  *   3. the reservation row (when one is involved),
  *   4. the order row,
  *   5. catalog item rows, in ascending id.
- * The system (payment webhook, expiry job) starts at step 3.
+ * The system (payment webhook, expiry job, refunds) starts at step 2.
  *
  * Nothing here marks an order paid for a client. `markOrderPaid` and
  * `markOrderRefunded` are for the payment webhook (3-14) only.
@@ -742,6 +744,20 @@ class CommerceService
             BusinessListing::query()->whereKey($listingId)->lockForUpdate()->first(['id']);
         }
 
+        // Step 2, shared, for the businesses this customer has orders or
+        // bookings with, before their rows (steps 3 and 4) are locked below:
+        // cancelling them takes these rows anyway (lockBusinessOf). The set
+        // cannot grow while the user is locked, so this plain read, the first
+        // of the transaction, comes after every lock that matters.
+        $customerOf = Order::query()->where('customer_user_id', $user->id)->whereNotNull('business_listing_id')
+            ->distinct()->pluck('business_listing_id')
+            ->merge(Reservation::query()->where('customer_user_id', $user->id)->whereNotNull('business_listing_id')
+                ->distinct()->pluck('business_listing_id'))
+            ->map(fn ($id) => (int) $id)->unique()->diff($listingIds)->sort()->values();
+        foreach ($customerOf as $listingId) {
+            BusinessListing::query()->whereKey($listingId)->sharedLock()->first(['id']);
+        }
+
         $this->settleDeletion($listingIds, (int) $user->id);
     }
 
@@ -1342,6 +1358,7 @@ class CommerceService
     {
         // The link never changes after creation, so it can be read unlocked.
         $reservationId = Reservation::query()->where('order_id', $orderId)->value('id');
+        $this->lockBusinessOf(Order::query()->whereKey($orderId)->value('business_listing_id'));
         $reservation = $reservationId
             ? Reservation::query()->whereKey($reservationId)->lockForUpdate()->first()
             : null;
@@ -1361,6 +1378,7 @@ class CommerceService
      */
     private function lockReservation(int $reservationId): array
     {
+        $this->lockBusinessOf(Reservation::query()->whereKey($reservationId)->value('business_listing_id'));
         $reservation = Reservation::query()->whereKey($reservationId)->lockForUpdate()->first();
         if (! $reservation) {
             throw new OrderException('NOT_FOUND', 'Reservation not found.', 404);
@@ -1371,6 +1389,34 @@ class CommerceService
             : null;
 
         return [$reservation, $order];
+    }
+
+    /**
+     * Step 2, shared, before an existing order or reservation is locked.
+     *
+     * The business foreign key of `orders` and of `reservations` uses the
+     * (business_listing_id, status) index. A status change rewrites that
+     * index entry, and InnoDB checks the foreign key again: a shared lock on
+     * the business row, in the middle of the UPDATE, after the order (and
+     * item) locks. Account and business deletion hold the business row
+     * exclusively and then lock every order and reservation of it through
+     * that same index (the entry, then the row); CatalogService holds it and
+     * then locks an item. A cancel, payment, expiry or refund holding its
+     * order deadlocked with them (1213; CI on PR #118): its UPDATE wanted the
+     * business row, or the index entry the deletion held while it waited for
+     * the order. Taken first,
+     * the lock waits for the deletion instead, and the deletion then finds
+     * the order closed or moves it itself.
+     *
+     * Read unlocked: the business link only ever becomes NULL (its business
+     * deleted, which also deletes the row this would lock), and with NULL
+     * the foreign key takes no lock.
+     */
+    private function lockBusinessOf(mixed $listingId): void
+    {
+        if ($listingId !== null) {
+            BusinessListing::query()->whereKey((int) $listingId)->sharedLock()->first(['id']);
+        }
     }
 
     /**

@@ -82,28 +82,47 @@ class CommerceConcurrencyTest extends TestCase
     private function together(array $jobs): array
     {
         $startAt = microtime(true) + 1.5;
-        $env = [
-            'APP_ENV' => 'testing',
-            'DB_CONNECTION' => config('database.default'),
-            'DB_DATABASE' => DB::connection()->getDatabaseName(),
-            'CACHE_DRIVER' => 'array',
-            'QUEUE_CONNECTION' => 'sync',
-            // 3-14: the workers bind a fake Stripe; this only says "configured".
-            'STRIPE_SECRET_KEY' => 'sk_test_worker',
-        ];
+        $processes = array_map(fn (array $job) => $this->startWorker($job, $startAt), $jobs);
 
-        $processes = [];
-        foreach ($jobs as $job) {
-            $process = new Process(
-                [PHP_BINARY, base_path('tests/Support/commerce_worker.php'), (string) $startAt, json_encode($job)],
-                base_path(),
-                $env,
-            );
-            $process->setTimeout(60);
-            $process->start();
-            $processes[] = $process;
-        }
+        return $this->results($processes);
+    }
 
+    /**
+     * One worker process, started now; it makes its call at `$startAt`
+     * (at once if that has passed).
+     *
+     * @param  array<string, mixed>  $job
+     */
+    private function startWorker(array $job, float $startAt = 0.0): Process
+    {
+        $process = new Process(
+            [PHP_BINARY, base_path('tests/Support/commerce_worker.php'), (string) $startAt, json_encode($job)],
+            base_path(),
+            [
+                'APP_ENV' => 'testing',
+                'DB_CONNECTION' => config('database.default'),
+                'DB_DATABASE' => DB::connection()->getDatabaseName(),
+                'CACHE_DRIVER' => 'array',
+                'QUEUE_CONNECTION' => 'sync',
+                // 3-14: the workers bind a fake Stripe; this only says "configured".
+                'STRIPE_SECRET_KEY' => 'sk_test_worker',
+            ],
+        );
+        $process->setTimeout(60);
+        $process->start();
+
+        return $process;
+    }
+
+    /**
+     * Wait for the workers and fail on anything but a clean answer: no
+     * deadlock, no SQL error.
+     *
+     * @param  list<Process>  $processes
+     * @return list<array<string, mixed>>
+     */
+    private function results(array $processes): array
+    {
         $results = [];
         foreach ($processes as $process) {
             $process->wait();
@@ -112,12 +131,33 @@ class CommerceConcurrencyTest extends TestCase
             $results[] = $result;
         }
 
-        // Nothing but a clean answer: no deadlock, no SQL error.
         foreach ($results as $result) {
             $this->assertNotSame('ERROR', $result['code'] ?? null, $result['error'] ?? '');
         }
 
         return $results;
+    }
+
+    /**
+     * Block until `$count` transactions are waiting for a row lock.
+     *
+     * Poll slowly: InnoDB refreshes `innodb_trx` only when nobody read it for
+     * 0.1 s, so a faster loop keeps reading the same stale copy.
+     */
+    private function waitForLockWaits(int $count): void
+    {
+        $deadline = microtime(true) + 30;
+        while (microtime(true) < $deadline) {
+            usleep(250_000);
+            $waiting = (int) DB::selectOne(
+                "select count(*) as n from information_schema.innodb_trx where trx_state = 'LOCK WAIT'",
+            )->n;
+            if ($waiting >= $count) {
+                return;
+            }
+        }
+
+        $this->fail('Expected '.$count.' transactions waiting for a lock: '.json_encode(DB::select('show full processlist')));
     }
 
     /**
@@ -394,6 +434,100 @@ class CommerceConcurrencyTest extends TestCase
         $this->assertSame([OrderStatus::CANCELLED, true], [$paid->status, $paid->needsRefund()]);
         $this->assertSame(CommerceReason::BUSINESS_DELETED, CommerceTransition::query()
             ->where('subject_type', CommerceTransition::ORDER)->where('subject_id', $paid->id)->orderByDesc('id')->value('reason'));
+    }
+
+    /**
+     * The interleaving behind the CI deadlock of PR #118, forced: a move of
+     * an existing order holds its order row when the owner starts deleting
+     * their account. Changing an order's status rewrites its
+     * (business_listing_id, status) index entry, the index of the business
+     * foreign key, so InnoDB takes a shared lock on the business row in the
+     * middle of that UPDATE. Taken there, after the order lock, it ran
+     * against the deletion (business exclusive, then every order of it).
+     *
+     * This test holds the catalog item, which the move locks right after the
+     * order (stock goes back), until the deletion is waiting too, then lets
+     * both go. Both must finish: no deadlock, nothing lost.
+     *
+     * @param  array<string, mixed>  $job
+     * @return array{0: array<string, mixed>, 1: array<string, mixed>} the move's and the deletion's results
+     */
+    private function moveHeldWhileOwnerDeletes(User $owner, int $pizzaId, array $job): array
+    {
+        DB::beginTransaction();
+        try {
+            DB::table('catalog_items')->where('id', $pizzaId)->lockForUpdate()->first();
+            $move = $this->startWorker($job);
+            $this->waitForLockWaits(1);
+            $delete = $this->startWorker(['action' => 'delete-account', 'userId' => $owner->id]);
+            $this->waitForLockWaits(2);
+        } finally {
+            DB::commit();
+        }
+
+        return $this->results([$move, $delete]);
+    }
+
+    public function test_a_customer_cancel_holding_its_order_while_the_owner_deletes_their_account_does_not_deadlock(): void
+    {
+        $owner = User::factory()->create();
+        $shop = $this->listing($owner);
+        $pizza = $this->product($shop, ['stock' => 10]);
+        $line = [['itemId' => $pizza->id, 'quantity' => 1]];
+        $customer = User::factory()->create();
+        $unpaid = $this->placed($customer, $shop, $line);
+        $paid = $this->placed(User::factory()->create(), $shop, $line);
+        app(CommerceService::class)->markOrderPaid($paid->id, 'pi_'.$paid->id, 1250, 'USD');
+
+        [$cancel, $delete] = $this->moveHeldWhileOwnerDeletes($owner, $pizza->id, [
+            'action' => 'cancel', 'userId' => $customer->id, 'orderId' => $unpaid->id,
+        ]);
+
+        // The cancel got its order first and finished; the deletion then found it closed.
+        $this->assertSame(['ok' => true, 'status' => OrderStatus::CANCELLED], $cancel);
+        $this->assertTrue($delete['ok'], json_encode($delete));
+        $this->assertNull(BusinessListing::query()->find($shop->id));
+        $this->assertSame(CommerceReason::CUSTOMER_CANCELLED, CommerceTransition::query()
+            ->where('subject_type', CommerceTransition::ORDER)->where('subject_id', $unpaid->id)->orderByDesc('id')->value('reason'));
+        $paid->refresh();
+        $this->assertSame([OrderStatus::CANCELLED, true], [$paid->status, $paid->needsRefund()]);
+        // The catalog went with the business; each order gave its stock back, and moved once.
+        $this->assertStockReleasedOnce([$unpaid->id, $paid->id]);
+    }
+
+    public function test_the_expiry_job_holding_an_order_while_the_owner_deletes_their_account_does_not_deadlock(): void
+    {
+        $owner = User::factory()->create();
+        $shop = $this->listing($owner);
+        $pizza = $this->product($shop, ['stock' => 10]);
+        $line = [['itemId' => $pizza->id, 'quantity' => 1]];
+        $due = $this->placed(User::factory()->create(), $shop, $line);
+        Order::query()->whereKey($due->id)->update(['expires_at' => now()->subMinute()]);
+        $paid = $this->placed(User::factory()->create(), $shop, $line);
+        app(CommerceService::class)->markOrderPaid($paid->id, 'pi_'.$paid->id, 1250, 'USD');
+
+        [$expire, $delete] = $this->moveHeldWhileOwnerDeletes($owner, $pizza->id, [
+            'action' => 'expire', 'orderId' => $due->id,
+        ]);
+
+        $this->assertSame(['ok' => true, 'expired' => true], $expire);
+        $this->assertTrue($delete['ok'], json_encode($delete));
+        $this->assertSame(OrderStatus::EXPIRED, $due->refresh()->status);
+        $paid->refresh();
+        $this->assertSame([OrderStatus::CANCELLED, true], [$paid->status, $paid->needsRefund()]);
+        $this->assertStockReleasedOnce([$due->id, $paid->id]);
+    }
+
+    /**
+     * @param  list<int>  $orderIds
+     */
+    private function assertStockReleasedOnce(array $orderIds): void
+    {
+        foreach ($orderIds as $id) {
+            $this->assertNotNull(Order::query()->findOrFail($id)->stock_released_at, 'order '.$id);
+            $this->assertSame(1, CommerceTransition::query()->where('subject_type', CommerceTransition::ORDER)->where('subject_id', $id)
+                ->whereIn('to_status', [OrderStatus::CANCELLED, OrderStatus::EXPIRED])->count(), 'order '.$id);
+        }
     }
 
     public function test_a_customer_deleting_their_account_while_ordering_leaves_nothing_unpaid(): void
