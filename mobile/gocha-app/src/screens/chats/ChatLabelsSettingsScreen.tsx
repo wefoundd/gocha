@@ -7,6 +7,7 @@ import { CtaButton } from '../../components/brand';
 import { SettingsToggleRow } from '../../components/app';
 import { useChat } from '../../chat/ChatContext';
 import { useGochaTheme } from '../../theme';
+import { ScreenContainer } from '../../components/app/ScreenContainer';
 
 const LABEL_COLORS = ['#1B00D8', '#00b8ff', '#ff0055', '#00ff9f', '#f7ff00', '#ff8800', '#9b59b6'];
 
@@ -88,219 +89,23 @@ export function ChatLabelsSettingsScreen() {
   }
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={26} color={theme.colors.primary} />
-      </Pressable>
-      <Text
-        style={{
-          color: theme.colors.cardForeground,
-          fontFamily: theme.typography.serif,
-          fontSize: 26,
-          marginBottom: 16,
-        }}>
-        Chat labels & gestures
-      </Text>
-
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.card,
-          },
-        ]}>
-        <SettingsToggleRow
-          icon="pricetag-outline"
-          label="Enable custom labels"
-          value={preferences.labelsEnabled}
-          onValueChange={setLabelsEnabled}
-        />
-      </View>
-
-      {preferences.labelsEnabled ? (
-        <>
-          {labels.map((label) => (
-            <View
-              key={label.id}
-              style={[
-                styles.labelCard,
-                {
-                  backgroundColor: theme.colors.card,
-                  borderColor: theme.colors.border,
-                  borderRadius: theme.radii.card,
-                },
-              ]}>
-              {editingId === label.id ? (
-                <>
-                  <TextInput
-                    value={editName}
-                    onChangeText={setEditName}
-                    placeholder="Label name"
-                    placeholderTextColor={theme.colors.mutedForeground}
-                    style={[
-                      styles.input,
-                      {
-                        backgroundColor: theme.colors.background,
-                        borderColor: theme.colors.border,
-                        color: theme.colors.cardForeground,
-                        borderRadius: theme.radii.card,
-                      },
-                    ]}
-                  />
-                  <LabelColorPicker colors={LABEL_COLORS} selected={editColor} onSelect={setEditColor} />
-                  <View style={styles.editActions}>
-                    <Pressable onPress={cancelEditing}>
-                      <Text style={{ color: theme.colors.mutedForeground }}>Cancel</Text>
-                    </Pressable>
-                    <Pressable onPress={saveEditing}>
-                      <Text style={{ color: theme.colors.primary, fontWeight: '600' }}>Save</Text>
-                    </Pressable>
-                  </View>
-                </>
-              ) : (
-                <View style={styles.labelRow}>
-                  <View
-                    style={[
-                      styles.dot,
-                      { backgroundColor: label.color, borderRadius: theme.radii.pill },
-                    ]}
-                  />
-                  <Text style={{ color: theme.colors.cardForeground, flex: 1 }}>{label.name}</Text>
-                  <Pressable onPress={() => startEditing(label.id)} style={styles.actionButton}>
-                    <Text style={{ color: theme.colors.primary }}>Edit</Text>
-                  </Pressable>
-                  <Pressable onPress={() => deleteLabel(label.id)} style={styles.actionButton}>
-                    <Text style={{ color: theme.colors.destructive }}>Delete</Text>
-                  </Pressable>
-                </View>
-              )}
-            </View>
-          ))}
-          <TextInput
-            value={newName}
-            onChangeText={setNewName}
-            placeholder="New label name"
-            placeholderTextColor={theme.colors.mutedForeground}
-            style={[
-              styles.input,
-              {
-                backgroundColor: theme.colors.card,
-                borderColor: theme.colors.border,
-                color: theme.colors.cardForeground,
-                borderRadius: theme.radii.card,
-              },
-            ]}
-          />
-          <LabelColorPicker colors={LABEL_COLORS} selected={newColor} onSelect={setNewColor} />
-          <CtaButton
-            label="Add label"
-            onPress={() => {
-              if (!newName.trim()) return;
-              createLabel(newName.trim(), newColor);
-              setNewName('');
-              setNewColor(LABEL_COLORS[(labels.length + 1) % LABEL_COLORS.length]);
-            }}
-          />
-        </>
-      ) : null}
-
-      <Text style={[styles.section, { color: theme.colors.mutedForeground }]}>
-        Security PINs
-      </Text>
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.card,
-          },
-        ]}>
-        <Text style={{ color: theme.colors.mutedForeground, marginBottom: 8, fontSize: 13 }}>
-          Hidden chats PIN {preferences.hiddenChatsPin ? '(set)' : '(not set)'}
-        </Text>
-        <TextInput
-          value={hiddenPin}
-          onChangeText={setHiddenPin}
-          secureTextEntry
-          keyboardType="number-pad"
-          maxLength={6}
-          placeholder="New hidden chats PIN"
-          placeholderTextColor={theme.colors.mutedForeground}
-          style={[
-            styles.input,
-            {
-              backgroundColor: theme.colors.background,
-              borderColor: theme.colors.border,
-              color: theme.colors.cardForeground,
-              borderRadius: theme.radii.card,
-            },
-          ]}
-        />
-        <Pressable
-          onPress={() => {
-            if (hiddenPin.length >= 4) {
-              setHiddenChatsPin(hiddenPin);
-              setHiddenPin('');
-            }
-          }}>
-          <Text style={{ color: theme.colors.primary }}>Save hidden chats PIN</Text>
+    <ScreenContainer edges={['top', 'left', 'right', 'bottom']}>
+      <ScrollView
+        style={{ flex: 1, backgroundColor: theme.colors.background }}
+        contentContainerStyle={styles.content}>
+        <Pressable onPress={() => navigation.goBack()} style={styles.back}>
+          <Ionicons name="chevron-back" size={26} color={theme.colors.primary} />
         </Pressable>
         <Text
           style={{
-            color: theme.colors.mutedForeground,
-            marginTop: 16,
-            marginBottom: 8,
-            fontSize: 13,
+            color: theme.colors.cardForeground,
+            fontFamily: theme.typography.serif,
+            fontSize: 26,
+            marginBottom: 16,
           }}>
-          Chat lock PIN {preferences.chatLockPin ? '(set)' : '(not set)'}
+          Chat labels & gestures
         </Text>
-        <TextInput
-          value={lockPin}
-          onChangeText={setLockPin}
-          secureTextEntry
-          keyboardType="number-pad"
-          maxLength={6}
-          placeholder="New chat lock PIN"
-          placeholderTextColor={theme.colors.mutedForeground}
-          style={[
-            styles.input,
-            {
-              backgroundColor: theme.colors.background,
-              borderColor: theme.colors.border,
-              color: theme.colors.cardForeground,
-              borderRadius: theme.radii.card,
-            },
-          ]}
-        />
-        <Pressable
-          onPress={() => {
-            if (lockPin.length >= 4) {
-              setChatLockPin(lockPin);
-              setLockPin('');
-            }
-          }}>
-          <Text style={{ color: theme.colors.primary }}>Save chat lock PIN</Text>
-        </Pressable>
-      </View>
 
-      <Text style={[styles.section, { color: theme.colors.mutedForeground }]}>
-        Swipe gestures
-      </Text>
-      <View style={styles.gestureRow}>
-        <Pressable onPress={() => setSwipePicker('right')}>
-          <Text style={{ color: theme.colors.primary }}>Right: {preferences.swipeRight}</Text>
-        </Pressable>
-        <Pressable onPress={() => setSwipePicker('left')}>
-          <Text style={{ color: theme.colors.primary }}>Left: {preferences.swipeLeft}</Text>
-        </Pressable>
-      </View>
-
-      {swipePicker ? (
         <View
           style={[
             styles.card,
@@ -310,27 +115,225 @@ export function ChatLabelsSettingsScreen() {
               borderRadius: theme.radii.card,
             },
           ]}>
-          {swipeActions.map((action) => (
-            <Pressable
-              key={action}
+          <SettingsToggleRow
+            icon="pricetag-outline"
+            label="Enable custom labels"
+            value={preferences.labelsEnabled}
+            onValueChange={setLabelsEnabled}
+          />
+        </View>
+
+        {preferences.labelsEnabled ? (
+          <>
+            {labels.map((label) => (
+              <View
+                key={label.id}
+                style={[
+                  styles.labelCard,
+                  {
+                    backgroundColor: theme.colors.card,
+                    borderColor: theme.colors.border,
+                    borderRadius: theme.radii.card,
+                  },
+                ]}>
+                {editingId === label.id ? (
+                  <>
+                    <TextInput
+                      value={editName}
+                      onChangeText={setEditName}
+                      placeholder="Label name"
+                      placeholderTextColor={theme.colors.mutedForeground}
+                      style={[
+                        styles.input,
+                        {
+                          backgroundColor: theme.colors.background,
+                          borderColor: theme.colors.border,
+                          color: theme.colors.cardForeground,
+                          borderRadius: theme.radii.card,
+                        },
+                      ]}
+                    />
+                    <LabelColorPicker colors={LABEL_COLORS} selected={editColor} onSelect={setEditColor} />
+                    <View style={styles.editActions}>
+                      <Pressable onPress={cancelEditing}>
+                        <Text style={{ color: theme.colors.mutedForeground }}>Cancel</Text>
+                      </Pressable>
+                      <Pressable onPress={saveEditing}>
+                        <Text style={{ color: theme.colors.primary, fontWeight: '600' }}>Save</Text>
+                      </Pressable>
+                    </View>
+                  </>
+                ) : (
+                  <View style={styles.labelRow}>
+                    <View
+                      style={[
+                        styles.dot,
+                        { backgroundColor: label.color, borderRadius: theme.radii.pill },
+                      ]}
+                    />
+                    <Text style={{ color: theme.colors.cardForeground, flex: 1 }}>{label.name}</Text>
+                    <Pressable onPress={() => startEditing(label.id)} style={styles.actionButton}>
+                      <Text style={{ color: theme.colors.primary }}>Edit</Text>
+                    </Pressable>
+                    <Pressable onPress={() => deleteLabel(label.id)} style={styles.actionButton}>
+                      <Text style={{ color: theme.colors.destructive }}>Delete</Text>
+                    </Pressable>
+                  </View>
+                )}
+              </View>
+            ))}
+            <TextInput
+              value={newName}
+              onChangeText={setNewName}
+              placeholder="New label name"
+              placeholderTextColor={theme.colors.mutedForeground}
+              style={[
+                styles.input,
+                {
+                  backgroundColor: theme.colors.card,
+                  borderColor: theme.colors.border,
+                  color: theme.colors.cardForeground,
+                  borderRadius: theme.radii.card,
+                },
+              ]}
+            />
+            <LabelColorPicker colors={LABEL_COLORS} selected={newColor} onSelect={setNewColor} />
+            <CtaButton
+              label="Add label"
               onPress={() => {
-                if (swipePicker === 'right') {
-                  setSwipeRight(action);
-                } else {
-                  setSwipeLeft(action);
-                }
-                setSwipePicker(null);
+                if (!newName.trim()) return;
+                createLabel(newName.trim(), newColor);
+                setNewName('');
+                setNewColor(LABEL_COLORS[(labels.length + 1) % LABEL_COLORS.length]);
               }}
-              style={{ paddingVertical: 10 }}>
-              <Text style={{ color: theme.colors.cardForeground }}>{action}</Text>
-            </Pressable>
-          ))}
-          <Pressable onPress={() => setSwipePicker(null)}>
-            <Text style={{ color: theme.colors.mutedForeground }}>Cancel</Text>
+            />
+          </>
+        ) : null}
+
+        <Text style={[styles.section, { color: theme.colors.mutedForeground }]}>
+          Security PINs
+        </Text>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: theme.colors.card,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radii.card,
+            },
+          ]}>
+          <Text style={{ color: theme.colors.mutedForeground, marginBottom: 8, fontSize: 13 }}>
+            Hidden chats PIN {preferences.hiddenChatsPin ? '(set)' : '(not set)'}
+          </Text>
+          <TextInput
+            value={hiddenPin}
+            onChangeText={setHiddenPin}
+            secureTextEntry
+            keyboardType="number-pad"
+            maxLength={6}
+            placeholder="New hidden chats PIN"
+            placeholderTextColor={theme.colors.mutedForeground}
+            style={[
+              styles.input,
+              {
+                backgroundColor: theme.colors.background,
+                borderColor: theme.colors.border,
+                color: theme.colors.cardForeground,
+                borderRadius: theme.radii.card,
+              },
+            ]}
+          />
+          <Pressable
+            onPress={() => {
+              if (hiddenPin.length >= 4) {
+                setHiddenChatsPin(hiddenPin);
+                setHiddenPin('');
+              }
+            }}>
+            <Text style={{ color: theme.colors.primary }}>Save hidden chats PIN</Text>
+          </Pressable>
+          <Text
+            style={{
+              color: theme.colors.mutedForeground,
+              marginTop: 16,
+              marginBottom: 8,
+              fontSize: 13,
+            }}>
+            Chat lock PIN {preferences.chatLockPin ? '(set)' : '(not set)'}
+          </Text>
+          <TextInput
+            value={lockPin}
+            onChangeText={setLockPin}
+            secureTextEntry
+            keyboardType="number-pad"
+            maxLength={6}
+            placeholder="New chat lock PIN"
+            placeholderTextColor={theme.colors.mutedForeground}
+            style={[
+              styles.input,
+              {
+                backgroundColor: theme.colors.background,
+                borderColor: theme.colors.border,
+                color: theme.colors.cardForeground,
+                borderRadius: theme.radii.card,
+              },
+            ]}
+          />
+          <Pressable
+            onPress={() => {
+              if (lockPin.length >= 4) {
+                setChatLockPin(lockPin);
+                setLockPin('');
+              }
+            }}>
+            <Text style={{ color: theme.colors.primary }}>Save chat lock PIN</Text>
           </Pressable>
         </View>
-      ) : null}
-    </ScrollView>
+
+        <Text style={[styles.section, { color: theme.colors.mutedForeground }]}>
+          Swipe gestures
+        </Text>
+        <View style={styles.gestureRow}>
+          <Pressable onPress={() => setSwipePicker('right')}>
+            <Text style={{ color: theme.colors.primary }}>Right: {preferences.swipeRight}</Text>
+          </Pressable>
+          <Pressable onPress={() => setSwipePicker('left')}>
+            <Text style={{ color: theme.colors.primary }}>Left: {preferences.swipeLeft}</Text>
+          </Pressable>
+        </View>
+
+        {swipePicker ? (
+          <View
+            style={[
+              styles.card,
+              {
+                backgroundColor: theme.colors.card,
+                borderColor: theme.colors.border,
+                borderRadius: theme.radii.card,
+              },
+            ]}>
+            {swipeActions.map((action) => (
+              <Pressable
+                key={action}
+                onPress={() => {
+                  if (swipePicker === 'right') {
+                    setSwipeRight(action);
+                  } else {
+                    setSwipeLeft(action);
+                  }
+                  setSwipePicker(null);
+                }}
+                style={{ paddingVertical: 10 }}>
+                <Text style={{ color: theme.colors.cardForeground }}>{action}</Text>
+              </Pressable>
+            ))}
+            <Pressable onPress={() => setSwipePicker(null)}>
+              <Text style={{ color: theme.colors.mutedForeground }}>Cancel</Text>
+            </Pressable>
+          </View>
+        ) : null}
+      </ScrollView>
+    </ScreenContainer>
   );
 }
 

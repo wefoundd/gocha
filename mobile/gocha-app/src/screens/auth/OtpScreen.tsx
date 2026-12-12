@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   TextInput,
   View,
   StyleSheet,
 } from 'react-native';
+import { KeyboardSafeView } from '../../components/ui/KeyboardSafeView';
 
 import { ApiError, fetchAppMeta, type AccountChannel, type OtpAuthMode } from '../../api/client';
 import { confirmPhoneSms, sendPhoneSms } from '../../auth/phoneFirebase';
@@ -140,9 +139,7 @@ export function OtpScreen({ email, channel = 'email', mode, onBack }: Props) {
 
   return (
     <ScreenContainer edges={['top', 'left', 'right', 'bottom']}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.flex}>
+      <KeyboardSafeView style={styles.flex}>
         <View style={styles.content}>
           <BrandText variant="title">Enter your code</BrandText>
           <BrandText muted>
@@ -198,7 +195,7 @@ export function OtpScreen({ email, channel = 'email', mode, onBack }: Props) {
 
           {channel === 'phone' ? <RecaptchaLegalNote /> : null}
         </View>
-      </KeyboardAvoidingView>
+      </KeyboardSafeView>
     </ScreenContainer>
   );
 }

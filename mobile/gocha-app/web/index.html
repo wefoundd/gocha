@@ -42,6 +42,11 @@
       textarea:focus {
         outline: none;
       }
+      html.gocha-light,
+      html.gocha-light body,
+      html.gocha-light #root {
+        background-color: #f6f4fb;
+      }
       .grecaptcha-badge {
         visibility: hidden !important;
         opacity: 0 !important;
@@ -54,6 +59,28 @@
         font-style: normal;
       }
     </style>
+    <script>
+      // Paint the saved theme before the app loads (no flash). Nothing saved
+      // uses the default ('system' follows the device). Keep in step with
+      // DEFAULT_THEME_PREFERENCE in src/theme/themeStore.ts and palette.ts.
+      (function () {
+        try {
+          var DEFAULT_PREFERENCE = 'system';
+          var saved = localStorage.getItem('gocha.theme.mode.v1');
+          var preference =
+            saved === 'dark' || saved === 'light' || saved === 'system' ? saved : DEFAULT_PREFERENCE;
+          var systemDark =
+            window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+          if (preference === 'light' || (preference === 'system' && !systemDark)) {
+            document.documentElement.className += ' gocha-light';
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) meta.setAttribute('content', '#f6f4fb');
+          }
+        } catch (e) {
+          // Storage blocked: keep the dark shell until the app paints.
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

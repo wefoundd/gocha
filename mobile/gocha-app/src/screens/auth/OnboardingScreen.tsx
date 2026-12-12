@@ -1,13 +1,12 @@
 import { useEffect, useState } from 'react';
 import {
   Image,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   View,
   StyleSheet,
 } from 'react-native';
+import { KeyboardSafeView } from '../../components/ui/KeyboardSafeView';
 
 import { fetchAppMeta, type AccountChannel } from '../../api/client';
 import { formatApiError } from '../../api/formatApiError';
@@ -184,9 +183,7 @@ export function OnboardingScreen() {
 
   return (
     <ScreenContainer edges={['top', 'left', 'right', 'bottom']}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.flex}>
+      <KeyboardSafeView style={styles.flex}>
         <ScrollView contentContainerStyle={styles.content}>
           <BrandText variant="title">Set up your profile</BrandText>
           <BrandText muted>
@@ -302,7 +299,7 @@ export function OnboardingScreen() {
             </Pressable>
           ) : null}
         </ScrollView>
-      </KeyboardAvoidingView>
+      </KeyboardSafeView>
     </ScreenContainer>
   );
 }

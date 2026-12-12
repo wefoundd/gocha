@@ -8,6 +8,7 @@ import { CtaButton } from '../../components/brand';
 import { useChat } from '../../chat/ChatContext';
 import { useGochaTheme } from '../../theme';
 import type { ChatsStackParamList } from '../../navigation/types';
+import { ScreenContainer } from '../../components/app/ScreenContainer';
 
 export function ChatLockScreen() {
   const navigation = useNavigation();
@@ -44,55 +45,57 @@ export function ChatLockScreen() {
   }
 
   return (
-    <View style={[styles.root, { backgroundColor: theme.colors.background }]}>
-      <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={26} color={theme.colors.primary} />
-      </Pressable>
-      <Text
-        style={{
-          color: theme.colors.cardForeground,
-          fontFamily: theme.typography.serif,
-          fontSize: 24,
-          marginBottom: 8,
-        }}>
-        Locked chat
-      </Text>
-      <Text style={{ color: theme.colors.mutedForeground, marginBottom: 24 }}>
-        {needsSetup || setupMode
-          ? 'Create a chat lock PIN to open protected conversations.'
-          : `Enter your chat lock PIN to open ${chat?.name ?? 'this chat'}.`}
-      </Text>
+    <ScreenContainer edges={['top', 'left', 'right', 'bottom']}>
+      <View style={[styles.root, { backgroundColor: theme.colors.background }]}>
+        <Pressable onPress={() => navigation.goBack()} style={styles.back}>
+          <Ionicons name="chevron-back" size={26} color={theme.colors.primary} />
+        </Pressable>
+        <Text
+          style={{
+            color: theme.colors.cardForeground,
+            fontFamily: theme.typography.serif,
+            fontSize: 24,
+            marginBottom: 8,
+          }}>
+          Locked chat
+        </Text>
+        <Text style={{ color: theme.colors.mutedForeground, marginBottom: 24 }}>
+          {needsSetup || setupMode
+            ? 'Create a chat lock PIN to open protected conversations.'
+            : `Enter your chat lock PIN to open ${chat?.name ?? 'this chat'}.`}
+        </Text>
 
-      {needsSetup || setupMode ? (
-        <>
-          <TextInputField
-            value={pin}
-            onChangeText={setPin}
-            placeholder="New PIN"
-            theme={theme}
-          />
-          <TextInputField
-            value={confirmPin}
-            onChangeText={setConfirmPin}
-            placeholder="Confirm PIN"
-            theme={theme}
-          />
-          <CtaButton label="Save PIN and open" onPress={savePin} />
-        </>
-      ) : (
-        <>
-          <TextInputField value={pin} onChangeText={setPin} placeholder="PIN" theme={theme} />
-          <CtaButton label="Unlock" onPress={unlock} />
-          <Pressable onPress={() => setSetupMode(true)} style={{ marginTop: 16 }}>
-            <Text style={{ color: theme.colors.primary, textAlign: 'center' }}>Reset PIN</Text>
-          </Pressable>
-        </>
-      )}
+        {needsSetup || setupMode ? (
+          <>
+            <TextInputField
+              value={pin}
+              onChangeText={setPin}
+              placeholder="New PIN"
+              theme={theme}
+            />
+            <TextInputField
+              value={confirmPin}
+              onChangeText={setConfirmPin}
+              placeholder="Confirm PIN"
+              theme={theme}
+            />
+            <CtaButton label="Save PIN and open" onPress={savePin} />
+          </>
+        ) : (
+          <>
+            <TextInputField value={pin} onChangeText={setPin} placeholder="PIN" theme={theme} />
+            <CtaButton label="Unlock" onPress={unlock} />
+            <Pressable onPress={() => setSetupMode(true)} style={{ marginTop: 16 }}>
+              <Text style={{ color: theme.colors.primary, textAlign: 'center' }}>Reset PIN</Text>
+            </Pressable>
+          </>
+        )}
 
-      {error ? (
-        <Text style={{ color: theme.colors.destructive, marginTop: 12 }}>{error}</Text>
-      ) : null}
-    </View>
+        {error ? (
+          <Text style={{ color: theme.colors.destructive, marginTop: 12 }}>{error}</Text>
+        ) : null}
+      </View>
+    </ScreenContainer>
   );
 }
 

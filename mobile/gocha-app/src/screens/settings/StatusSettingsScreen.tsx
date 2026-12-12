@@ -14,6 +14,7 @@ import { openStatusComposer } from '../../navigation/rootNavigation';
 import type { SettingsStackParamList } from '../../navigation/types';
 import { statusExpiresLabel } from '../../status/statusLogic';
 import { useGochaTheme } from '../../theme';
+import { ScreenContainer } from '../../components/app/ScreenContainer';
 
 export function StatusSettingsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<SettingsStackParamList>>();
@@ -72,120 +73,122 @@ export function StatusSettingsScreen() {
   }
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Pressable onPress={() => navigation.goBack()} style={styles.back} accessibilityRole="button">
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans, fontSize: 16 }}>
-          {t('settings.title')}
+    <ScreenContainer>
+      <ScrollView
+        style={{ flex: 1, backgroundColor: theme.colors.background }}
+        contentContainerStyle={styles.content}>
+        <Pressable onPress={() => navigation.goBack()} style={styles.back} accessibilityRole="button">
+          <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
+          <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans, fontSize: 16 }}>
+            {t('settings.title')}
+          </Text>
+        </Pressable>
+
+        <Text
+          style={{
+            color: theme.colors.cardForeground,
+            fontFamily: theme.typography.serif,
+            fontSize: 28,
+            marginBottom: 8,
+          }}>
+          {t('status.myStatus')}
         </Text>
-      </Pressable>
+        <Text
+          style={{
+            color: theme.colors.mutedForeground,
+            fontFamily: theme.typography.sans,
+            fontSize: 15,
+            lineHeight: 22,
+            marginBottom: 20,
+          }}>
+          {t('status.manageHint')}
+        </Text>
 
-      <Text
-        style={{
-          color: theme.colors.cardForeground,
-          fontFamily: theme.typography.serif,
-          fontSize: 28,
-          marginBottom: 8,
-        }}>
-        {t('status.myStatus')}
-      </Text>
-      <Text
-        style={{
-          color: theme.colors.mutedForeground,
-          fontFamily: theme.typography.sans,
-          fontSize: 15,
-          lineHeight: 22,
-          marginBottom: 20,
-        }}>
-        {t('status.manageHint')}
-      </Text>
+        {error ? <Text style={{ color: theme.colors.destructive, marginBottom: 12 }}>{error}</Text> : null}
 
-      {error ? <Text style={{ color: theme.colors.destructive, marginBottom: 12 }}>{error}</Text> : null}
-
-      {(items ?? []).length === 0 ? (
-        <Text style={{ color: theme.colors.mutedForeground, marginBottom: 16 }}>{t('status.empty')}</Text>
-      ) : (
-        (items ?? []).map((item) => (
-          <View
-            key={item.id}
-            style={[
-              styles.row,
-              {
-                backgroundColor: theme.colors.card,
-                borderColor: theme.colors.border,
-                borderRadius: theme.radii.card,
-              },
-            ]}>
-            <Pressable
-              onPress={() => openStatusComposer({ itemId: item.id, afterSave: 'back' })}
-              style={styles.main}
-              accessibilityRole="button"
-              accessibilityLabel={t('status.edit')}>
-              {item.type === 'image' && item.mediaUrl ? (
-                <Image source={{ uri: item.mediaUrl }} style={styles.thumb} />
-              ) : (
-                <View
-                  style={[
-                    styles.thumb,
-                    { backgroundColor: item.type === 'text' ? item.backgroundColor : theme.colors.muted },
-                  ]}>
-                  <Ionicons
-                    name={item.type === 'video' ? 'videocam' : 'text'}
-                    size={16}
-                    color="#fff"
-                  />
+        {(items ?? []).length === 0 ? (
+          <Text style={{ color: theme.colors.mutedForeground, marginBottom: 16 }}>{t('status.empty')}</Text>
+        ) : (
+          (items ?? []).map((item) => (
+            <View
+              key={item.id}
+              style={[
+                styles.row,
+                {
+                  backgroundColor: theme.colors.card,
+                  borderColor: theme.colors.border,
+                  borderRadius: theme.radii.card,
+                },
+              ]}>
+              <Pressable
+                onPress={() => openStatusComposer({ itemId: item.id, afterSave: 'back' })}
+                style={styles.main}
+                accessibilityRole="button"
+                accessibilityLabel={t('status.edit')}>
+                {item.type === 'image' && item.mediaUrl ? (
+                  <Image source={{ uri: item.mediaUrl }} style={styles.thumb} />
+                ) : (
+                  <View
+                    style={[
+                      styles.thumb,
+                      { backgroundColor: item.type === 'text' ? item.backgroundColor : theme.colors.muted },
+                    ]}>
+                    <Ionicons
+                      name={item.type === 'video' ? 'videocam' : 'text'}
+                      size={16}
+                      color="#fff"
+                    />
+                  </View>
+                )}
+                <View style={{ flex: 1 }}>
+                  <Text
+                    numberOfLines={2}
+                    style={{
+                      color: theme.colors.cardForeground,
+                      fontFamily: theme.typography.sans,
+                      fontWeight: '600',
+                    }}>
+                    {item.text?.trim() || (item.type === 'image' ? t('status.photo') : item.type === 'video' ? t('status.video') : t('status.text'))}
+                  </Text>
+                  <Text style={{ color: theme.colors.mutedForeground, fontSize: 13, marginTop: 4 }}>
+                    {statusExpiresLabel(item.expiresAt)}
+                  </Text>
                 </View>
-              )}
-              <View style={{ flex: 1 }}>
-                <Text
-                  numberOfLines={2}
-                  style={{
-                    color: theme.colors.cardForeground,
-                    fontFamily: theme.typography.sans,
-                    fontWeight: '600',
-                  }}>
-                  {item.text?.trim() || (item.type === 'image' ? t('status.photo') : item.type === 'video' ? t('status.video') : t('status.text'))}
-                </Text>
-                <Text style={{ color: theme.colors.mutedForeground, fontSize: 13, marginTop: 4 }}>
-                  {statusExpiresLabel(item.expiresAt)}
-                </Text>
-              </View>
-              <Ionicons name="create-outline" size={18} color={theme.colors.mutedForeground} />
-            </Pressable>
-            <Pressable
-              onPress={() => setDeleteId(item.id)}
-              style={styles.delete}
-              accessibilityRole="button"
-              accessibilityLabel={t('status.delete')}>
-              <Ionicons name="trash-outline" size={18} color={theme.colors.destructive} />
-            </Pressable>
-          </View>
-        ))
-      )}
+                <Ionicons name="create-outline" size={18} color={theme.colors.mutedForeground} />
+              </Pressable>
+              <Pressable
+                onPress={() => setDeleteId(item.id)}
+                style={styles.delete}
+                accessibilityRole="button"
+                accessibilityLabel={t('status.delete')}>
+                <Ionicons name="trash-outline" size={18} color={theme.colors.destructive} />
+              </Pressable>
+            </View>
+          ))
+        )}
 
-      <View style={{ marginTop: 8 }}>
-        <CtaButton
-          label={t('status.add')}
-          onPress={() => openStatusComposer({ afterSave: 'back' })}
+        <View style={{ marginTop: 8 }}>
+          <CtaButton
+            label={t('status.add')}
+            onPress={() => openStatusComposer({ afterSave: 'back' })}
+          />
+        </View>
+
+        <ConfirmDialog
+          visible={deleteId !== null}
+          title={t('status.confirmDeleteTitle')}
+          message={t('status.confirmDeleteBody')}
+          confirmLabel={t('status.delete')}
+          destructive
+          onConfirm={() => {
+            if (!busy) {
+              void confirmDelete();
+            }
+          }}
+          onCancel={() => setDeleteId(null)}
         />
-      </View>
-
-      <ConfirmDialog
-        visible={deleteId !== null}
-        title={t('status.confirmDeleteTitle')}
-        message={t('status.confirmDeleteBody')}
-        confirmLabel={t('status.delete')}
-        destructive
-        onConfirm={() => {
-          if (!busy) {
-            void confirmDelete();
-          }
-        }}
-        onCancel={() => setDeleteId(null)}
-      />
-    </ScrollView>
+      </ScrollView>
+    </ScreenContainer>
   );
 }
 

@@ -34,7 +34,8 @@ function pickFile(accept: string, capture?: boolean): Promise<PickedMedia | null
 
 export const MEDIA_PICKING_SUPPORTED = true;
 
-export async function pickCameraPhoto(): Promise<PickedMedia | null> {
+/** The browser asks for camera access itself; the strings are for the native twin. */
+export async function pickCameraPhoto(_strings?: unknown): Promise<PickedMedia | null> {
   return pickFile('image/*', true);
 }
 

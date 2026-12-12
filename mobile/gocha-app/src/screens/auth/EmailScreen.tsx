@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, View, StyleSheet } from 'react-native';
+import { Pressable, View, StyleSheet } from 'react-native';
+import { KeyboardSafeView } from '../../components/ui/KeyboardSafeView';
 
 import { PHONE_SIGN_IN_SUPPORTED } from '../../auth/phoneSupport';
 import {
@@ -143,9 +144,7 @@ export function EmailScreen({ mode, onCodeSent, onSwitchMode, onBack }: Props) {
 
   return (
     <ScreenContainer edges={['top', 'left', 'right', 'bottom']}>
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={styles.flex}>
+      <KeyboardSafeView style={styles.flex}>
         <View style={styles.content}>
           <BrandText variant="title">
             {isAddingAccount ? 'Link another account' : isSignUp ? 'Create your account' : 'Sign in'}
@@ -288,7 +287,7 @@ export function EmailScreen({ mode, onCodeSent, onSwitchMode, onBack }: Props) {
             </Pressable>
           ) : null}
         </View>
-      </KeyboardAvoidingView>
+      </KeyboardSafeView>
     </ScreenContainer>
   );
 }

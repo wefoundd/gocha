@@ -17,15 +17,24 @@ import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { languageLabel } from '../../i18n/languages';
 import { useGochaTheme } from '../../theme';
+import type { ThemePreference } from '../../theme/themeStore';
+import type { StringKey } from '../../i18n/strings';
+import { ScreenContainer } from '../../components/app/ScreenContainer';
 
 type SettingsNavigationProp = CompositeNavigationProp<
   NativeStackNavigationProp<SettingsStackParamList, 'SettingsHome'>,
   BottomTabNavigationProp<RootTabParamList>
 >;
 
+const THEME_CHOICES: { value: ThemePreference; label: StringKey }[] = [
+  { value: 'system', label: 'settings.theme.system' },
+  { value: 'light', label: 'settings.theme.light' },
+  { value: 'dark', label: 'settings.theme.dark' },
+];
+
 export function SettingsScreen() {
   const navigation = useNavigation<SettingsNavigationProp>();
-  const { theme, mode, setMode } = useGochaTheme();
+  const { theme, preference, setPreference } = useGochaTheme();
   const { accounts } = useAccounts();
   const { user, signOut, deleteAccount, setAiFeaturesEnabled } = useAuth();
   const { t } = useLanguage();
@@ -89,463 +98,478 @@ export function SettingsScreen() {
   }
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Text
-        style={{
-          color: theme.colors.cardForeground,
-          fontFamily: theme.typography.serif,
-          fontSize: 28,
-          marginBottom: 12,
-        }}>
-        {t('settings.title')}
-      </Text>
+    <ScreenContainer>
+      <ScrollView
+        style={{ flex: 1, backgroundColor: theme.colors.background }}
+        contentContainerStyle={styles.content}>
+        <Text
+          style={{
+            color: theme.colors.cardForeground,
+            fontFamily: theme.typography.serif,
+            fontSize: 28,
+            marginBottom: 12,
+          }}>
+          {t('settings.title')}
+        </Text>
 
-      <Pressable
-        onPress={() => navigation.navigate('ProfileSettings')}
-        accessibilityRole="button"
-        style={({ pressed }) => [
-          styles.profileCard,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.card,
-            opacity: pressed ? 0.92 : 1,
-          },
-          Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : null,
-        ]}>
-        <ProfileAvatar
-          avatarUrl={user?.avatarUrl}
-          displayName={user?.chatDisplayName ?? user?.displayName}
-          email={user?.email}
-          userId={user?.id}
-          size={56}
-          style={styles.profileAvatar}
-        />
-        <View style={{ flex: 1 }}>
-          <Text
-            style={{
-              color: theme.colors.cardForeground,
-              fontFamily: theme.typography.sans,
-              fontSize: 18,
-              fontWeight: '600',
-            }}>
-            {user?.chatDisplayName ?? user?.displayName ?? 'Gocha user'}
-          </Text>
-          <Text
-            style={{
-              color: theme.colors.mutedForeground,
-              fontFamily: theme.typography.sans,
-              fontSize: 14,
-            }}>
-            {user?.email ?? user?.phone ?? ''}
-          </Text>
-          {user?.effectiveVerificationStatus === 'verified' ? (
-            <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans, fontSize: 13, marginTop: 4 }}>
-              {t('settings.verified')}
+        <Pressable
+          onPress={() => navigation.navigate('ProfileSettings')}
+          accessibilityRole="button"
+          style={({ pressed }) => [
+            styles.profileCard,
+            {
+              backgroundColor: theme.colors.card,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radii.card,
+              opacity: pressed ? 0.92 : 1,
+            },
+            Platform.OS === 'web' ? ({ cursor: 'pointer' } as object) : null,
+          ]}>
+          <ProfileAvatar
+            avatarUrl={user?.avatarUrl}
+            displayName={user?.chatDisplayName ?? user?.displayName}
+            email={user?.email}
+            userId={user?.id}
+            size={56}
+            style={styles.profileAvatar}
+          />
+          <View style={{ flex: 1 }}>
+            <Text
+              style={{
+                color: theme.colors.cardForeground,
+                fontFamily: theme.typography.sans,
+                fontSize: 18,
+                fontWeight: '600',
+              }}>
+              {user?.chatDisplayName ?? user?.displayName ?? 'Gocha user'}
             </Text>
-          ) : null}
-          {user?.status ? (
             <Text
               style={{
                 color: theme.colors.mutedForeground,
                 fontFamily: theme.typography.sans,
                 fontSize: 14,
-                marginTop: 4,
               }}>
-              {user.status}
+              {user?.email ?? user?.phone ?? ''}
             </Text>
+            {user?.effectiveVerificationStatus === 'verified' ? (
+              <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans, fontSize: 13, marginTop: 4 }}>
+                {t('settings.verified')}
+              </Text>
+            ) : null}
+            {user?.status ? (
+              <Text
+                style={{
+                  color: theme.colors.mutedForeground,
+                  fontFamily: theme.typography.sans,
+                  fontSize: 14,
+                  marginTop: 4,
+                }}>
+                {user.status}
+              </Text>
+            ) : null}
+          </View>
+          <Ionicons name="chevron-forward" size={20} color={theme.colors.mutedForeground} />
+        </Pressable>
+
+        <SectionLabel>{t('settings.account')}</SectionLabel>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: theme.colors.card,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radii.card,
+            },
+          ]}>
+          <Pressable onPress={() => navigation.navigate('Accounts')} style={styles.linkRow}>
+            <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
+              {t('settings.accounts')}
+            </Text>
+            <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
+          </Pressable>
+          <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+          <Pressable onPress={() => navigation.navigate('ProfileMode')} style={styles.linkRow}>
+            <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
+              {t('settings.chatProfile')} ({user?.profileMode ?? 'personal'})
+            </Text>
+            <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
+          </Pressable>
+          <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+          <Pressable onPress={() => navigation.navigate('UsernameSettings')} style={styles.linkRow}>
+            <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
+              {t('settings.username')} {user?.username ? `(@${user.username})` : ''}
+            </Text>
+            <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
+          </Pressable>
+          <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+          <Pressable onPress={() => navigation.navigate('StatusSettings')} style={styles.linkRow}>
+            <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
+              {t('status.myStatus')}
+            </Text>
+            <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
+          </Pressable>
+          <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+          <Pressable onPress={() => navigation.navigate('LanguageSettings')} style={styles.linkRow}>
+            <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
+              {t('settings.language')} ({languageLabel(user?.language)})
+            </Text>
+            <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
+          </Pressable>
+          <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+          <Pressable onPress={() => navigation.navigate('ProfileCards')} style={styles.linkRow}>
+            <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
+              {t('settings.profileCards')}
+            </Text>
+            <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
+          </Pressable>
+          <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+          <Pressable onPress={() => navigation.navigate('MyBusinessListings')} style={styles.linkRow}>
+            <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
+              {t('settings.myListings')}
+            </Text>
+            <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
+          </Pressable>
+          <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+          <Pressable onPress={() => navigation.navigate('BusinessListingForm')} style={styles.linkRow}>
+            <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
+              {t('settings.listBusiness')}
+            </Text>
+            <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
+          </Pressable>
+          {user?.isAdmin ? (
+            <>
+              <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+              <Pressable onPress={() => navigation.navigate('AdminReview')} style={styles.linkRow}>
+                <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
+                  {t('settings.adminReview')}
+                </Text>
+                <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
+              </Pressable>
+            </>
           ) : null}
         </View>
-        <Ionicons name="chevron-forward" size={20} color={theme.colors.mutedForeground} />
-      </Pressable>
 
-      <SectionLabel>{t('settings.account')}</SectionLabel>
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.card,
-          },
-        ]}>
-        <Pressable onPress={() => navigation.navigate('Accounts')} style={styles.linkRow}>
-          <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-            {t('settings.accounts')}
-          </Text>
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
-        </Pressable>
-        <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
-        <Pressable onPress={() => navigation.navigate('ProfileMode')} style={styles.linkRow}>
-          <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-            {t('settings.chatProfile')} ({user?.profileMode ?? 'personal'})
-          </Text>
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
-        </Pressable>
-        <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
-        <Pressable onPress={() => navigation.navigate('UsernameSettings')} style={styles.linkRow}>
-          <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-            {t('settings.username')} {user?.username ? `(@${user.username})` : ''}
-          </Text>
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
-        </Pressable>
-        <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
-        <Pressable onPress={() => navigation.navigate('StatusSettings')} style={styles.linkRow}>
-          <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-            {t('status.myStatus')}
-          </Text>
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
-        </Pressable>
-        <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
-        <Pressable onPress={() => navigation.navigate('LanguageSettings')} style={styles.linkRow}>
-          <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-            {t('settings.language')} ({languageLabel(user?.language)})
-          </Text>
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
-        </Pressable>
-        <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
-        <Pressable onPress={() => navigation.navigate('ProfileCards')} style={styles.linkRow}>
-          <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-            {t('settings.profileCards')}
-          </Text>
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
-        </Pressable>
-        <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
-        <Pressable onPress={() => navigation.navigate('MyBusinessListings')} style={styles.linkRow}>
-          <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-            {t('settings.myListings')}
-          </Text>
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
-        </Pressable>
-        <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
-        <Pressable onPress={() => navigation.navigate('BusinessListingForm')} style={styles.linkRow}>
-          <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-            {t('settings.listBusiness')}
-          </Text>
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
-        </Pressable>
-        {user?.isAdmin ? (
-          <>
-            <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
-            <Pressable onPress={() => navigation.navigate('AdminReview')} style={styles.linkRow}>
-              <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-                {t('settings.adminReview')}
-              </Text>
-              <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
-            </Pressable>
-          </>
-        ) : null}
-      </View>
+        <SectionLabel>{t('settings.chats')}</SectionLabel>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: theme.colors.card,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radii.card,
+            },
+          ]}>
+          <Pressable
+            onPress={() => navigation.navigate('ChatLabelsSettings')}
+            style={styles.linkRow}>
+            <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
+              Labels, lists & swipe gestures
+            </Text>
+            <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
+          </Pressable>
+          <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+          <Pressable
+            onPress={() => navigation.navigate('DisappearingMessagesSettings')}
+            style={styles.linkRow}>
+            <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
+              Disappearing messages
+            </Text>
+            <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
+          </Pressable>
+          <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+          <Pressable onPress={() => navigation.navigate('HiddenChats')} style={styles.linkRow}>
+            <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
+              Hidden chats
+            </Text>
+            <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
+          </Pressable>
+          <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+          <Pressable onPress={() => navigation.navigate('BlockedChats')} style={styles.linkRow}>
+            <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
+              Blocked contacts
+            </Text>
+            <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
+          </Pressable>
+          <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+          <Pressable onPress={() => navigation.navigate('ChatListsSettings')} style={styles.linkRow}>
+            <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
+              Manage chat lists
+            </Text>
+            <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
+          </Pressable>
+        </View>
 
-      <SectionLabel>{t('settings.chats')}</SectionLabel>
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.card,
-          },
-        ]}>
-        <Pressable
-          onPress={() => navigation.navigate('ChatLabelsSettings')}
-          style={styles.linkRow}>
-          <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-            Labels, lists & swipe gestures
+        <SectionLabel>{t('settings.privacy')}</SectionLabel>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: theme.colors.card,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radii.card,
+            },
+          ]}>
+          <SettingsToggleRow
+            icon="shield-checkmark-outline"
+            label="Read receipts"
+            value={settings.privacy.readReceipts}
+            onValueChange={(readReceipts) => void handleSettingChange({ privacy: { readReceipts } })}
+          />
+          <Text
+            style={{
+              color: theme.colors.mutedForeground,
+              fontFamily: theme.typography.sans,
+              fontSize: 13,
+              lineHeight: 18,
+              paddingBottom: 12,
+            }}>
+            When off, people don't see when you've read their messages, and you don't see when they've read
+            yours.
           </Text>
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
-        </Pressable>
-        <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
-        <Pressable
-          onPress={() => navigation.navigate('DisappearingMessagesSettings')}
-          style={styles.linkRow}>
-          <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-            Disappearing messages
-          </Text>
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
-        </Pressable>
-        <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
-        <Pressable onPress={() => navigation.navigate('HiddenChats')} style={styles.linkRow}>
-          <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-            Hidden chats
-          </Text>
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
-        </Pressable>
-        <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
-        <Pressable onPress={() => navigation.navigate('BlockedChats')} style={styles.linkRow}>
-          <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-            Blocked contacts
-          </Text>
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
-        </Pressable>
-        <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
-        <Pressable onPress={() => navigation.navigate('ChatListsSettings')} style={styles.linkRow}>
-          <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-            Manage chat lists
-          </Text>
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
-        </Pressable>
-      </View>
+          {/* No last-seen feature yet; kept off the store builds (guideline 2.1). */}
+          {Platform.OS === 'web' ? (
+            <>
+              <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+              <SettingsToggleRow
+                icon="person-outline"
+                label="Last seen"
+                value={lastSeen}
+                onValueChange={setLastSeen}
+              />
+            </>
+          ) : null}
+        </View>
 
-      <SectionLabel>{t('settings.privacy')}</SectionLabel>
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.card,
-          },
-        ]}>
-        <SettingsToggleRow
-          icon="shield-checkmark-outline"
-          label="Read receipts"
-          value={settings.privacy.readReceipts}
-          onValueChange={(readReceipts) => void handleSettingChange({ privacy: { readReceipts } })}
-        />
-        <Text
-          style={{
-            color: theme.colors.mutedForeground,
-            fontFamily: theme.typography.sans,
-            fontSize: 13,
-            lineHeight: 18,
-            paddingBottom: 12,
-          }}>
-          When off, people don't see when you've read their messages, and you don't see when they've read
-          yours.
-        </Text>
-        {/* No last-seen feature yet; kept off the store builds (guideline 2.1). */}
+        {/* Saved to the account, but nothing sends pushes until 1A-08; kept off the
+            store builds until then (guideline 2.1). */}
         {Platform.OS === 'web' ? (
           <>
-            <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
-            <SettingsToggleRow
-              icon="person-outline"
-              label="Last seen"
-              value={lastSeen}
-              onValueChange={setLastSeen}
-            />
+        <SectionLabel>{t('settings.notifications')}</SectionLabel>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: theme.colors.card,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radii.card,
+            },
+          ]}>
+          <SettingsToggleRow
+            icon="notifications-outline"
+            label="Push notifications"
+            value={settings.notifications.messages}
+            onValueChange={(messages) => void handleSettingChange({ notifications: { messages } })}
+          />
+          <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+          <SettingsToggleRow
+            icon="chatbox-outline"
+            label="Show message preview"
+            value={settings.notifications.previews}
+            onValueChange={(previews) => void handleSettingChange({ notifications: { previews } })}
+          />
+          <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+          <SettingsToggleRow
+            icon="volume-medium-outline"
+            label="Notification sound"
+            value={settings.notifications.sound}
+            onValueChange={(sound) => void handleSettingChange({ notifications: { sound } })}
+          />
+        </View>
           </>
         ) : null}
-      </View>
-
-      {/* Saved to the account, but nothing sends pushes until 1A-08; kept off the
-          store builds until then (guideline 2.1). */}
-      {Platform.OS === 'web' ? (
-        <>
-      <SectionLabel>{t('settings.notifications')}</SectionLabel>
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.card,
-          },
-        ]}>
-        <SettingsToggleRow
-          icon="notifications-outline"
-          label="Push notifications"
-          value={settings.notifications.messages}
-          onValueChange={(messages) => void handleSettingChange({ notifications: { messages } })}
-        />
-        <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
-        <SettingsToggleRow
-          icon="chatbox-outline"
-          label="Show message preview"
-          value={settings.notifications.previews}
-          onValueChange={(previews) => void handleSettingChange({ notifications: { previews } })}
-        />
-        <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
-        <SettingsToggleRow
-          icon="volume-medium-outline"
-          label="Notification sound"
-          value={settings.notifications.sound}
-          onValueChange={(sound) => void handleSettingChange({ notifications: { sound } })}
-        />
-      </View>
-        </>
-      ) : null}
-      {settingsError ? (
-        <Text style={{ color: theme.colors.destructive, marginBottom: 16 }}>{settingsError}</Text>
-      ) : null}
-
-      <SectionLabel>{t('settings.ai')}</SectionLabel>
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.card,
-          },
-        ]}>
-        <SettingsToggleRow
-          icon="sparkles"
-          label="AI features"
-          value={Boolean(user?.aiFeaturesEnabled)}
-          onValueChange={(enabled) => {
-            if (!aiSaving) {
-              void handleAiToggle(enabled);
-            }
-          }}
-        />
-        <Text
-          style={{
-            color: theme.colors.mutedForeground,
-            fontFamily: theme.typography.sans,
-            fontSize: 13,
-            lineHeight: 18,
-            paddingBottom: 12,
-          }}>
-          Translation, Catch Up summaries and Gocha AI send your message text to OpenAI. Off means
-          nothing is sent.
-        </Text>
-        {aiError ? (
-          <Text style={{ color: theme.colors.destructive, paddingBottom: 12 }}>{aiError}</Text>
+        {settingsError ? (
+          <Text style={{ color: theme.colors.destructive, marginBottom: 16 }}>{settingsError}</Text>
         ) : null}
-      </View>
-      {/* Roadmap note, not a feature; hidden on the store builds. */}
-      {Platform.OS === 'web' ? (
-        <>
-      <SectionLabel>GOCHA COLLECTIVE (BUILD 3)</SectionLabel>
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.card,
-          },
-        ]}>
-        <Text
-          style={{
-            color: theme.colors.mutedForeground,
-            fontFamily: theme.typography.sans,
-            fontSize: 14,
-            lineHeight: 20,
-          }}>
-          Collective membership, negotiated discounts, and app linkage ship in Build 3.
-          Phase 2 may start as a standalone website first.
-        </Text>
-      </View>
-        </>
-      ) : null}
 
-      <SectionLabel>{t('settings.appearance')}</SectionLabel>
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.card,
-          },
-        ]}>
-        <SettingsToggleRow
-          icon={mode === 'light' ? 'sunny-outline' : 'moon-outline'}
-          label={t('settings.lightMode')}
-          value={mode === 'light'}
-          onValueChange={(enabled) => setMode(enabled ? 'light' : 'dark')}
-        />
-      </View>
+        <SectionLabel>{t('settings.ai')}</SectionLabel>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: theme.colors.card,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radii.card,
+            },
+          ]}>
+          <SettingsToggleRow
+            icon="sparkles"
+            label="AI features"
+            value={Boolean(user?.aiFeaturesEnabled)}
+            onValueChange={(enabled) => {
+              if (!aiSaving) {
+                void handleAiToggle(enabled);
+              }
+            }}
+          />
+          <Text
+            style={{
+              color: theme.colors.mutedForeground,
+              fontFamily: theme.typography.sans,
+              fontSize: 13,
+              lineHeight: 18,
+              paddingBottom: 12,
+            }}>
+            Translation, Catch Up summaries and Gocha AI send your message text to OpenAI. Off means
+            nothing is sent.
+          </Text>
+          {aiError ? (
+            <Text style={{ color: theme.colors.destructive, paddingBottom: 12 }}>{aiError}</Text>
+          ) : null}
+        </View>
+        {/* Roadmap note, not a feature; hidden on the store builds. */}
+        {Platform.OS === 'web' ? (
+          <>
+        <SectionLabel>GOCHA COLLECTIVE (BUILD 3)</SectionLabel>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: theme.colors.card,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radii.card,
+            },
+          ]}>
+          <Text
+            style={{
+              color: theme.colors.mutedForeground,
+              fontFamily: theme.typography.sans,
+              fontSize: 14,
+              lineHeight: 20,
+            }}>
+            Collective membership, negotiated discounts, and app linkage ship in Build 3.
+            Phase 2 may start as a standalone website first.
+          </Text>
+        </View>
+          </>
+        ) : null}
 
-      <SectionLabel>LEGAL & SUPPORT</SectionLabel>
-      <View
-        style={[
-          styles.card,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.card,
-          },
-        ]}>
-        <Pressable onPress={() => openLink(LEGAL_URLS.privacy)} style={styles.linkRow} accessibilityRole="link">
-          <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-            Privacy Policy
-          </Text>
-          <Ionicons name="open-outline" size={18} color={theme.colors.mutedForeground} />
-        </Pressable>
-        <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
-        <Pressable onPress={() => openLink(LEGAL_URLS.terms)} style={styles.linkRow} accessibilityRole="link">
-          <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-            Terms of Use
-          </Text>
-          <Ionicons name="open-outline" size={18} color={theme.colors.mutedForeground} />
-        </Pressable>
-        <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+        <SectionLabel>{t('settings.appearance')}</SectionLabel>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: theme.colors.card,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radii.card,
+            },
+          ]}>
+          {/* System / Light / Dark (device test fixes; replaced the "Light mode" switch). */}
+          {THEME_CHOICES.map((choice, index) => {
+            const isSelected = preference === choice.value;
+            return (
+              <View key={choice.value}>
+                {index > 0 ? <View style={[styles.divider, { backgroundColor: theme.colors.border }]} /> : null}
+                <Pressable
+                  onPress={() => setPreference(choice.value)}
+                  style={styles.linkRow}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: isSelected }}>
+                  <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
+                    {t(choice.label)}
+                  </Text>
+                  {isSelected ? <Ionicons name="checkmark" size={20} color={theme.colors.primary} /> : null}
+                </Pressable>
+              </View>
+            );
+          })}
+        </View>
+
+        <SectionLabel>LEGAL & SUPPORT</SectionLabel>
+        <View
+          style={[
+            styles.card,
+            {
+              backgroundColor: theme.colors.card,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radii.card,
+            },
+          ]}>
+          <Pressable onPress={() => openLink(LEGAL_URLS.privacy)} style={styles.linkRow} accessibilityRole="link">
+            <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
+              Privacy Policy
+            </Text>
+            <Ionicons name="open-outline" size={18} color={theme.colors.mutedForeground} />
+          </Pressable>
+          <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+          <Pressable onPress={() => openLink(LEGAL_URLS.terms)} style={styles.linkRow} accessibilityRole="link">
+            <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
+              Terms of Use
+            </Text>
+            <Ionicons name="open-outline" size={18} color={theme.colors.mutedForeground} />
+          </Pressable>
+          <View style={[styles.divider, { backgroundColor: theme.colors.border }]} />
+          <Pressable
+            onPress={() => openLink(`mailto:${LEGAL_URLS.supportEmail}`)}
+            style={styles.linkRow}
+            accessibilityRole="link">
+            <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
+              Contact support ({LEGAL_URLS.supportEmail})
+            </Text>
+            <Ionicons name="mail-outline" size={18} color={theme.colors.mutedForeground} />
+          </Pressable>
+        </View>
+
         <Pressable
-          onPress={() => openLink(`mailto:${LEGAL_URLS.supportEmail}`)}
-          style={styles.linkRow}
-          accessibilityRole="link">
-          <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-            Contact support ({LEGAL_URLS.supportEmail})
+          onPress={handleSignOut}
+          style={[
+            styles.signOutCard,
+            {
+              backgroundColor: theme.colors.card,
+              borderColor: theme.colors.border,
+              borderRadius: theme.radii.card,
+            },
+          ]}>
+          <Text
+            style={{
+              color: theme.colors.destructive,
+              fontFamily: theme.typography.sans,
+              fontSize: theme.typography.body,
+              textAlign: 'center',
+            }}>
+            {accounts.length > 1 ? t('settings.signOutThis') : t('settings.signOut')}
           </Text>
-          <Ionicons name="mail-outline" size={18} color={theme.colors.mutedForeground} />
         </Pressable>
-      </View>
 
-      <Pressable
-        onPress={handleSignOut}
-        style={[
-          styles.signOutCard,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.border,
-            borderRadius: theme.radii.card,
-          },
-        ]}>
-        <Text
-          style={{
-            color: theme.colors.destructive,
-            fontFamily: theme.typography.sans,
-            fontSize: theme.typography.body,
-            textAlign: 'center',
-          }}>
-          {accounts.length > 1 ? t('settings.signOutThis') : t('settings.signOut')}
-        </Text>
-      </Pressable>
+        <Pressable
+          onPress={() => setConfirmDelete(true)}
+          disabled={deleting}
+          accessibilityRole="button"
+          style={[
+            styles.signOutCard,
+            {
+              backgroundColor: theme.colors.card,
+              borderColor: theme.colors.destructive,
+              borderRadius: theme.radii.card,
+              opacity: deleting ? 0.6 : 1,
+            },
+          ]}>
+          <Text
+            style={{
+              color: theme.colors.destructive,
+              fontFamily: theme.typography.sans,
+              fontSize: theme.typography.body,
+              textAlign: 'center',
+            }}>
+            {deleting ? 'Deleting account…' : 'Delete account'}
+          </Text>
+        </Pressable>
+        {deleteError ? (
+          <Text style={{ color: theme.colors.destructive, textAlign: 'center', marginTop: 8 }}>
+            {deleteError}
+          </Text>
+        ) : null}
 
-      <Pressable
-        onPress={() => setConfirmDelete(true)}
-        disabled={deleting}
-        accessibilityRole="button"
-        style={[
-          styles.signOutCard,
-          {
-            backgroundColor: theme.colors.card,
-            borderColor: theme.colors.destructive,
-            borderRadius: theme.radii.card,
-            opacity: deleting ? 0.6 : 1,
-          },
-        ]}>
-        <Text
-          style={{
-            color: theme.colors.destructive,
-            fontFamily: theme.typography.sans,
-            fontSize: theme.typography.body,
-            textAlign: 'center',
-          }}>
-          {deleting ? 'Deleting account…' : 'Delete account'}
-        </Text>
-      </Pressable>
-      {deleteError ? (
-        <Text style={{ color: theme.colors.destructive, textAlign: 'center', marginTop: 8 }}>
-          {deleteError}
-        </Text>
-      ) : null}
-
-      <ConfirmDialog
-        visible={confirmDelete}
-        title="Delete your account?"
-        message="This permanently deletes your account, profile, messages you sent, statuses, profile cards and business listings. This cannot be undone."
-        confirmLabel="Delete account"
-        destructive
-        onConfirm={() => void handleDeleteAccount()}
-        onCancel={() => setConfirmDelete(false)}
-      />
-    </ScrollView>
+        <ConfirmDialog
+          visible={confirmDelete}
+          title="Delete your account?"
+          message="This permanently deletes your account, profile, messages you sent, statuses, profile cards and business listings. This cannot be undone."
+          confirmLabel="Delete account"
+          destructive
+          onConfirm={() => void handleDeleteAccount()}
+          onCancel={() => setConfirmDelete(false)}
+        />
+      </ScrollView>
+    </ScreenContainer>
   );
 }
 

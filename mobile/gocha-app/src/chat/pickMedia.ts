@@ -1,4 +1,4 @@
-import { Alert, Linking, Platform } from 'react-native';
+import { Alert, Linking, PermissionsAndroid, Platform } from 'react-native';
 import type * as DocumentPickerModule from '@react-native-documents/picker';
 import type * as ImagePickerModule from 'react-native-image-picker';
 import type { Asset, ImagePickerResponse } from 'react-native-image-picker';
@@ -30,10 +30,29 @@ function documentPicker(): typeof DocumentPickerModule {
   return require('@react-native-documents/picker');
 }
 
-function openSettingsAlert(title: string, message: string) {
+/** Words for the camera permission messages; pass `t(...)` values. English when left out. */
+export type CameraPermissionStrings = {
+  offTitle: string;
+  offBody: string;
+  deniedTitle: string;
+  deniedBody: string;
+  openSettings: string;
+  notNow: string;
+};
+
+const ENGLISH_CAMERA_STRINGS: CameraPermissionStrings = {
+  offTitle: 'Camera access is off',
+  offBody: 'To take a photo, allow Gocha to use the camera in Settings.',
+  deniedTitle: 'Camera access needed',
+  deniedBody: 'Gocha uses the camera only to take the photo you send. You can still send photos from your gallery.',
+  openSettings: 'Open Settings',
+  notNow: 'Not now',
+};
+
+function openSettingsAlert(strings: CameraPermissionStrings, title: string, message: string) {
   Alert.alert(title, message, [
-    { text: 'Not now', style: 'cancel' },
-    { text: 'Open Settings', onPress: () => void Linking.openSettings() },
+    { text: strings.notNow, style: 'cancel' },
+    { text: strings.openSettings, onPress: () => void Linking.openSettings() },
   ]);
 }
 
@@ -55,15 +74,16 @@ function fromAsset(asset: Asset | undefined, fallbackType: string): PickedMedia 
   };
 }
 
-function handleImagePickerResponse(response: ImagePickerResponse, fallbackType: string): PickedMedia | null {
+function handleImagePickerResponse(
+  response: ImagePickerResponse,
+  fallbackType: string,
+  strings: CameraPermissionStrings = ENGLISH_CAMERA_STRINGS,
+): PickedMedia | null {
   if (response.didCancel) {
     return null;
   }
   if (response.errorCode === 'permission') {
-    openSettingsAlert(
-      'Camera access is off',
-      'Allow Gocha to use the camera in Settings to take a photo.',
-    );
+    openSettingsAlert(strings, strings.offTitle, strings.offBody);
     return null;
   }
   if (response.errorCode === 'camera_unavailable') {
@@ -77,7 +97,42 @@ function handleImagePickerResponse(response: ImagePickerResponse, fallbackType: 
   return fromAsset(response.assets?.[0], fallbackType);
 }
 
-export async function pickCameraPhoto(): Promise<PickedMedia | null> {
+/**
+ * Android: the manifest declares CAMERA (video calls, 1B-05), and then the
+ * system camera app may only be launched once the permission is granted, so
+ * react-native-image-picker refuses until it is asked at runtime. iOS asks on
+ * first use itself (NSCameraUsageDescription).
+ */
+async function ensureCameraPermission(strings: CameraPermissionStrings): Promise<boolean> {
+  if (Platform.OS !== 'android') {
+    return true;
+  }
+  const permission = PermissionsAndroid.PERMISSIONS.CAMERA;
+  if (await PermissionsAndroid.check(permission)) {
+    return true;
+  }
+  const result = await PermissionsAndroid.request(permission);
+  if (result === PermissionsAndroid.RESULTS.GRANTED) {
+    return true;
+  }
+  if (result === PermissionsAndroid.RESULTS.NEVER_ASK_AGAIN) {
+    // The system will not ask again: only Settings can turn it back on.
+    Alert.alert(strings.offTitle, strings.offBody, [
+      { text: strings.notNow, style: 'cancel' },
+      { text: strings.openSettings, onPress: () => void Linking.openSettings() },
+    ]);
+  } else {
+    Alert.alert(strings.deniedTitle, strings.deniedBody, [{ text: strings.notNow, style: 'cancel' }]);
+  }
+  return false;
+}
+
+export async function pickCameraPhoto(
+  strings: CameraPermissionStrings = ENGLISH_CAMERA_STRINGS,
+): Promise<PickedMedia | null> {
+  if (!(await ensureCameraPermission(strings))) {
+    return null;
+  }
   const response = await imagePicker().launchCamera({
     mediaType: 'photo',
     maxWidth: MAX_IMAGE_EDGE,
@@ -86,7 +141,7 @@ export async function pickCameraPhoto(): Promise<PickedMedia | null> {
     saveToPhotos: false,
     cameraType: 'back',
   });
-  return handleImagePickerResponse(response, 'image/jpeg');
+  return handleImagePickerResponse(response, 'image/jpeg', strings);
 }
 
 export async function pickImage(): Promise<PickedMedia | null> {

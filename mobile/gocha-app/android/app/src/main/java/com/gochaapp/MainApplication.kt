@@ -17,8 +17,8 @@ class MainApplication : Application(), ReactApplication {
       context = applicationContext,
       packageList =
         PackageList(this).packages.apply {
-          // Packages that cannot be autolinked yet can be added manually here, for example:
-          // add(MyReactNativePackage())
+          // Reloads the bundle when the layout direction changes (src/i18n/appReload.ts).
+          add(AppReloadPackage())
         },
     )
   }
