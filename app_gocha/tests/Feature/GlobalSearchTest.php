@@ -150,6 +150,63 @@ class GlobalSearchTest extends TestCase
             ->assertJsonPath('people.0.username', 'gigglygoo');
     }
 
+    public function test_global_search_skips_messages_deleted_for_everyone(): void
+    {
+        $alice = User::factory()->create();
+        $bob = User::factory()->create();
+
+        $chat = $this->actingAs($alice)->postJson('/api/conversations', [
+            'participantUserId' => $bob->id,
+        ])->assertCreated()->json('conversation.id');
+
+        $deleted = $this->actingAs($alice)->postJson("/api/conversations/{$chat}/messages", [
+            'text' => 'quarterly secret to unsend',
+        ])->json('message.id');
+        $this->actingAs($alice)->postJson("/api/conversations/{$chat}/messages", [
+            'text' => 'quarterly plan that stays',
+        ])->assertCreated();
+
+        $this->actingAs($alice)
+            ->postJson("/api/conversations/{$chat}/messages/{$deleted}/delete", ['scope' => 'everyone'])
+            ->assertOk();
+
+        // The body stays on the row, so the other person must not find it either.
+        foreach ([$alice, $bob] as $viewer) {
+            $this->actingAs($viewer)->getJson('/api/search?q=quarterly')
+                ->assertOk()
+                ->assertJsonCount(1, 'messages')
+                ->assertJsonPath('messages.0.text', 'quarterly plan that stays');
+        }
+    }
+
+    public function test_global_search_skips_messages_the_searcher_deleted_for_themselves(): void
+    {
+        $alice = User::factory()->create();
+        $bob = User::factory()->create();
+
+        $chat = $this->actingAs($alice)->postJson('/api/conversations', [
+            'participantUserId' => $bob->id,
+        ])->assertCreated()->json('conversation.id');
+
+        $hidden = $this->actingAs($bob)->postJson("/api/conversations/{$chat}/messages", [
+            'text' => 'quarterly note alice hid',
+        ])->json('message.id');
+
+        $this->actingAs($alice)
+            ->postJson("/api/conversations/{$chat}/messages/{$hidden}/delete", ['scope' => 'me'])
+            ->assertOk();
+
+        $this->actingAs($alice)->getJson('/api/search?q=quarterly')
+            ->assertOk()
+            ->assertJsonCount(0, 'messages');
+
+        // A hide is per person: the sender still finds it.
+        $this->actingAs($bob)->getJson('/api/search?q=quarterly')
+            ->assertOk()
+            ->assertJsonCount(1, 'messages')
+            ->assertJsonPath('messages.0.text', 'quarterly note alice hid');
+    }
+
     public function test_repeated_global_search_does_not_invalidate_the_session(): void
     {
         $user = User::factory()->create(['name' => 'Search Stable']);

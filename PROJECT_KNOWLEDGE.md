@@ -135,7 +135,7 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 - **Receipts:**
   - `delivered_at` is set when messages are fetched; `POST /read` sets `read_at` and resets unread to zero.
   - There are no per-reader receipts in groups.
-- **Deleting** (`MessageDeletionService`): `scope=me` hides the message for the viewer; `scope=everyone` is allowed for the sender only.
+- **Deleting** (`MessageDeletionService`): `scope=me` hides the message for the viewer; `scope=everyone` is allowed for the sender only. The body stays on the row, so every read path filters `deleted_at` and the viewer's `message_hides` (message list, global search `GlobalSearchController::searchMessages`, Catch Up). Covered by `GlobalSearchTest`.
 - **Typing:** a cache key with a 6-second TTL, polled by the app.
 - **Translation** (`Locale/MessageTranslationService`):
   - Runs inside `toMessagePayload` for each viewer, through OpenAI.
@@ -153,6 +153,8 @@ Route model binding is not scoped. Controllers must check membership and ownersh
 - **Catch Up:**
   - The scheduled command `gocha:catch-up-generate` (every 5 minutes, cache lock, at most 40 calls per run) runs `CatchUpBriefGenerator`.
   - For each user who allows AI, it sends the last 20 messages of each conversation. Only the user's own messages and those from senders who consented are included.
+  - Messages the reader cannot see never reach OpenAI: deleted for everyone (`deleted_at`, body kept on the row), deleted by the reader for themselves (`message_hides`), or from someone blocked in either direction (`UserBlock::hiddenUserIdsFor`). Covered by `CatchUpPrivacyTest`.
+  - A broadcast list is only open to its owner (`Conversation::scopeListedFor`): the sweep skips recipients' participant rows and `GET /catch-up` reads only briefs of chats the reader may open. Migration `2026_12_12_000001_delete_broadcast_recipient_catch_up_briefs` (rows only, safe to re-run) deletes recipient briefs written before. Covered by `CatchUpPrivacyTest`.
   - `CatchUpBriefValidator` checks the result, which is upserted into `catch_up_briefs`.
   - `gocha:catch-up-watchdog` (every 10 minutes) alerts if the heartbeat is stale.
   - `GET /catch-up` reads the stored briefs.

@@ -8,10 +8,12 @@ use App\Models\ConversationParticipant;
 use App\Models\Message;
 use App\Models\PipelineHeartbeat;
 use App\Models\User;
+use App\Models\UserBlock;
 use App\Services\Ai\MeteredOpenAiClient;
 use App\Services\Ai\OpenAiBudgetExceededException;
 use App\Services\Ai\OpenAiCircuitOpenException;
 use App\Services\Alerts\SuperAdminAlerter;
+use App\Support\ConversationType;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -46,8 +48,14 @@ class CatchUpBriefGenerator
         $failures = 0;
 
         try {
+            // Only chats the participant may open: a broadcast list is its owner's
+            // alone (Conversation::scopeListedFor), its recipients get no brief of it.
             $participants = ConversationParticipant::query()
-                ->whereHas('conversation', fn ($query) => $query->whereNotNull('last_message_at'))
+                ->whereHas('conversation', fn ($query) => $query
+                    ->whereNotNull('last_message_at')
+                    ->where(fn ($access) => $access
+                        ->where('conversations.type', '!=', ConversationType::BROADCAST)
+                        ->orWhereColumn('conversations.created_by_user_id', 'conversation_participants.user_id')))
                 ->orderBy('id')
                 ->get();
 
@@ -127,8 +135,7 @@ class CatchUpBriefGenerator
         }
 
         $limit = (int) config('gocha.catch_up.max_messages_per_conversation', 20);
-        $messages = Message::query()
-            ->where('conversation_id', $conversation->id)
+        $messages = $this->visibleMessagesQuery((int) $conversation->id, $user)
             ->with('sender')
             ->orderByDesc('id')
             ->limit($limit)
@@ -193,6 +200,24 @@ class CatchUpBriefGenerator
         ]);
 
         return true;
+    }
+
+    /**
+     * Messages the reader can see: never one deleted for everyone (the body is
+     * kept on the row), never one the reader deleted for themselves, and never
+     * one from a person blocked in either direction (the same rule as search).
+     *
+     * @return \Illuminate\Database\Eloquent\Builder<Message>
+     */
+    private function visibleMessagesQuery(int $conversationId, User $reader)
+    {
+        $hidden = UserBlock::hiddenUserIdsFor((int) $reader->id);
+
+        return Message::query()
+            ->where('conversation_id', $conversationId)
+            ->whereNull('deleted_at')
+            ->whereDoesntHave('hides', fn ($query) => $query->where('user_id', $reader->id))
+            ->when($hidden !== [], fn ($query) => $query->whereNotIn('sender_user_id', $hidden));
     }
 
     /**
