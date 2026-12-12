@@ -56,6 +56,7 @@ class CatchUpController extends Controller
             ]);
         }
 
+        // Only chats the reader may open: a broadcast list is its owner's alone.
         $briefs = CatchUpBrief::query()
             ->where('user_id', $user->id)
             ->whereIn('conversation_id', Conversation::query()->listedFor($user)->select('conversations.id'))

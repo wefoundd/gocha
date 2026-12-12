@@ -149,6 +149,51 @@ class CatchUpTest extends TestCase
      * @param  array<string, mixed>  $payload
      * @return array<string, mixed>
      */
+    public function test_broadcast_list_recipients_get_no_brief_of_the_list(): void
+    {
+        Http::fake([
+            'https://api.openai.com/v1/chat/completions' => Http::response($this->openaiPayload([
+                'summary' => 'A sale was announced.',
+                'attention' => [],
+                'plans' => [],
+                'priority' => 'low',
+            ]), 200),
+        ]);
+
+        [$owner, $bob, $carol] = User::factory()->aiEnabled()->count(3)->create()->all();
+        $list = (int) $this->actingAs($owner)->postJson('/api/conversations', [
+            'type' => 'broadcast',
+            'name' => 'Customers',
+            'participantUserIds' => [$bob->id, $carol->id],
+        ])->assertCreated()->json('conversation.id');
+        $this->actingAs($owner)->postJson("/api/conversations/{$list}/messages", ['text' => 'LIST-SALE today'])->assertCreated();
+
+        $this->artisan('gocha:catch-up-generate')->assertSuccessful();
+
+        // Only the owner has a brief of the list.
+        $this->assertDatabaseHas('catch_up_briefs', ['user_id' => $owner->id, 'conversation_id' => $list]);
+        $this->assertDatabaseMissing('catch_up_briefs', ['user_id' => $bob->id, 'conversation_id' => $list]);
+        $this->assertDatabaseMissing('catch_up_briefs', ['user_id' => $carol->id, 'conversation_id' => $list]);
+
+        // A recipient brief written before the fix is never shown...
+        CatchUpBrief::query()->create([
+            'user_id' => $bob->id, 'conversation_id' => $list, 'summary' => 'RECIPIENT-BRIEF of the list',
+            'attention' => ['RECIPIENT-ATTENTION'], 'plans' => [], 'priority' => 'high', 'generated_at' => now(),
+        ]);
+        $payload = $this->actingAs($bob)->getJson('/api/catch-up')->assertOk()->json();
+        $this->assertNotContains($list, array_column($payload['conversations'], 'id'));
+        $this->assertStringNotContainsString('RECIPIENT-', (string) json_encode($payload));
+        // ...the owner still sees theirs...
+        $this->assertContains($list, array_column($this->actingAs($owner)->getJson('/api/catch-up')->json('conversations'), 'id'));
+
+        // ...and the migration deletes it, and only it (safe to run twice).
+        $migration = require database_path('migrations/2026_12_12_000001_delete_broadcast_recipient_catch_up_briefs.php');
+        $migration->up();
+        $migration->up();
+        $this->assertDatabaseMissing('catch_up_briefs', ['user_id' => $bob->id, 'conversation_id' => $list]);
+        $this->assertDatabaseHas('catch_up_briefs', ['user_id' => $owner->id, 'conversation_id' => $list]);
+    }
+
     private function openaiPayload(array $payload): array
     {
         return [
