@@ -2,7 +2,7 @@
 
 namespace App\Services\CatchUp\Items;
 
-use App\Models\ConversationParticipant;
+use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\User;
 use App\Models\UserBlock;
@@ -15,7 +15,10 @@ use App\Services\Ai\Pipeline\AiConsent;
  * message may have been deleted for everyone, deleted by the reader for
  * themselves, its sender blocked (either way) or their AI consent withdrawn,
  * or the reader may have left the chat. The same rules as the prompt
- * (CatchUpBriefGenerator::visibleMessagesQuery) plus membership, in one query.
+ * (CatchUpBriefGenerator::visibleMessagesQuery) plus access to the chat, in
+ * one query. Access is the shared rule (Conversation::scopeListedFor, as
+ * Conversation::allowsParticipant): a participant row, and a broadcast list
+ * only for its owner.
  */
 class CatchUpItemVisibility
 {
@@ -29,26 +32,10 @@ class CatchUpItemVisibility
      */
     public function filter(User $reader, array $items): array
     {
-        $ids = array_values(array_unique(array_filter(array_map(fn (CatchUpItem $item) => $item->messageId, $items))));
-        $visible = [];
-
-        if ($ids !== []) {
-            $hidden = UserBlock::hiddenUserIdsFor((int) $reader->id);
-            $messages = Message::query()
-                ->whereIn('id', $ids)
-                ->whereNull('deleted_at')
-                ->whereDoesntHave('hides', fn ($query) => $query->where('user_id', $reader->id))
-                ->when($hidden !== [], fn ($query) => $query->whereNotIn('sender_user_id', $hidden))
-                ->whereIn('conversation_id', ConversationParticipant::query()->select('conversation_id')->where('user_id', $reader->id))
-                ->with('sender')
-                ->get(['id', 'conversation_id', 'sender_user_id']);
-
-            foreach ($messages as $message) {
-                if ($this->consent->canProcessMessage($message, AiConsent::CATCH_UP)) {
-                    $visible[(int) $message->id] = (int) $message->conversation_id;
-                }
-            }
-        }
+        $visible = $this->visibleMessageIds(
+            $reader,
+            array_map(fn (CatchUpItem $item) => $item->messageId, $items),
+        );
 
         return array_values(array_filter($items, function (CatchUpItem $item) use ($visible) {
             if ($item->messageId === null) {
@@ -59,5 +46,42 @@ class CatchUpItemVisibility
             // The message must also belong to the chat the item is filed under.
             return ($visible[$item->messageId] ?? null) === $item->conversationId;
         }));
+    }
+
+    /**
+     * Of these message ids, the ones the reader can see now and whose sender
+     * still allows Catch Up, mapped to their conversation id. Also used for
+     * the messages a brief was written from (the overall summary's check).
+     *
+     * @param  array<int, int|null>  $ids
+     * @return array<int, int> message id => conversation id
+     */
+    public function visibleMessageIds(User $reader, array $ids): array
+    {
+        $ids = array_values(array_unique(array_filter(array_map(fn ($id) => (int) $id, $ids), fn (int $id) => $id > 0)));
+        if ($ids === []) {
+            return [];
+        }
+
+        $hidden = UserBlock::hiddenUserIdsFor((int) $reader->id);
+        $visible = [];
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $messages = Message::query()
+                ->whereIn('id', $chunk)
+                ->whereNull('deleted_at')
+                ->whereDoesntHave('hides', fn ($query) => $query->where('user_id', $reader->id))
+                ->when($hidden !== [], fn ($query) => $query->whereNotIn('sender_user_id', $hidden))
+                ->whereIn('conversation_id', Conversation::query()->listedFor($reader)->select('conversations.id'))
+                ->with('sender')
+                ->get(['id', 'conversation_id', 'sender_user_id']);
+
+            foreach ($messages as $message) {
+                if ($this->consent->canProcessMessage($message, AiConsent::CATCH_UP)) {
+                    $visible[(int) $message->id] = (int) $message->conversation_id;
+                }
+            }
+        }
+
+        return $visible;
     }
 }

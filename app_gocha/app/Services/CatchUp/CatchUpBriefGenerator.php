@@ -3,6 +3,7 @@
 namespace App\Services\CatchUp;
 
 use App\Models\CatchUpBrief;
+use App\Models\CatchUpOverview;
 use App\Models\Conversation;
 use App\Models\ConversationParticipant;
 use App\Models\Message;
@@ -22,6 +23,7 @@ use App\Services\Ai\Prompt\BuiltPrompt;
 use App\Services\Ai\Prompt\PromptBuilder;
 use App\Services\Ai\Prompt\PromptSpec;
 use App\Services\Alerts\SuperAdminAlerter;
+use App\Support\ConversationType;
 use App\Support\MessagePreview;
 use App\Support\MessageType;
 use Illuminate\Support\Facades\Cache;
@@ -85,8 +87,14 @@ class CatchUpBriefGenerator
         $failures = 0;
 
         try {
+            // Only chats the participant may open (Conversation::allowsParticipant): a
+            // broadcast list is its owner's alone, its recipients get no brief of it.
             $participants = ConversationParticipant::query()
-                ->whereHas('conversation', fn ($query) => $query->whereNotNull('last_message_at'))
+                ->whereHas('conversation', fn ($query) => $query
+                    ->whereNotNull('last_message_at')
+                    ->where(fn ($access) => $access
+                        ->where('conversations.type', '!=', ConversationType::BROADCAST)
+                        ->orWhereColumn('conversations.created_by_user_id', 'conversation_participants.user_id')))
                 ->orderBy('id')
                 ->get();
 
@@ -179,6 +187,14 @@ class CatchUpBriefGenerator
             return self::SKIPPED;
         }
 
+        // The one access rule (a broadcast list is only open to its owner): no
+        // brief of a chat the reader cannot open, and none left from before.
+        if (! $conversation->allowsParticipant($user)) {
+            $this->forgetBrief((int) $user->id, (int) $conversation->id);
+
+            return self::SKIPPED;
+        }
+
         // Summaries send chat text to OpenAI, so they need the reader's opt-in
         // and only include messages from senders who opted in (guideline 5.1.2).
         // Both rules live in AiConsent.
@@ -200,10 +216,7 @@ class CatchUpBriefGenerator
         if ($messages->isEmpty()) {
             // Nothing left that may be summarized (for example the only other
             // sender turned AI off): an older brief would still show their words.
-            CatchUpBrief::query()
-                ->where('user_id', $user->id)
-                ->where('conversation_id', $conversation->id)
-                ->delete();
+            $this->forgetBrief((int) $user->id, (int) $conversation->id);
 
             return self::SKIPPED;
         }
@@ -215,8 +228,10 @@ class CatchUpBriefGenerator
             ->where('conversation_id', $conversation->id)
             ->first();
 
-        if ($existing && (int) $existing->source_message_id === (int) $latest->id
-            && ! $this->transcriptArrivedSince($messages, $existing->generated_at)) {
+        $entries = $this->transcriptEntries($messages, $user);
+        $sourceHash = $this->sourceHash($entries);
+
+        if ($existing && $this->isCurrent($existing, $sourceHash, $latest, $messages)) {
             return self::SKIPPED;
         }
 
@@ -240,7 +255,7 @@ class CatchUpBriefGenerator
                 ->entries(
                     'chat_transcript',
                     'the chat messages to summarize, one per line as "sender: text"',
-                    $this->transcriptEntries($messages, $user),
+                    $entries,
                     (int) config('gocha.ai.prompt.catch_up_message_chars', 4000),
                     (int) config('gocha.ai.prompt.catch_up_transcript_chars', 120000),
                 )
@@ -271,7 +286,8 @@ class CatchUpBriefGenerator
         // purge then deletes it.
         // The reader is one of them.
         $people = $messages->pluck('sender_user_id')->push($user->id)->map(fn ($id) => (int) $id)->unique()->values()->all();
-        $stored = DB::transaction(function () use ($user, $conversation, $people, $validated, $latest) {
+        $shownIds = array_values(array_filter(array_map(fn (string $ref) => $prompt->messageId($ref), $prompt->references)));
+        $stored = DB::transaction(function () use ($user, $conversation, $people, $validated, $latest, $shownIds, $sourceHash) {
             if (! $this->consent->stillAllowsContentOf($people, AiConsent::CATCH_UP, lock: true)) {
                 return false;
             }
@@ -288,6 +304,8 @@ class CatchUpBriefGenerator
                     'items' => $validated['items'],
                     'priority' => $validated['priority'],
                     'source_message_id' => $latest->id,
+                    'source_message_ids' => $shownIds,
+                    'source_hash' => $sourceHash,
                     'source_created_at' => $latest->created_at,
                     'generated_at' => now(),
                 ],
@@ -363,9 +381,61 @@ class CatchUpBriefGenerator
     }
 
     /**
-     * A voice note of this prompt got its transcript after the brief was
-     * written (4-05): the brief summarized "[Voice message]" and is stale even
-     * though no new message arrived.
+     * Whether the stored brief was written from exactly what the prompt would
+     * hold now. A brief with a `source_hash` (PR #118 review): the same
+     * messages with the same text, voice-note transcripts counted only where
+     * this reader may see them and their sender allows it. A transcript row
+     * that only got a translation, or a transcript this reader may not see,
+     * changes nothing and costs nothing. A message that left the reader's view
+     * (deleted, hidden, sender blocked or withdrawn) changes the set, so the
+     * brief is written again without it. Older briefs keep the earlier rule.
+     *
+     * @param  \Illuminate\Support\Collection<int, Message>  $messages
+     */
+    private function isCurrent(CatchUpBrief $existing, string $sourceHash, Message $latest, $messages): bool
+    {
+        if ($existing->source_hash !== null) {
+            return hash_equals((string) $existing->source_hash, $sourceHash);
+        }
+
+        return (int) $existing->source_message_id === (int) $latest->id
+            && ! $this->transcriptArrivedSince($messages, $existing->generated_at);
+    }
+
+    /**
+     * sha256 of the prompt's entries as they would be sent (reference and
+     * text), without the sender names or the request's random markers.
+     *
+     * @param  list<array{ref: string, who: string, text: string, viewer: bool}>  $entries
+     */
+    private function sourceHash(array $entries): string
+    {
+        return hash('sha256', (string) json_encode(array_map(
+            fn (array $entry) => [$entry['ref'], $entry['text']],
+            $entries,
+        )));
+    }
+
+    /**
+     * Deletes the reader's brief of this chat, and their overall summary with
+     * it: the overview repeats every brief it was written from (PR #118 review).
+     */
+    private function forgetBrief(int $userId, int $conversationId): void
+    {
+        $deleted = CatchUpBrief::query()
+            ->where('user_id', $userId)
+            ->where('conversation_id', $conversationId)
+            ->delete();
+
+        if ($deleted > 0) {
+            CatchUpOverview::query()->where('user_id', $userId)->delete();
+        }
+    }
+
+    /**
+     * Older briefs only (no `source_hash`): a voice note of this prompt got its
+     * transcript after the brief was written (4-05): the brief summarized
+     * "[Voice message]" and is stale even though no new message arrived.
      *
      * @param  \Illuminate\Support\Collection<int, Message>  $messages
      */
@@ -400,7 +470,7 @@ class CatchUpBriefGenerator
      * the reader may see transcripts: the same rules as the chat itself.
      *
      * @param  \Illuminate\Support\Collection<int, Message>  $messages
-     * @return list<array{who: string, text: string, viewer: bool}>
+     * @return list<array{ref: string, who: string, text: string, viewer: bool}>
      */
     private function transcriptEntries($messages, User $viewer): array
     {

@@ -38,6 +38,13 @@ class AppServiceProvider extends ServiceProvider
         // Retrieval (4-03): where embeddings are kept, from gocha.ai_retrieval.store.
         $this->app->bind(\App\Services\Ai\Retrieval\VectorStore::class, fn () => \App\Services\Ai\Retrieval\VectorStoreFactory::make());
 
+        // Catch Up items (4-05): the source named by gocha.catch_up.item_source, the briefs by default.
+        $this->app->bind(\App\Services\CatchUp\Items\CatchUpItemSource::class, function ($app) {
+            $source = $app->make((string) config('gocha.catch_up.item_source', \App\Services\CatchUp\Items\BriefItemSource::class));
+
+            return $source instanceof \App\Services\CatchUp\Items\CatchUpItemSource ? $source : $app->make(\App\Services\CatchUp\Items\BriefItemSource::class);
+        });
+
         // Stripe (3-14): every Stripe call goes through this; tests bind a fake.
         // Built only when first used, so a server without keys still boots.
         $this->app->singleton(StripeGateway::class, function () {

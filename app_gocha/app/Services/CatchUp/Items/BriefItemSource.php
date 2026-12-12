@@ -9,9 +9,12 @@ use Illuminate\Support\Collection;
 /**
  * 4-05: the items the Catch Up brief of each chat produced
  * (`catch_up_briefs.items`, validated against that chat's prompt when
- * written). A brief without items (written before 4-05, or an answer that
- * only had the shipped `attention` strings) shows those strings as "needs
- * attention" without a message to jump to, as the tab always did.
+ * written). Only a brief written before 4-05 (`items` NULL) shows its
+ * `attention` strings, as "needs attention" without a message to jump to, as
+ * the tab always did. A 4-05 brief (`items` is a list, maybe empty) never
+ * does: its `attention` column is only for older app builds, and an answer's
+ * own `attention` strings were never checked against the prompt (PR #118
+ * review).
  */
 class BriefItemSource implements CatchUpItemSource
 {
@@ -21,7 +24,7 @@ class BriefItemSource implements CatchUpItemSource
         foreach ($briefs as $brief) {
             $priority = strtolower((string) $brief->priority);
 
-            if (is_array($brief->items) && $brief->items !== []) {
+            if (is_array($brief->items)) {
                 foreach (array_values($brief->items) as $index => $item) {
                     $kind = is_array($item) ? ($item['kind'] ?? null) : null;
                     $reason = is_array($item) ? trim((string) ($item['reason'] ?? '')) : '';

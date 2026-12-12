@@ -110,9 +110,10 @@ jobs:
         run: php artisan test --filter='AiConsentTest|AiConsentArchitectureTest'
 
       # Catch Up 4-05: the overview query (GROUP BY with HAVING over a left join),
-      # the purge subqueries and the brief/overview row locks on MariaDB.
+      # the purge subqueries, the brief/overview row locks and (PR #118 review) the
+      # due-reader query and the broadcast-recipient delete migration on MariaDB.
       - name: Run Catch Up upgrade tests on MariaDB
-        run: php artisan test --filter='CatchUpUpgradeTest|CatchUpPrivacyTest'
+        run: php artisan test --filter='CatchUpUpgradeTest|CatchUpUpgradeReviewTest|CatchUpPrivacyTest'
 
       # Retrieval (docs/design/ai-retrieval.md): the migration and the portable blob
       # store on the engine and version CI has (10.11 has no VECTOR type; the

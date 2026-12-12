@@ -5,8 +5,8 @@ namespace App\Http\Controllers\Api;
 use App\Services\Ai\Pipeline\AiConsent;
 use App\Http\Controllers\Controller;
 use App\Models\CatchUpBrief;
-use App\Models\CatchUpOverview;
-use App\Services\CatchUp\Items\BriefItemSource;
+use App\Models\Conversation;
+use App\Services\CatchUp\CatchUpOverviewGenerator;
 use App\Services\CatchUp\Items\CatchUpItem;
 use App\Services\CatchUp\Items\CatchUpItemSource;
 use App\Services\CatchUp\Items\CatchUpItemVisibility;
@@ -26,6 +26,11 @@ use Illuminate\Http\Request;
  * and per conversation `isGroup`, `generatedAt`, `needsAttentionCount`,
  * `followUpCount`. Items come from the configured CatchUpItemSource and are
  * checked against what the reader can see now (CatchUpItemVisibility).
+ *
+ * Only briefs of chats the reader may open are read (a participant row, and
+ * a broadcast list only for its owner: Conversation::scopeListedFor). The
+ * shipped `attention` list holds only "needs attention" items, as older
+ * builds label it (PR #118 review).
  */
 class CatchUpController extends Controller
 {
@@ -53,6 +58,7 @@ class CatchUpController extends Controller
 
         $briefs = CatchUpBrief::query()
             ->where('user_id', $user->id)
+            ->whereIn('conversation_id', Conversation::query()->listedFor($user)->select('conversations.id'))
             ->with(['conversation.participants', 'conversation.participantRows'])
             ->get()
             ->filter(fn (CatchUpBrief $brief) => $brief->conversation !== null)
@@ -60,7 +66,7 @@ class CatchUpController extends Controller
 
         $items = app(CatchUpItemVisibility::class)->filter(
             $user,
-            $this->itemSource()->itemsFor($user, $briefs),
+            app(CatchUpItemSource::class)->itemsFor($user, $briefs),
         );
         $itemsByBrief = [];
         foreach ($items as $item) {
@@ -106,11 +112,13 @@ class CatchUpController extends Controller
                 ];
                 if ($item->kind === CatchUpItem::FOLLOW_UP) {
                     $followUp[] = $row;
-                } else {
-                    $needsAttention[] = $row;
-                }
 
-                // Shipped list: the same items, still only shown when visible now.
+                    continue;
+                }
+                $needsAttention[] = $row;
+
+                // Shipped list, which older builds title "Needs attention": only those
+                // items, still only shown when visible now. Never a follow-up.
                 $attention[] = [
                     'id' => $item->id,
                     'conversationId' => (int) $conversation->id,
@@ -150,7 +158,7 @@ class CatchUpController extends Controller
             return strcasecmp($left['name'], $right['name']);
         });
 
-        $overall = $this->overall($user, $consent, $briefs->count());
+        $overall = $this->overall($user, $consent);
         $legacyBriefing = $this->briefingText($attention, $conversations);
 
         return response()->json([
@@ -166,28 +174,22 @@ class CatchUpController extends Controller
         ]);
     }
 
-    private function itemSource(): CatchUpItemSource
-    {
-        $class = (string) config('gocha.catch_up.item_source', BriefItemSource::class);
-        $source = app($class);
-
-        return $source instanceof CatchUpItemSource ? $source : app(BriefItemSource::class);
-    }
-
     /**
-     * The overall summary (4-05) when one was written and the reader may see
-     * it. Null otherwise; the app then shows `briefing`.
+     * The overall summary (4-05) when the reader may see it and it is still
+     * current (CatchUpOverviewGenerator::current: flag and kill switch on,
+     * written from exactly the briefs the reader gets now, every message of
+     * them still visible). Null otherwise; the app then shows `briefing`.
      *
      * @return array{summary: string, generatedAt: string|null, conversationCount: int}|null
      */
-    private function overall($user, AiConsent $consent, int $briefCount): ?array
+    private function overall($user, AiConsent $consent): ?array
     {
-        if ($briefCount === 0 || ! $consent->canShowOutputTo($user, AiConsent::CATCH_UP_OVERVIEW)) {
+        if (! $consent->canShowOutputTo($user, AiConsent::CATCH_UP_OVERVIEW)) {
             return null;
         }
 
-        $overview = CatchUpOverview::query()->where('user_id', $user->id)->first();
-        if (! $overview || trim((string) $overview->summary) === '') {
+        $overview = app(CatchUpOverviewGenerator::class)->current($user);
+        if (! $overview) {
             return null;
         }
 

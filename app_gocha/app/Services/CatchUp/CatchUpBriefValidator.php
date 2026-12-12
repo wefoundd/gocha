@@ -30,13 +30,18 @@ class CatchUpBriefValidator
      * inside a message. The check is the shared one (OutputValidator with the
      * prompt's references, 4-04); without a prompt no item is kept.
      *
-     * `items` (4-05) and `attention` (shipped) are both optional; when items are
-     * present the legacy `attention` strings are their reasons, so older app
-     * builds keep showing the same list.
+     * `items` (4-05) and `attention` (shipped) are both optional. When the
+     * answer has `items`, its own `attention` is ignored (those strings were
+     * never checked against the prompt) and the stored `attention` is the
+     * reasons of the `needs_attention` items only: older app builds show that
+     * list as "Needs attention", and a follow-up is not one (PR #118 review).
+     * An answer in the shipped shape (no `items` key) returns `items` null, so
+     * the brief is read like one written before 4-05: its `attention` strings
+     * (under the text rules) are shown without a message to jump to.
      *
      * @param  array<string, mixed>  $payload
      * @param  BuiltPrompt|null  $prompt  this chat's prompt; its message references (4-04) are the only ids an item may cite
-     * @return array{summary: string, attention: array<int, string>, plans: array<int, array{when: string, what: string}>, priority: string, items: array<int, array{kind: string, reason: string, messageId: int}>}
+     * @return array{summary: string, attention: array<int, string>, plans: array<int, array{when: string, what: string}>, priority: string, items: array<int, array{kind: string, reason: string, messageId: int}>|null}
      */
     public function validate(array $payload, ?BuiltPrompt $prompt = null): array
     {
@@ -64,19 +69,22 @@ class CatchUpBriefValidator
             throw new InvalidArgumentException('Catch Up summary is empty.');
         }
 
-        $payload['attention'] ??= [];
-        if (! is_array($payload['attention']) || count($payload['attention']) > 8) {
-            throw new InvalidArgumentException('Catch Up attention must be an array of up to 8 items.');
-        }
-
+        // The shipped shape (no `items`): its strings, under the text rules. With
+        // `items`, the answer's `attention` is not read at all (see below).
         $attention = [];
-        foreach ($payload['attention'] as $item) {
-            if (! is_string($item)) {
-                throw new InvalidArgumentException('Catch Up attention items must be strings.');
+        if (! array_key_exists('items', $payload)) {
+            if (! is_array($payload['attention']) || count($payload['attention']) > 8) {
+                throw new InvalidArgumentException('Catch Up attention must be an array of up to 8 items.');
             }
-            $text = $this->cleanText($item, 400);
-            if ($text !== '') {
-                $attention[] = $text;
+
+            foreach ($payload['attention'] as $item) {
+                if (! is_string($item)) {
+                    throw new InvalidArgumentException('Catch Up attention items must be strings.');
+                }
+                $text = $this->cleanText($item, 400);
+                if ($text !== '') {
+                    $attention[] = $text;
+                }
             }
         }
 
@@ -117,14 +125,11 @@ class CatchUpBriefValidator
         }
 
         $items = $this->items($payload['items'] ?? [], $prompt);
-        if ($items !== []) {
-            // Older app builds read `attention`: the same items, attention first.
+        if (array_key_exists('items', $payload)) {
+            // Older app builds read `attention` as "Needs attention": only those items.
             $attention = array_map(
                 fn (array $item) => $item['reason'],
-                array_merge(
-                    array_filter($items, fn (array $item) => $item['kind'] === self::NEEDS_ATTENTION),
-                    array_filter($items, fn (array $item) => $item['kind'] === self::FOLLOW_UP),
-                ),
+                array_filter($items, fn (array $item) => $item['kind'] === self::NEEDS_ATTENTION),
             );
         }
 
@@ -133,7 +138,7 @@ class CatchUpBriefValidator
             'attention' => array_values($attention),
             'plans' => array_values($plans),
             'priority' => $priority,
-            'items' => $items,
+            'items' => array_key_exists('items', $payload) ? $items : null,
         ];
     }
 

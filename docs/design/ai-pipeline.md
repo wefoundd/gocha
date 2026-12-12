@@ -362,6 +362,35 @@ bounds the extra queries of a broadcast send at 3 whatever its size.
   cost nothing. Stored in `catch_up_overviews` only if the reader still allows it and every source
   brief is unchanged (brief rows locked). With the flag off nothing is written and the app shows the
   shipped `briefing` line. Kill switch `GOCHA_CATCH_UP_OVERVIEW_ENABLED`.
+- **The overview at read time (PR #118 review).** `GET /api/catch-up` reads it only through
+  `CatchUpOverviewGenerator::current()`: null unless the flag and the kill switch are on, the
+  reader's current `sourceBriefs()` are at least `min_conversations` and their fingerprint equals
+  the stored `source_fingerprint`. `sourceBriefs()` takes only chats the reader may open
+  (`Conversation::scopeListedFor`: a participant row, a broadcast list only for its owner) and drops
+  any brief one of whose `source_message_ids` the reader can no longer see
+  (`CatchUpItemVisibility::visibleMessageIds`: deleted for everyone, hidden by the reader, sender
+  blocked either way or no longer allowing Catch Up). So a block, a deletion for everyone or leaving
+  a chat hides the overview at once. A stale row is deleted on read (only if no newer one was written
+  meanwhile), so the next sweep writes it again; the flag or the kill switch only hides it. Deleting
+  a brief (nothing left to summarize, a broadcast recipient's brief) deletes the reader's overview
+  too. The `open` reasons in the overview prompt come from the configured item source and pass
+  `CatchUpItemVisibility`. `dueReaderIds` counts only briefs `sourceBriefs()` would use, skips
+  readers with fewer than `min_conversations`, and also returns an overview past the refresh time
+  that was written from another number of briefs. Every paid overview call counts toward
+  `max_per_run`, also one whose answer was discarded (`DISCARDED`).
+- **When a brief is written again (PR #118 review).** Each brief stores `source_message_ids` (the
+  messages its prompt showed) and `source_hash` (sha256 of the prompt entries, ref and text,
+  transcripts included only where the reader may see them and the sender allows it). The sweep and
+  the pipeline skip a brief whose hash is unchanged: a transcript row that only got a translation,
+  or a transcript this reader may not see, costs nothing; a message that left the reader's view
+  changes the set, so the brief is written again without it. Briefs from before keep the earlier
+  rule (newest message id, transcript arrived since) until they are next written.
+- **Broadcast lists (PR #118 review).** A broadcast list is only open to its owner, so only the
+  owner gets a brief of it: the sweep skips recipients' participant rows, `refresh()` asks
+  `Conversation::allowsParticipant` and deletes a brief it may not keep, and the read paths
+  (`GET /api/catch-up`, `CatchUpItemVisibility`, `sourceBriefs()`) use `scopeListedFor`. Migration
+  `2026_12_12_000001_delete_broadcast_recipient_catch_up_briefs` deletes recipients' briefs written
+  before (rows only; the same file is on main and phase/3).
 - **What a brief may contain, flag on and off**: the reader's latest 20 visible messages, and of
   those only the ones whose sender agreed to AI (`AiConsent`). Since 4-05 a voice note carries its
   finished transcript (cut to 1500 characters) when its sender allows `transcription` and the reader
