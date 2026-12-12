@@ -56,6 +56,25 @@ class AccountDeletionService
             ? []
             : Conversation::query()->whereIn('business_listing_id', $listingIds)->pluck('id')->all();
 
+        // Up to 3 attempts: a deadlock (1213) or a lock wait timeout rolls the
+        // whole attempt back and Laravel runs it again; the store rules say
+        // deletion must not fail. The lock order (docs/design/orders.md
+        // section 5) avoids the deadlocks we know of; this covers the rest.
+        // Running it again is safe:
+        // - InnoDB rolled back everything the attempt wrote, and the next one
+        //   is a new transaction with its own snapshot, so it settles the
+        //   orders and bookings from scratch: each moves once, from what is
+        //   committed (a cancel, a refund request, stock given back).
+        // - Everything else in the closure is a database write too. What
+        //   must leave the database waits for the commit: refund and
+        //   PaymentIntent jobs, chat card events and pushes are DB::afterCommit
+        //   callbacks, and Laravel drops the callbacks of a rolled-back
+        //   transaction (DatabaseTransactionsManager::rollback). The files are
+        //   deleted after the transaction returns.
+        // - The user is deleted with a query, not $user->delete(): that marks
+        //   the model as gone, and on a second attempt would skip the delete.
+        // Laravel retries only an outermost transaction; nothing calls this
+        // inside another one.
         DB::transaction(function () use ($user, $conversationIds, $businessChatIds) {
             // Lock order (docs/design/orders.md section 5): the conversations
             // first, as a message send does, then the user. A sender in one of
@@ -95,11 +114,12 @@ class AccountDeletionService
                 ]);
             Reservation::query()->where('customer_user_id', $user->id)->update(['customer_note' => null]);
 
-            $user->delete();
+            User::query()->whereKey($user->id)->delete();
 
             // The user's messages are gone (cascade); fix list previews that showed them.
             $this->refreshLastMessages($conversationIds);
-        });
+        }, 3);
+        $user->exists = false;
 
         $this->deleteFiles($user, $files);
 

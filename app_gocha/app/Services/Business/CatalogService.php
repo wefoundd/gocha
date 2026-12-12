@@ -203,10 +203,21 @@ class CatalogService
         });
     }
 
-    /** Soft delete: the row stays for orders that point at it (3-10); the photo stays too. */
+    /**
+     * Soft delete: the row stays for orders that point at it (3-10); the photo
+     * stays too. The business is locked first, as for every write here:
+     * setting `deleted_at` rewrites the item's (business_listing_id,
+     * deleted_at, sort_order) entry, the business foreign key's index, and
+     * InnoDB then takes a shared lock on the business row, after the item.
+     * An account or business deletion holds the business and locks the item
+     * when an order gives its stock back (docs/design/orders.md section 5).
+     */
     public function delete(CatalogItem $item): void
     {
-        $item->delete();
+        DB::transaction(function () use ($item) {
+            $this->lockBusiness($item->business);
+            $item->delete();
+        });
     }
 
     public function storePhoto(CatalogItem $item, string $contents, string $extension): CatalogItem
