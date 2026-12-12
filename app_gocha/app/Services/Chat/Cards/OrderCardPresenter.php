@@ -61,7 +61,20 @@ class OrderCardPresenter implements CardPresenter
             ]);
         }
 
-        $role = CommerceCardRole::forOrder($order, $viewer);
+        return $this->forOrder($order, CommerceCardRole::forOrder($order, $viewer));
+    }
+
+    /**
+     * The card of an order for one side, without a chat message: the customer's
+     * order routes return it (`card`), and a draft made in Gocha AI chat (4-09)
+     * is shown with it. The same card the business chat would draw.
+     *
+     * @param  string|null  $role  CommerceCardRole::CUSTOMER, OWNER, or null for a reader with no buttons
+     * @return array<string, mixed>
+     */
+    public function forOrder(Order $order, ?string $role): array
+    {
+        $order->loadMissing('lines');
         $flags = $order->toPayload($role === CommerceCardRole::OWNER ? OrderActor::BUSINESS : OrderActor::CUSTOMER);
         $next = $role === null ? [] : $flags['nextStatuses'];
         $status = (string) $order->status;

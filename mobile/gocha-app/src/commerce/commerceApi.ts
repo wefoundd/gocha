@@ -45,6 +45,15 @@ export async function requestReservation(businessId: number, input: RequestReser
   return payload.reservation;
 }
 
+/**
+ * The customer's card of one of their orders, as the business chat would draw it
+ * (4-09: a draft made in Gocha AI chat has no chat message to carry it).
+ */
+export async function fetchOrderCard(orderId: number): Promise<unknown> {
+  const payload = await apiRequest<{ card?: unknown }>(`${API_PATHS.myOrders}/${orderId}`);
+  return payload.card ?? null;
+}
+
 /** A card button's request (commerceCard.ts `commerceStepFor`). The answer is not used: the card comes from the chat. */
 export async function sendCommerceRequest(path: string, body: Record<string, unknown>): Promise<void> {
   await apiRequest<unknown>(path, { method: 'POST', body: JSON.stringify(body) });

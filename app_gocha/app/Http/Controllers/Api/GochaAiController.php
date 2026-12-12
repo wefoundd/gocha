@@ -6,6 +6,7 @@ use App\Services\Ai\Pipeline\AiConsent;
 use App\Http\Controllers\Controller;
 use App\Services\GochaAi\FindIt\FindIt;
 use App\Services\GochaAi\GochaAiChatService;
+use App\Services\GochaAi\Ordering\AiOrdering;
 use App\Services\GochaAi\GochaAiRequestException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,6 +20,7 @@ class GochaAiController extends Controller
         private readonly GochaAiChatService $chat,
         private readonly AiConsent $consent,
         private readonly FindIt $findIt,
+        private readonly AiOrdering $ordering,
     ) {
     }
 
@@ -40,11 +42,14 @@ class GochaAiController extends Controller
 
         $correlationId = 'gocha-ai-'.Str::uuid()->toString();
 
-        // 4-08 "Find it": only while its switches are on and this person may use
-        // retrieval. Otherwise the shipped path and the shipped response, unchanged.
-        if ($this->findIt->availableFor($request->user())) {
+        // 4-08 "Find it" and 4-09 AI ordering: each only while its switches are on and
+        // this person may use it. Otherwise the shipped path and the shipped response,
+        // unchanged. Each adds its own key to the response, and only while it is on.
+        $findIt = $this->findIt->availableFor($request->user());
+        $ordering = $this->ordering->availableFor($request->user());
+        if ($findIt || $ordering) {
             try {
-                $answer = $this->chat->replyWithFindIt(
+                $answer = $this->chat->replyWithTools(
                     $request->user(),
                     $validated['message'],
                     $validated['history'] ?? [],
@@ -68,8 +73,9 @@ class GochaAiController extends Controller
             return response()->json([
                 'reply' => $answer->text,
                 'correlationId' => $correlationId,
-                'findIt' => ['messages' => $answer->messages],
-            ]);
+            ]
+                + ($findIt ? ['findIt' => ['messages' => $answer->messages]] : [])
+                + ($ordering ? ['ordering' => ['drafts' => $answer->drafts]] : []));
         }
 
         try {

@@ -1847,6 +1847,8 @@ export type GochaAiChatResponse = {
   correlationId?: string;
   /** 4-08, only while Find it is on: the messages the reply points to (src/chat/findIt.ts reads it). */
   findIt?: { messages?: unknown[] } | null;
+  /** 4-09, only while AI ordering is on: the drafts of this turn (src/chat/aiOrdering.ts reads it). */
+  ordering?: { drafts?: unknown[] } | null;
 };
 
 export async function postGochaAiChat(

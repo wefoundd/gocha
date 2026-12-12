@@ -135,6 +135,11 @@ jobs:
       - name: Run AI retrieval tests on MariaDB
         run: php artisan test --filter='AiRetrievalTest|AiRetrievalQueryPlanTest'
 
+      # AI ordering 4-09: the directory query, the draft through CommerceService and the
+      # submit that names the business chat, on MariaDB.
+      - name: Run AI ordering tests on MariaDB
+        run: php artisan test --filter=GochaAiOrderingTest
+
       # The admin audit log is append-only through database triggers
       # (docs/design/admin.md). SQLite has its own trigger syntax, so the
       # MariaDB ones are proven here, with the rest of the admin tests.

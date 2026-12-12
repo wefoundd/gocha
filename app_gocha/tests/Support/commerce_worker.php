@@ -115,6 +115,8 @@ try {
         'reservation' => ['id' => $commerce->requestReservation($user, $business, $job['data'])[0]->id],
         'expire' => ['expired' => $commerce->expireOrder($job['orderId'])],
         'pay' => ['status' => $commerce->markOrderPaid($job['orderId'], 'pi_'.$job['orderId'], $job['amount'], 'USD')->status],
+        // 4-09: the customer places a draft, naming their business chat for its card.
+        'submit' => ['status' => $commerce->submitOrder(Order::query()->findOrFail($job['orderId']), $user, $job['conversationId'] ?? null)->status],
         'cancel' => ['status' => $commerce->cancelOrderAsCustomer(Order::query()->findOrFail($job['orderId']), $user)->status],
         'cancel-reservation' => ['status' => $commerce->cancelReservationAsCustomer(Reservation::query()->findOrFail($job['reservationId']), $user)->status],
         // The owner deleting one catalog item (CatalogController::destroy).

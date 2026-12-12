@@ -157,10 +157,22 @@ class CommerceService
         return [$this->withOrderCard($this->freshOrder($order)), true];
     }
 
-    /** Draft → awaiting payment. The payment window starts again. */
-    public function submitOrder(Order $order, User $customer): Order
+    /**
+     * Draft → awaiting payment. The payment window starts again.
+     *
+     * `$conversationId` (4-09): a draft made without a chat (Gocha AI chat) may
+     * name the customer's business chat with this business now. The order then
+     * gets its one card there, written after the commit as for a new order, so
+     * the business sees and hears of it like any other. Ignored when the draft
+     * already has a chat. The chat is locked first, shared (step 0 of the lock
+     * order, as on create): the UPDATE checks the conversation key.
+     */
+    public function submitOrder(Order $order, User $customer, ?int $conversationId = null): Order
     {
-        return $this->freshOrder(DB::transaction(function () use ($order, $customer) {
+        $submitted = DB::transaction(function () use ($order, $customer, $conversationId) {
+            if ($conversationId !== null) {
+                Conversation::query()->whereKey($conversationId)->sharedLock()->first();
+            }
             $this->lockUser($customer);
             [$locked] = $this->lockOrder((int) $order->id);
             $this->assertCustomer($locked->customer_user_id, $customer);
@@ -174,13 +186,18 @@ class CommerceService
                     throw new OrderException('FORBIDDEN', 'You cannot order from this business.', 403);
                 }
                 $this->confirmPaymentTerms($locked, $business);
+                if ($conversationId !== null && $locked->conversation_id === null && ! $locked->isReservationPayment()) {
+                    $locked->conversation_id = $this->conversationFor($customer, $business, $conversationId);
+                }
             }
 
             $this->moveOrder($locked, OrderStatus::AWAITING_PAYMENT, OrderActor::CUSTOMER, $customer, CommerceReason::SUBMITTED);
             $this->settleIfFree($locked);
 
             return $locked;
-        }));
+        });
+
+        return $this->withOrderCard($this->freshOrder($submitted));
     }
 
     /** A customer may cancel only while nothing was paid. */
