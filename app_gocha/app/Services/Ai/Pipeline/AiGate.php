@@ -9,6 +9,7 @@ use App\Services\Ai\OpenAiCircuitOpenException;
 use App\Services\Ai\OpenAiHttpException;
 use App\Services\Ai\OpenAiNotSentException;
 use App\Services\Ai\OpenAiUnusableAnswerException;
+use App\Services\Ai\Tools\ToolSideEffectGuard;
 use Closure;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -94,7 +95,7 @@ class AiGate
         if (! $this->consent->canTrigger($user, $feature)) {
             throw $this->refuse(AiRefusedException::CONSENT, $feature, $user, $correlationId);
         }
-        if ($this->breaker->blocked()) {
+        if (ToolSideEffectGuard::bookkeeping(fn () => $this->breaker->blocked())) {
             throw $this->refuse(AiRefusedException::BREAKER_OPEN, $feature, $user, $correlationId);
         }
 
@@ -104,48 +105,50 @@ class AiGate
             $model = $embeddingModel;
         } else {
             // Close to the daily limit everything drops to the cheap tier.
-            $tier = $this->budget->saverMode() ? AiModelTiers::CHEAP : AiModelTiers::normalize(AiFeature::tier($feature));
+            $tier = ToolSideEffectGuard::bookkeeping(fn () => $this->budget->saverMode()) ? AiModelTiers::CHEAP : AiModelTiers::normalize(AiFeature::tier($feature));
             $model = AiModelTiers::model($tier);
         }
 
         // Logged and counted inside AiBudget when a budget says no.
-        $reservation = $this->budget->reserve($feature, (int) $user->id, $conversationId, $tier, $model, $correlationId, $promptBytes);
+        // The ledger and the budget counters are written through the guard's bookkeeping
+        // helper: a paid lookup inside an AI tool (4-04) may write them, the tool may not.
+        $reservation = ToolSideEffectGuard::bookkeeping(fn () => $this->budget->reserve($feature, (int) $user->id, $conversationId, $tier, $model, $correlationId, $promptBytes));
 
         $started = microtime(true);
         try {
             $result = $call($reservation);
         } catch (OpenAiCircuitOpenException $e) {
             // The breaker refused inside the client: no request left the server.
-            $this->budget->release($reservation);
+            ToolSideEffectGuard::bookkeeping(fn () => $this->budget->release($reservation));
 
             throw $this->refuse(AiRefusedException::BREAKER_OPEN, $feature, $user, $correlationId);
         } catch (OpenAiNotSentException $e) {
             // Stopped before sending (no key, prompt over its reservation): nothing was billed.
-            $this->budget->release($reservation);
+            ToolSideEffectGuard::bookkeeping(fn () => $this->budget->release($reservation));
 
             throw $e;
         } catch (OpenAiHttpException $e) {
             if ($e->isRejectedRequest()) {
                 // A 4xx other than 408/429 is refused before any work: OpenAI bills nothing.
-                $this->budget->release($reservation);
+                ToolSideEffectGuard::bookkeeping(fn () => $this->budget->release($reservation));
             } else {
                 // Timeout, overload or outage: it may have been billed, so the estimate stays spent.
-                $this->budget->fail($reservation, (int) round((microtime(true) - $started) * 1000));
+                ToolSideEffectGuard::bookkeeping(fn () => $this->budget->fail($reservation, (int) round((microtime(true) - $started) * 1000)));
             }
 
             throw $e;
         } catch (OpenAiUnusableAnswerException $e) {
             // Answered and billed, but not usable: record what it really cost.
-            $this->budget->settle($reservation, $e->result->inputTokens, $e->result->outputTokens, $e->result->latencyMs);
+            ToolSideEffectGuard::bookkeeping(fn () => $this->budget->settle($reservation, $e->result->inputTokens, $e->result->outputTokens, $e->result->latencyMs));
 
             throw $e;
         } catch (Throwable $e) {
-            $this->budget->fail($reservation, (int) round((microtime(true) - $started) * 1000));
+            ToolSideEffectGuard::bookkeeping(fn () => $this->budget->fail($reservation, (int) round((microtime(true) - $started) * 1000)));
 
             throw $e;
         }
 
-        $cost = $this->budget->settle($reservation, $result->inputTokens, $result->outputTokens, $result->latencyMs);
+        $cost = ToolSideEffectGuard::bookkeeping(fn () => $this->budget->settle($reservation, $result->inputTokens, $result->outputTokens, $result->latencyMs));
 
         Log::info('gocha.ai_pipeline.call', [
             'feature' => $feature,

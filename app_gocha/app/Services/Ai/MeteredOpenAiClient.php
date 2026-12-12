@@ -5,6 +5,7 @@ namespace App\Services\Ai;
 use App\Services\Ai\Pipeline\AiGate;
 use App\Services\Ai\Pipeline\AiModelTiers;
 use App\Services\Ai\Pipeline\AiReservation;
+use App\Services\Ai\Prompt\BuiltPrompt;
 use App\Services\Alerts\SuperAdminAlerter;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
@@ -29,10 +30,11 @@ class MeteredOpenAiClient
      *
      * Logs carry the correlation id, step, tier and model only.
      *
-     * @param  array<int, array{role: string, content: string}>  $messages
+     * The prompt is a BuiltPrompt, which only PromptBuilder can make (4-04).
      */
-    public function chatJsonFor(AiReservation $reservation, array $messages, string $step, ?int $maxTokens = null): OpenAiCallResult
+    public function chatJsonFor(AiReservation $reservation, BuiltPrompt $prompt, string $step, ?int $maxTokens = null): OpenAiCallResult
     {
+        $messages = $prompt->messages;
         if (Cache::get('openai:circuit')) {
             throw new OpenAiCircuitOpenException('OpenAI circuit breaker is open.');
         }
@@ -225,14 +227,14 @@ class MeteredOpenAiClient
     }
 
     /**
-     * @param  array<int, array{role: string, content: string}>  $messages
+     * @param  BuiltPrompt  $prompt  only PromptBuilder makes one (4-04)
      * @param  string|null  $budget  null = the shared chat budget (opens the circuit when spent);
      *                               'transcript_translation' = its own hourly budget (2-08) that never opens it
      * @return array<string, mixed>
      */
-    public function chatJson(array $messages, string $correlationId, string $step, ?int $maxTokens = null, ?string $budget = null): array
+    public function chatJson(BuiltPrompt $prompt, string $correlationId, string $step, ?int $maxTokens = null, ?string $budget = null): array
     {
-        $content = $this->chatCompletion($messages, $correlationId, $step, $maxTokens, true, $budget);
+        $content = $this->chatCompletion($prompt->messages, $correlationId, $step, $maxTokens, true, $budget);
         $decoded = json_decode($content, true);
         if (! is_array($decoded)) {
             throw new RuntimeException('OpenAI returned non-JSON content.');
@@ -242,11 +244,11 @@ class MeteredOpenAiClient
     }
 
     /**
-     * @param  array<int, array{role: string, content: string}>  $messages
+     * @param  BuiltPrompt  $prompt  only PromptBuilder makes one (4-04)
      */
-    public function chatText(array $messages, string $correlationId, string $step, ?int $maxTokens = null): string
+    public function chatText(BuiltPrompt $prompt, string $correlationId, string $step, ?int $maxTokens = null): string
     {
-        return $this->chatCompletion($messages, $correlationId, $step, $maxTokens, false);
+        return $this->chatCompletion($prompt->messages, $correlationId, $step, $maxTokens, false);
     }
 
     /**
@@ -432,12 +434,20 @@ class MeteredOpenAiClient
      * No tools are sent, and nothing is stored on OpenAI's side (`store: false`).
      * Logs carry the correlation id, step and model only.
      *
-     * @param  array<int, array{role: string, content: string|array<int, array<string, mixed>>}>  $messages
-     * @param  array<string, mixed>  $schema
+     * The prompt is a BuiltPrompt (only PromptBuilder makes one, 4-04); the
+     * schema and its name come from its PromptSpec.
+     *
      * @return array<string, mixed>
      */
-    public function structuredJson(array $messages, array $schema, string $schemaName, string $model, string $correlationId, string $step): array
+    public function structuredJson(BuiltPrompt $prompt, string $model, string $correlationId, string $step): array
     {
+        $messages = $prompt->messages;
+        $schema = $prompt->spec->schema;
+        $schemaName = (string) $prompt->spec->schemaName;
+        if ($schema === null) {
+            throw new RuntimeException('A Structured Outputs call needs a prompt with a schema.');
+        }
+
         if (Cache::get('openai:circuit')) {
             throw new OpenAiCircuitOpenException('OpenAI circuit breaker is open.');
         }

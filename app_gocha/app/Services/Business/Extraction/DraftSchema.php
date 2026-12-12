@@ -2,6 +2,7 @@
 
 namespace App\Services\Business\Extraction;
 
+use App\Services\Ai\Output\JsonSchema;
 use App\Support\CatalogItemType;
 use App\Support\CatalogOptionSelection;
 use App\Support\OpeningHours;
@@ -67,11 +68,12 @@ final class DraftSchema
 
     /**
      * Whether $value matches the schema exactly: every listed key present,
-     * no other key, every type right, every enum respected.
+     * no other key, every type right, every enum respected (the shared
+     * checker of 4-04).
      */
     public static function conforms(mixed $value): bool
     {
-        return self::matches($value, self::schema(), 0);
+        return JsonSchema::conforms($value, self::schema());
     }
 
     /**
@@ -86,62 +88,5 @@ final class DraftSchema
             'required' => array_keys($properties),
             'properties' => $properties,
         ];
-    }
-
-    /**
-     * The subset of JSON Schema used above: type (with null unions), enum,
-     * object properties / required / additionalProperties false, array items.
-     *
-     * @param  array<string, mixed>  $schema
-     */
-    private static function matches(mixed $value, array $schema, int $depth): bool
-    {
-        if ($depth > 8) {
-            return false;
-        }
-
-        $types = (array) $schema['type'];
-        $type = match (true) {
-            $value === null => 'null',
-            is_bool($value) => 'boolean',
-            is_int($value) => 'integer',
-            is_string($value) => 'string',
-            is_array($value) && ($value === [] || array_is_list($value)) => 'array',
-            is_array($value) => 'object',
-            default => 'other',
-        };
-        // An empty JSON object decodes to [] as well; accept it only where an object is expected.
-        if ($value === [] && in_array('object', $types, true) && ! in_array('array', $types, true)) {
-            $type = 'object';
-        }
-        if (! in_array($type, $types, true)) {
-            return false;
-        }
-        if (isset($schema['enum']) && ! in_array($value, $schema['enum'], true)) {
-            return false;
-        }
-
-        if ($type === 'object') {
-            $properties = $schema['properties'];
-            if (array_diff(array_keys($value), array_keys($properties)) !== []
-                || array_diff($schema['required'], array_keys($value)) !== []) {
-                return false;
-            }
-            foreach ($properties as $key => $child) {
-                if (! self::matches($value[$key], $child, $depth + 1)) {
-                    return false;
-                }
-            }
-        }
-
-        if ($type === 'array') {
-            foreach ($value as $child) {
-                if (! self::matches($child, $schema['items'], $depth + 1)) {
-                    return false;
-                }
-            }
-        }
-
-        return true;
     }
 }

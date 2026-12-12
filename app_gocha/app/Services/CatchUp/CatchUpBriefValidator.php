@@ -2,6 +2,8 @@
 
 namespace App\Services\CatchUp;
 
+use App\Services\Ai\Output\OutputValidator;
+use App\Services\Ai\Output\TextRules;
 use InvalidArgumentException;
 
 class CatchUpBriefValidator
@@ -92,15 +94,23 @@ class CatchUpBriefValidator
         ];
     }
 
+    /**
+     * The shared output rules (4-04, docs/design/ai-prompt-safety.md): em and
+     * en dashes become commas, one line, cut at $max bytes; HTML tags are
+     * taken out and a link becomes "[link]", because a brief is made from
+     * other people's messages and is never a place for a link.
+     */
     private function cleanText(string $value, int $max): string
     {
-        $value = str_replace(["\u{2014}", "\u{2013}", '—', '–'], ', ', $value);
-        $value = trim(preg_replace('/\s+/', ' ', $value) ?? $value);
-
-        if (strlen($value) > $max) {
-            $value = rtrim(substr($value, 0, $max));
-        }
-
-        return $value;
+        return (new OutputValidator())->text($value, new TextRules(
+            maxChars: $max,
+            maxBytes: $max,
+            cutWhenTooLong: true,
+            forbidden: TextRules::NEUTRALISE,
+            forbiddenReplacement: ', ',
+            urls: TextRules::NEUTRALISE,
+            html: TextRules::NEUTRALISE,
+            singleLine: true,
+        ));
     }
 }

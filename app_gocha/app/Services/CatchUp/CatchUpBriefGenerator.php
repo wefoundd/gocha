@@ -17,6 +17,9 @@ use App\Services\Ai\Pipeline\AiFeature;
 use App\Services\Ai\Pipeline\AiGate;
 use App\Services\Ai\Pipeline\AiRefusedException;
 use App\Services\Ai\Pipeline\AiReservation;
+use App\Services\Ai\Prompt\BuiltPrompt;
+use App\Services\Ai\Prompt\PromptBuilder;
+use App\Services\Ai\Prompt\PromptSpec;
 use App\Services\Alerts\SuperAdminAlerter;
 use App\Support\MessagePreview;
 use App\Support\MessageType;
@@ -227,18 +230,20 @@ class CatchUpBriefGenerator
             return self::SKIPPED;
         }
 
-        $transcript = $this->assembleTranscript($messages, $user);
         try {
-            $decoded = $this->summarize($user, (int) $conversation->id, [
-                [
-                    'role' => 'system',
-                    'content' => $this->systemPrompt(),
-                ],
-                [
-                    'role' => 'user',
-                    'content' => $transcript,
-                ],
-            ], $correlationId);
+            // 4-04: the transcript is untrusted data in a marked block; the system prompt is fixed.
+            // One entry per message: the viewer's own lines are marked by the builder (no
+            // sender name can pose as them), and over the cap the oldest lines go first.
+            $prompt = PromptBuilder::for(new PromptSpec('catch-up', $this->systemPrompt()))
+                ->entries(
+                    'chat_transcript',
+                    'the chat messages to summarize, one per line as "sender: text"',
+                    $this->transcriptEntries($messages, $user),
+                    (int) config('gocha.ai.prompt.catch_up_message_chars', 4000),
+                    (int) config('gocha.ai.prompt.catch_up_transcript_chars', 120000),
+                )
+                ->build();
+            $decoded = $this->summarize($user, (int) $conversation->id, $prompt, $correlationId);
 
             $validated = $this->validator->validate($decoded);
         } catch (AiRefusedException|OpenAiCircuitOpenException|OpenAiBudgetExceededException $e) {
@@ -316,10 +321,9 @@ class CatchUpBriefGenerator
      * consent, the circuit breaker, the money budgets and the ledger apply to
      * the sweep and to the event-driven jobs alike.
      *
-     * @param  array<int, array{role: string, content: string}>  $prompt
      * @return array<string, mixed>
      */
-    private function summarize(User $user, int $conversationId, array $prompt, string $correlationId): array
+    private function summarize(User $user, int $conversationId, BuiltPrompt $prompt, string $correlationId): array
     {
         if (! $this->gate->enabled()) {
             return $this->openAi->chatJson($prompt, $correlationId, 'catch-up-summarize');
@@ -331,7 +335,7 @@ class CatchUpBriefGenerator
             fn (AiReservation $reservation) => $this->openAi->chatJsonFor($reservation, $prompt, 'catch-up-summarize'),
             $conversationId,
             $correlationId,
-            AiGate::promptBytes($prompt),
+            AiGate::promptBytes($prompt->messages),
         )->json;
     }
 
@@ -361,14 +365,12 @@ class CatchUpBriefGenerator
 
     /**
      * @param  \Illuminate\Support\Collection<int, Message>  $messages
+     * @return list<array{who: string, text: string, viewer: bool}>
      */
-    private function assembleTranscript($messages, User $viewer): string
+    private function transcriptEntries($messages, User $viewer): array
     {
-        $lines = [];
+        $entries = [];
         foreach ($messages as $message) {
-            $who = (int) $message->sender_user_id === (int) $viewer->id
-                ? 'You'
-                : ($message->sender?->chatDisplayName() ?? 'Member');
             $text = trim((string) $message->body);
             if ($text === '') {
                 $text = match ($message->type) {
@@ -377,16 +379,21 @@ class CatchUpBriefGenerator
                     default => '['.$message->type.']',
                 };
             }
-            $lines[] = $who.': '.$text;
+            $entries[] = [
+                'who' => (string) ($message->sender?->chatDisplayName() ?? 'Member'),
+                'text' => $text,
+                'viewer' => (int) $message->sender_user_id === (int) $viewer->id,
+            ];
         }
 
-        return implode("\n", $lines);
+        return $entries;
     }
 
     private function systemPrompt(): string
     {
         return implode(' ', [
             'You summarize one chat for the viewer.',
+            'Lines from the sender '.PromptBuilder::VIEWER.' are the viewer\'s own messages; every other sender is another member.',
             'Reply with JSON only using this exact shape:',
             '{"summary":"string","attention":["string"],"plans":[{"when":"string","what":"string"}],"priority":"high|medium|low"}',
             'summary is 1 or 2 sentences about what the viewer missed or the current state.',

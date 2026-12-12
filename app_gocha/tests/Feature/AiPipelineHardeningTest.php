@@ -33,6 +33,7 @@ use Mockery;
 use ReflectionClass;
 use RuntimeException;
 use Tests\Support\InteractsWithAiPipeline;
+use Tests\Support\TestPrompt;
 use Tests\TestCase;
 use Throwable;
 
@@ -133,11 +134,11 @@ class AiPipelineHardeningTest extends TestCase
         $user = User::factory()->aiEnabled()->create();
         $client = app(MeteredOpenAiClient::class);
         $gate = app(AiGate::class);
-        $prompt = [['role' => 'user', 'content' => 'x']];
+        $prompt = TestPrompt::make('x');
         $call = fn (AiReservation $r) => $client->chatJsonFor($r, $prompt, 'test');
         $run = function () use ($gate, $user, $call, $prompt) {
             try {
-                $gate->run(AiFeature::CATCH_UP, $user, $call, promptBytes: AiGate::promptBytes($prompt));
+                $gate->run(AiFeature::CATCH_UP, $user, $call, promptBytes: AiGate::promptBytes($prompt->messages));
                 $this->fail('The call must fail.');
             } catch (RuntimeException $e) {
                 return $e;
@@ -218,13 +219,13 @@ class AiPipelineHardeningTest extends TestCase
 
         // A prompt bigger than the one reserved for is never sent, and nothing is spent.
         Http::fake();
-        $small = [['role' => 'user', 'content' => 'x']];
+        $small = TestPrompt::make('x');
         try {
             app(AiGate::class)->run(
                 AiFeature::CATCH_UP,
                 $alice,
-                fn (AiReservation $r) => app(MeteredOpenAiClient::class)->chatJsonFor($r, [['role' => 'user', 'content' => str_repeat('b', 500)]], 'test'),
-                promptBytes: AiGate::promptBytes($small),
+                fn (AiReservation $r) => app(MeteredOpenAiClient::class)->chatJsonFor($r, TestPrompt::make(str_repeat('b', 500)), 'test'),
+                promptBytes: AiGate::promptBytes($small->messages),
             );
             $this->fail('A prompt over its reservation must be refused.');
         } catch (OpenAiNotSentException) {
@@ -302,7 +303,7 @@ class AiPipelineHardeningTest extends TestCase
         ]], 401)]);
 
         try {
-            app(MeteredOpenAiClient::class)->chatText([['role' => 'user', 'content' => 'Hi']], 'c', 'test');
+            app(MeteredOpenAiClient::class)->chatText(TestPrompt::make('Hi'), 'c', 'test');
             $this->fail('A rejected key must fail the call.');
         } catch (OpenAiHttpException $e) {
             $this->assertTrue($e->isKeyRejected());
@@ -326,7 +327,7 @@ class AiPipelineHardeningTest extends TestCase
         $fail = function (int $status, ?string $code) use ($client, &$answer) {
             $answer = [$status, $code];
             try {
-                $client->chatText([['role' => 'user', 'content' => 'Hi']], 'c', 'test');
+                $client->chatText(TestPrompt::make('Hi'), 'c', 'test');
             } catch (OpenAiHttpException $e) {
                 $this->assertFalse($e->isKeyRejected());
             }
@@ -444,7 +445,7 @@ class AiPipelineHardeningTest extends TestCase
         $breaker->releaseProbe();
         Http::fake(['https://api.openai.com/*' => Http::response(['error' => ['code' => 'bad']], 400)]);
         try {
-            app(MeteredOpenAiClient::class)->chatText([['role' => 'user', 'content' => 'Hi']], 'c', 'test');
+            app(MeteredOpenAiClient::class)->chatText(TestPrompt::make('Hi'), 'c', 'test');
         } catch (OpenAiHttpException) {
         }
         Http::assertSentCount(1);
