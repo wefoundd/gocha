@@ -391,6 +391,24 @@ return [
             // Results of the "Find it" section in search.
             'search_results' => 10,
         ],
+        // 4-09 AI ordering (docs/design/ai-pipeline.md section 17): Gocha AI chat may
+        // call `search_businesses`, `get_catalog` (read-only) and `draft_order`,
+        // `draft_reservation` (draft-only). Off unless this and
+        // GOCHA_AI_PIPELINE_ENABLED are on; then every Gocha AI turn of a person who
+        // allows Gocha AI chat is paid through AiGate as `assistant_chat`. No tool
+        // places, pays, cancels or messages: a draft waits for the person's own tap.
+        'ordering' => [
+            'enabled' => (bool) env('GOCHA_AI_ORDERING_ENABLED', false),
+            // Find the business, read its catalog, draft: three calls that may ask for
+            // a tool; one more call answers without tools.
+            'max_tool_rounds' => 3,
+            // Drafts (orders and reservation proposals) one turn and one hour may make.
+            'drafts_per_turn' => 1,
+            'drafts_per_hour' => (int) env('GOCHA_AI_ORDERING_DRAFTS_PER_HOUR', 6),
+            // Businesses one search and items one catalog call return to the model.
+            'search_results' => 8,
+            'catalog_items' => 40,
+        ],
     ],
 
     'catch_up' => [

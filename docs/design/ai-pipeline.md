@@ -667,3 +667,123 @@ parses) before `GOCHA_AI_FIND_IT_ENABLED` is turned on anywhere.
 text inside shared documents is still not indexed (file names only); the lawyer question of
 section 9 of `ai-retrieval.md` (pre-consent messages) also covers what Find it hands the model.
 Tests: `tests/Feature/GochaAiFindItTest.php`.
+
+## 17. AI ordering (4-09)
+
+Ask Gocha AI to order from a business or book a service; it prepares a **draft** the person
+reviews. **Built, off.** Own switch `GOCHA_AI_ORDERING_ENABLED` plus the pipeline flag
+(`AiOrdering::enabled()`); the person must allow `assistant_chat` (`AiConsent`). With either off
+no tool is offered and Gocha AI chat (request, prompt, response keys, hourly budget) is exactly as
+shipped; with Find it on and ordering off the request is the 4-08 one to the byte.
+
+Code: `app/Services/GochaAi/Ordering/` (`AiOrdering`, `OrderingTurn`, `OrderingBusinesses`, the
+four tools, `OrderDraftWriter`), `GochaAiChatService::replyWithTools` (the 4-08 loop, now shared),
+`Business/BusinessDirectory` (the directory query, shared with `GET /api/businesses`).
+
+**Tools** (all through `ToolRegistry`, so inside `ToolSideEffectGuard`; fixed schemas, every field
+required, strict wire schema as in section 16):
+
+| Tool | Mode | Arguments | Returns |
+|---|---|---|---|
+| `search_businesses` | read-only | `query` (100) | up to 8 `{businessId, name, category, address, description}` |
+| `get_catalog` | read-only | `businessId` | `{business, currency, items[{itemId, type, name, description, price, soldOut, durationMinutes, options[{group, required, selection, values[{valueId, name, extra}]}]}], more}`, up to 40 items |
+| `draft_order` | draft-only | `businessId`, `lines[{itemId, quantity 1..99, optionValueIds[]}]` (20), `fulfilment` (`pickup|delivery`), `address` (300 or null), `note` (500 or null) | a draft or a failure code |
+| `draft_reservation` | draft-only | `businessId`, `itemId`, `date` (`YYYY-MM-DD`), `time` (`HH:MM`), `partySize` 1..50, `note` | a draft or a failure code |
+
+- **Which businesses:** the public directory query (approved only: never a draft, pending,
+  rejected, unpublished or suspended listing), minus the person's own businesses and those with a
+  block either way with the owner, which is the set `BusinessListingPolicy::placeOrder` allows.
+  Anything else answers `not_found`, like an id that does not exist.
+- **Which items:** `CatalogService::publicItems` (available, not deleted), the list behind the
+  public catalog route. Prices are the catalog rows'.
+- **No argument names a price, a total, a fee, a status or a user.** An extra key is refused by
+  the schema check (`invalid_arguments`). The acting user is `ToolContext`, set by our code.
+- A draft may only name items a `get_catalog` call **of the same turn** returned for that business
+  (`OrderingTurn`): `catalog_not_read`, `item_not_in_catalog`, `item_not_orderable`,
+  `item_not_bookable`. Delivery without an address is `address_needed`: the model must ask.
+- There is no tool that submits, confirms, pays, cancels or sends a message, and none can be
+  registered (4-04 modes and name prefixes).
+
+**How a draft is made without the AI being able to write anything else.** A draft tool writes
+nothing: it runs inside the guard and returns a `ToolDraft` (the request, checked read-only).
+After the tool has returned, `GochaAiChatService` hands that draft to `OrderDraftWriter`, the one
+place on the AI path that stores anything, and it can do one thing:
+
+- **Order:** `CommerceService::placeOrder($user, $business, [..., 'draft' => true])` with no chat.
+  That is the Phase 3 `draft` state (`orders.md` section 3) through the one service every order
+  uses: same lock order, stock under the lock, open-orders cap, business and block checks, option
+  checks, payment terms, prices copied from the catalog rows, idempotency (key `ai:<hash of the
+  turn>:<n>`). It holds stock and expires on the payment window like a draft made through the
+  order route, is not listed or shown to the business, and has no chat, no card message, no push
+  and no PaymentIntent. A refusal of the service goes back to the model as its code in lower case
+  (`out_of_stock`, `item_unavailable`, `invalid_options`, `too_many_open_orders`,
+  `payments_unavailable`, `forbidden`, ...), never its message.
+- **Reservation:** nothing is stored. Reservations have no draft state: a stored reservation is
+  `requested`, visible to the business, and holds a slot. Adding a state would change the pinned
+  reservation machine and let a model hold slots, so the draft is a **proposal**: the service's
+  name, duration and price read from the catalog, with the date, time, party size and note. The
+  date and time are wall-clock values (the server does not know the person's time zone); the real
+  request checks the moment and the slot.
+
+The model is told the stored order's own lines and total (or the code) and "Nothing was ordered,
+booked, sent or paid". The drafts of a turn reach the app from `OrderingTurn`, never from model
+text; the answer format stays `{reply, messageRefs}`.
+
+**Where the card shows and how it moves forward.** The response carries `ordering: {drafts}`
+(only while ordering is on for this person):
+
+- `{kind: "order", id, card}`: `card` is the Phase 3 customer order card of a draft
+  (`OrderCardPresenter::forOrder`: Place order, Cancel order, "Not sent to the business yet").
+  The app shows it under the answer in Gocha AI chat, labelled "Draft · review before paying",
+  and rereads it from `GET /api/orders/{id}` (`card`, new for the customer's order routes). The
+  buttons are the normal ones: **Place order** is `POST /api/orders/{id}/submit`, which may now
+  name the person's business chat (`conversationId`); the order then gets its one card there,
+  written after the commit like a new order's, so the business sees and is notified as for any
+  order. **Pay** is the normal payment hook (web sheet; native answers unavailable; disabled with
+  "Payments are coming soon" while payments are off). **Cancel order** is the normal cancel.
+- `{kind: "reservation", proposal}`: the app draws a draft card ("Draft · review before
+  sending") whose one button opens the normal `ReservationSheet` filled in. The person sends the
+  normal `POST /api/businesses/{id}/reservations`, and the card lands in the business chat.
+
+Nothing reaches the business until the person taps. The Gocha AI chat is kept on the device, so
+the draft card is too; the order itself is in the person's order history on any device.
+
+**Caps.** One draft per turn (`drafts_per_turn`, also when one model answer asks for two) and
+`drafts_per_hour` (6, `GOCHA_AI_ORDERING_DRAFTS_PER_HOUR`) per person, counted for orders and
+proposals alike (`one_draft_per_turn`, `draft_limit_reached`); the hourly allowance is read once
+per turn, outside the guard. On top: the open unpaid orders cap (5), 4 tool calls and
+`max_tool_rounds` 3 per turn (find the business, read its catalog, draft), then one call without
+tools. Every model call is `AiGate::run(assistant_chat)`: a turn costs 1 to 4 calls.
+
+**Untrusted text and its limit.** Business names, descriptions, addresses and catalog text are
+the owners' words. They reach the model only as cleaned JSON in tool messages
+(`ToolResult::forModel`), the system prompt says they are data, and once a tool ran links in the
+reply become `[link]`. What the server guarantees whatever the model does: at most one draft per
+turn; every item belongs to one approved business whose catalog the turn read; prices and totals
+are the database's; nothing is sent, placed or paid; the card shows the real business, items and
+total, and says it is a draft. **What it cannot guarantee:** that the draft is what the person
+meant. A model that fully obeys an injected text (reads another business's catalog and drafts
+there, or adds items) gets a draft, which holds that stock until it is cancelled or expires
+(15 minutes). The control is the person's review of the card; the model's words ("ordered",
+"paid") change nothing. `GochaAiOrderingTest` has both cases.
+
+**Soft ends.** A draft already made is always returned, also when a later model call fails, the
+budget refuses or the answer is unusable ("I prepared a draft for you. Review it below. Nothing
+was sent or paid."). Everything else ends as in section 16.
+
+**Deletion and suspension.** An AI draft is an ordinary draft: the customer's account deletion
+cancels it (`customer_deleted`), a business or owner deletion cancels it (`business_deleted`), a
+suspended business refuses the submit (`BUSINESS_UNAVAILABLE`) and the draft expires on its timer.
+
+**Before the flag goes on.** Not run against a real model: the four schemas and the loop have
+only met a fake. One staging turn that drafts an order and one that drafts a reservation are
+required, and the injection fixtures should be run through the real model (ai-prompt-safety.md
+section 8).
+
+**Not done.** A draft cannot be edited (cancel it and ask again, or order from the business
+page). The model cannot cancel its own earlier draft, so repeated changes can meet the open
+orders cap until drafts expire. The fixed sentences are English only. No AI marker column: an AI
+draft is told apart only by its `ai:` idempotency key. Opening hours are not checked for a
+reservation proposal (nor by the reservation API today).
+Tests: `tests/Feature/GochaAiOrderingTest.php`, three cases in `CommerceConcurrencyTest`,
+`__tests__/aiOrdering.test.ts`.

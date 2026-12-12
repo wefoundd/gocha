@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\BusinessListing;
 use App\Models\CatalogItem;
 use App\Models\CommerceTransition;
+use App\Models\Message;
 use App\Models\Order;
 use App\Models\OrderLine;
 use App\Models\PaymentLedgerEntry;
@@ -445,6 +446,121 @@ class CommerceConcurrencyTest extends TestCase
         $this->assertSame(4, $open);
         $this->assertSame(16, $this->stock($pizza));
         $this->assertSame(16, $this->stock($cola));
+    }
+
+    /** A draft as Gocha AI chat leaves it (4-09): no chat, so no card yet. */
+    private function draft(User $customer, BusinessListing $shop, array $lines): Order
+    {
+        return app(CommerceService::class)->placeOrder($customer, $shop, [
+            'idempotencyKey' => 'ai:'.bin2hex(random_bytes(8)),
+            'fulfilment' => 'pickup',
+            'draft' => true,
+            'lines' => $lines,
+        ])[0];
+    }
+
+    public function test_drafts_placed_into_the_business_chat_while_messages_orders_and_cancels_arrive_do_not_deadlock(): void
+    {
+        $owner = User::factory()->create();
+        $shop = $this->listing($owner);
+        $pizza = $this->product($shop, ['stock' => 20]);
+        $cola = $this->product($shop, ['name' => 'Cola', 'stock' => 20]);
+        $customer = User::factory()->create();
+        $chat = app(BusinessChatService::class)->start($customer, $shop)['conversation'];
+        $both = [['itemId' => $pizza->id, 'quantity' => 1], ['itemId' => $cola->id, 'quantity' => 1]];
+
+        $first = $this->draft($customer, $shop, $both);
+        $second = $this->draft($customer, $shop, array_reverse($both));
+        $third = $this->draft($customer, $shop, $both);
+        $submit = fn (Order $order) => ['action' => 'submit', 'userId' => $customer->id, 'orderId' => $order->id, 'conversationId' => $chat->id];
+
+        $results = $this->together([
+            $submit($first),
+            ['action' => 'message', 'userId' => $customer->id, 'conversationId' => $chat->id],
+            $submit($second),
+            $this->orderJob($customer, $shop->id, $both, conversationId: $chat->id),
+            // The same draft placed twice at once (a double tap): one wins.
+            $submit($first),
+            ['action' => 'cancel', 'userId' => $customer->id, 'orderId' => $third->id],
+            ['action' => 'message', 'userId' => $owner->id, 'conversationId' => $chat->id],
+            $submit($second),
+        ]);
+
+        // together() already failed on any deadlock or SQL error.
+        $this->assertSame(6, $this->tally($results, null));
+        $this->assertSame(2, $this->tally($results, 'ALREADY_IN_STATUS'));
+        foreach ([$first, $second] as $order) {
+            $order->refresh();
+            $this->assertSame(OrderStatus::AWAITING_PAYMENT, $order->status);
+            $this->assertSame($chat->id, (int) $order->conversation_id);
+            // Exactly one card each, however many times it was placed.
+            $this->assertNotNull($order->message_id);
+            $this->assertSame(1, Message::query()->where('conversation_id', $chat->id)->where('type', 'order')
+                ->where('metadata->commerce->id', $order->id)->count());
+        }
+        $this->assertSame(OrderStatus::CANCELLED, $third->refresh()->status);
+        $this->assertSame(3, Message::query()->where('conversation_id', $chat->id)->where('type', 'order')->count());
+        $this->assertSame(17, $this->stock($pizza));
+    }
+
+    public function test_a_draft_being_placed_into_its_chat_while_the_owner_deletes_their_account_does_not_deadlock(): void
+    {
+        $owner = User::factory()->create();
+        $shop = $this->listing($owner);
+        $pizza = $this->product($shop, ['stock' => 10]);
+        $customer = User::factory()->create();
+        $chat = app(BusinessChatService::class)->start($customer, $shop)['conversation'];
+        $draft = $this->draft($customer, $shop, [['itemId' => $pizza->id, 'quantity' => 1]]);
+
+        // The submit holds the chat (shared), the customer and the business (shared) and
+        // waits for its order; the deletion then waits for the chat. Neither may hold
+        // what the other needs next.
+        [$submit, $delete] = $this->forced(
+            fn () => DB::table('orders')->where('id', $draft->id)->lockForUpdate()->first(),
+            [
+                ['action' => 'submit', 'userId' => $customer->id, 'orderId' => $draft->id, 'conversationId' => $chat->id],
+                ['action' => 'delete-account', 'userId' => $owner->id],
+            ],
+        );
+
+        // The submit committed first; its answer is read after the commit, so it may
+        // already show the deletion's cancel.
+        $this->assertTrue($submit['ok'], json_encode($submit));
+        $this->assertContains($submit['status'], [OrderStatus::AWAITING_PAYMENT, OrderStatus::CANCELLED]);
+        $this->assertSame(
+            [OrderStatus::AWAITING_PAYMENT, OrderStatus::CANCELLED],
+            CommerceTransition::query()->where('subject_type', CommerceTransition::ORDER)->where('subject_id', $draft->id)
+                ->whereNotNull('from_status')->orderBy('id')->pluck('to_status')->all(),
+        );
+        $this->assertTrue($delete['ok'], json_encode($delete));
+        $this->assertNull(BusinessListing::query()->find($shop->id));
+        // The deletion found the placed order open and cancelled it; its stock came back once.
+        $this->assertSame(OrderStatus::CANCELLED, $draft->refresh()->status);
+        $this->assertStockReleasedOnce([$draft->id]);
+    }
+
+    public function test_a_message_send_holding_the_chat_while_a_draft_is_placed_into_it_does_not_deadlock(): void
+    {
+        $owner = User::factory()->create();
+        $shop = $this->listing($owner);
+        $pizza = $this->product($shop, ['stock' => 10]);
+        $customer = User::factory()->create();
+        $chat = app(BusinessChatService::class)->start($customer, $shop)['conversation'];
+        $draft = $this->draft($customer, $shop, [['itemId' => $pizza->id, 'quantity' => 1]]);
+
+        // A send locks the chat, then (its insert) the sender's row. The submit must wait at
+        // the chat holding nothing, and a cancel of the same draft queues behind it.
+        [$submit, $cancel] = $this->forced(
+            fn () => DB::table('conversations')->where('id', $chat->id)->lockForUpdate()->first(),
+            [
+                ['action' => 'submit', 'userId' => $customer->id, 'orderId' => $draft->id, 'conversationId' => $chat->id],
+                ['action' => 'message', 'userId' => $customer->id, 'conversationId' => $chat->id],
+            ],
+        );
+
+        $this->assertSame(['ok' => true, 'status' => OrderStatus::AWAITING_PAYMENT], $submit);
+        $this->assertTrue($cancel['ok'], json_encode($cancel));
+        $this->assertSame(1, Message::query()->where('conversation_id', $chat->id)->where('type', 'order')->count());
     }
 
     public function test_an_owner_deleting_their_account_while_orders_arrive_leaves_nothing_open(): void

@@ -24,6 +24,13 @@ import type { CardAction, CardActRequest, StructuredCardData } from '../ui/struc
 type Props = {
   chatId: string;
   card: StructuredCardData;
+  /**
+   * 4-09: a card shown outside its chat (a draft in Gocha AI chat). Called instead
+   * of rereading the chat after a button ran.
+   */
+  onRefresh?: () => Promise<void>;
+  /** 4-09: the body of "Place order" for a draft made without a chat (its business chat). */
+  submitBody?: () => Promise<Record<string, unknown>>;
 };
 
 type Confirm = {
@@ -64,11 +71,12 @@ function findAction(card: StructuredCardData, request: CardActRequest): CardActi
  * moved it first) just refreshes. Cancel and decline ask first; a paid
  * order's owner may keep the payment only where the server allows it.
  */
-export function CommerceCard({ chatId, card }: Props) {
+export function CommerceCard({ chatId, card, onRefresh, submitBody }: Props) {
   const { theme } = useGochaTheme();
   const { colors, spacing } = theme;
   const { t, rtl } = useLanguage();
   const { refreshChatNow } = useChat();
+  const refresh = () => (onRefresh ? onRefresh() : refreshChatNow(chatId));
   const subject = parseCommerceSubject(card.subject);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -111,17 +119,25 @@ export function CommerceCard({ chatId, card }: Props) {
         if (outcome.status === 'failed') setMessage(t(outcome.messageKey));
         if (outcome.status === 'submitted') setNotice(t('payment.submitted'));
       }
-      await refreshChatNow(chatId);
+      await refresh();
       return;
     }
     if (step.type !== 'request') return;
 
     try {
-      await sendCommerceRequest(step.path, step.body);
+      const extra = action.id === 'submit' && submitBody ? await submitBody() : null;
+      try {
+        await sendCommerceRequest(step.path, extra ? { ...step.body, ...extra } : step.body);
+      } catch (error) {
+        // The business chat cannot take the card (closed): the order is still placed, without one.
+        const code = error instanceof ApiError ? error.body.code : undefined;
+        if (!extra || (code !== 'BUSINESS_CHAT_UNAVAILABLE' && code !== 'INVALID_CONVERSATION')) throw error;
+        await sendCommerceRequest(step.path, step.body);
+      }
     } catch (error) {
       if (!isStaleAnswer(error) && mounted.current) setMessage(t(errorKey(error)));
     }
-    await refreshChatNow(chatId);
+    await refresh();
   };
 
   const line = { writingDirection: rtl ? 'rtl' : 'ltr', textAlign: 'auto' } as const;

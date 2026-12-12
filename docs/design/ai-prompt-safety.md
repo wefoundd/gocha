@@ -212,7 +212,7 @@ after the guard has ended. No caller runs tools inside a transaction today; 4-08
   provider);
 - a tool that catches the refusal and carries on is still refused when it returns.
 
-This holds for **both** modes. A draft tool does not write a draft row. It returns the draft.
+This holds for **both** modes. A draft tool does not write a draft row. It returns the draft. (4-09: after the tool has returned, `OrderDraftWriter` stores an order draft through `CommerceService`; see "Drafts and the tap".)
 
 **After the tool ran** a read-only tool that returned a draft, or a draft tool that returned data,
 is refused.
@@ -236,11 +236,16 @@ The flow for 4-09, which must follow this:
 1. The model calls `draft_order` with item ids and quantities.
 2. The tool reads the catalog as the person, builds the draft from **server data** (names and
    prices come from the catalog rows, never from the model's arguments) and returns it.
-3. The API response of the chat turn carries the draft. The app shows the same order card as
-   Phase 3 in draft state.
-4. The person reviews it and taps. The app calls the **normal** order route with their token. That
-   route validates everything again as if they had typed the order: prices, stock, opening hours,
-   permissions. Payment is the normal payment sheet.
+3. **As built (4-09, `ai-pipeline.md` section 17):** once the tool has returned and the guard
+   has ended, `OrderDraftWriter` stores an order draft as an order in the Phase 3 `draft` state
+   through `CommerceService::placeOrder(draft: true)`, with no chat: the same validation as an
+   order the person builds (prices from the catalog, stock, caps, permissions), nothing shown or
+   sent to the business, no payment. A reservation draft stores nothing (reservations have no
+   draft state). The API response of the chat turn carries the draft, and the app shows the same
+   order card as Phase 3 in draft state.
+4. The person reviews it and taps. The app calls the **normal** order route with their token
+   (`POST /orders/{id}/submit`, or the normal reservation request). That route checks again:
+   business, blocks, payment terms. Payment is the normal payment sheet.
 
 The model has no part in step 4. There is no tool, endpoint or flag that confirms or pays on the
 model's word, and the draft carries no token that would let anything but the person's own request
@@ -369,7 +374,7 @@ For every new or changed AI feature:
 | 4-06 attention and follow-up | Same as 4-05. A flag must carry a ref that passed the check; a flag without one is dropped. Dates the model returns are parsed and range-checked in code. |
 | 4-07 suggested replies | Strict text rules: no links (not even `FROM_INPUT`: a reply suggestion must not carry the other person's link back as the user's own words), no HTML, a short cap. Never auto-sent; the tap is the normal send route. |
 | 4-08 "find it" in Gocha AI chat | **Done** (`docs/design/ai-pipeline.md` section 16). `find_messages` is a `readOnly` tool; its results go back as `ToolResult::forModel()` data with refs set by our code (`ToolTranscript`). The answer `{reply, messageRefs}` is checked by `OutputValidator::json()` with the tool's refs as the only accepted ones; once a tool ran, links become `[link]` and HTML is taken out. Cards come from the database, never from text. |
-| 4-09 AI ordering | `search_businesses`, `get_catalog` as `readOnly`; `draft_order`, `draft_reservation` as `draftOnly`. The draft is built from server data. Confirmation and payment follow section 3 with no second path. |
+| 4-09 AI ordering | **Done** (`docs/design/ai-pipeline.md` section 17). `search_businesses`, `get_catalog` as `readOnly`; `draft_order`, `draft_reservation` as `draftOnly`, in the 4-08 loop. No argument carries a price or a user; a draft names only items a catalog call of the same turn returned; one draft per turn and a per-hour cap. The order draft is stored after the tool, by `OrderDraftWriter`, through `CommerceService` in `draft`; confirmation and payment are the person's taps on the normal routes. Limit: the server cannot tell whether the draft is what the person meant; the review card is the control. |
 | 4-10 business assistant | The customer's question is the `request`. The approved profile and catalog are data (`dataJson`); they come from the owner, and an owner can attack their own customers. Answers: no links unless they are in the approved profile (`FROM_INPUT`), no HTML, labelled as automated by the app, not by the model. Hand-over to the owner is a state the server sets from a schema field, not a tool that sends a message. |
 
 ## 7. Tests

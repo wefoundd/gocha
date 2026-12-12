@@ -7,6 +7,8 @@ use App\Models\BusinessListing;
 use App\Models\Conversation;
 use App\Models\Order;
 use App\Services\Business\BusinessChatService;
+use App\Services\Chat\Cards\CommerceCardRole;
+use App\Services\Chat\Cards\OrderCardPresenter;
 use App\Services\Commerce\CommerceService;
 use App\Support\BusinessListingStatus;
 use App\Support\IdempotencyKey;
@@ -88,8 +90,15 @@ class OrderController extends Controller
     public function submit(Request $request, Order $order): JsonResponse
     {
         $this->authorize('submit', $order);
+        // 4-09: a draft made without a chat (Gocha AI) may name the customer's
+        // business chat when it is placed, so its card goes there like any order's.
+        $data = $request->validate(['conversationId' => ['nullable', 'integer', 'min:1']]);
+        $this->assertChatOpen($request, $data['conversationId'] ?? null);
 
-        return $this->one($this->commerce->submitOrder($order, $request->user()), OrderActor::CUSTOMER);
+        return $this->one(
+            $this->commerce->submitOrder($order, $request->user(), isset($data['conversationId']) ? (int) $data['conversationId'] : null),
+            OrderActor::CUSTOMER,
+        );
     }
 
     /** POST /orders/{order}/cancel */
@@ -181,7 +190,11 @@ class OrderController extends Controller
     {
         $order->loadMissing(['lines', 'reservation', 'customer', 'transitions']);
 
-        return response()->json(['order' => $order->toPayload($viewer, withHistory: true)]);
+        return response()->json(['order' => $order->toPayload($viewer, withHistory: true)] + ($viewer === OrderActor::CUSTOMER
+            // 4-09: the customer's card, as the business chat would draw it, for an
+            // order shown outside a chat (a draft made in Gocha AI chat).
+            ? ['card' => app(OrderCardPresenter::class)->forOrder($order, CommerceCardRole::CUSTOMER)]
+            : []));
     }
 
     /**

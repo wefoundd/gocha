@@ -30,6 +30,7 @@ import {
   ActionSheet,
   ChatComposer,
   DurationPickerSheet,
+  AiDraftCards,
   FoundMessageCards,
   type ComposerSendPayload,
   MessageBubble,
@@ -940,6 +941,17 @@ export function ChatDetailScreen() {
                   onOpen={(found) => {
                     chatApi.openChat(String(found.conversationId));
                     navigation.push('ChatDetail', { ...foundMessageRoute(found), jumpSource: 'findIt' });
+                  }}
+                />
+              ) : null}
+              {chat.isGochaAi && item.aiDrafts && item.aiDrafts.length > 0 ? (
+                // 4-09 AI ordering: drafts to review. Nothing is sent or paid until the person taps.
+                <AiDraftCards
+                  chatId={chatId}
+                  drafts={item.aiDrafts}
+                  onOpenChat={(target) => {
+                    chatApi.openChat(target);
+                    navigation.push('ChatDetail', { chatId: target });
                   }}
                 />
               ) : null}

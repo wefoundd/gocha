@@ -127,6 +127,8 @@ export type ChatMessage = {
   transcript?: import('./voiceTranscript').VoiceTranscript;
   /** Gocha AI answers only (4-08 Find it): messages of the user's chats the answer points to. */
   foundMessages?: import('../api/client').FoundMessage[];
+  /** Gocha AI answers only (4-09 AI ordering): drafts the person reviews; nothing is sent until they tap. */
+  aiDrafts?: import('./aiOrdering').AiDraft[];
   /**
    * Only on a message this device is still uploading (or failed to). Absent on
    * everything that came from the server.

@@ -1,4 +1,5 @@
 import { postGochaAiChat, type FoundMessage, type GochaAiHistoryItem } from '../api/client';
+import { normalizeAiDrafts, type AiDraft } from './aiOrdering';
 import { normalizeFoundMessages } from './findIt';
 import type { ChatMessage } from './types';
 
@@ -18,6 +19,8 @@ export type GochaAiAnswer = {
   reply: string;
   /** 4-08 Find it: the messages the reply points to; empty when Find it is off. */
   foundMessages: FoundMessage[];
+  /** 4-09 AI ordering: the drafts of this turn; empty when ordering is off. */
+  aiDrafts: AiDraft[];
 };
 
 export async function sendGochaAiMessage(message: string, messages: ChatMessage[]): Promise<GochaAiAnswer> {
@@ -26,5 +29,6 @@ export async function sendGochaAiMessage(message: string, messages: ChatMessage[
   return {
     reply: payload.reply.trim(),
     foundMessages: normalizeFoundMessages(payload.findIt?.messages),
+    aiDrafts: normalizeAiDrafts(payload.ordering?.drafts),
   };
 }

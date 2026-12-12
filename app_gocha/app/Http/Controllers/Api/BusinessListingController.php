@@ -47,22 +47,8 @@ class BusinessListingController extends Controller
         $search = trim((string) ($validated['q'] ?? ''));
         $category = $validated['category'] ?? null;
 
-        $query = BusinessListing::query()
-            ->where('status', BusinessListingStatus::APPROVED)
-            ->when($category, fn ($inner) => $inner->where('category', $category))
-            ->when($search !== '', function ($inner) use ($search) {
-                // `!` escapes LIKE wildcards the same way on MySQL and SQLite.
-                $like = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], mb_strtolower($search)).'%';
-                $categoryMatches = $this->categoriesMatching($search);
-                $inner->where(function ($match) use ($like, $categoryMatches) {
-                    $match->whereRaw("LOWER(name) LIKE ? ESCAPE '!'", [$like])
-                        ->orWhereRaw("LOWER(description) LIKE ? ESCAPE '!'", [$like])
-                        ->orWhereRaw("LOWER(address) LIKE ? ESCAPE '!'", [$like]);
-                    if ($categoryMatches !== []) {
-                        $match->orWhereIn('category', $categoryMatches);
-                    }
-                });
-            });
+        // The one directory query (BusinessDirectory): the AI ordering tool searches with it too.
+        $query = app(\App\Services\Business\BusinessDirectory::class)->query($search, $category);
 
         $rows = $query
             ->with('coverPhoto')
@@ -87,24 +73,6 @@ class BusinessListingController extends Controller
             ],
             'categories' => $this->categoriesInUse(),
         ]);
-    }
-
-    /**
-     * Category ids whose id or English label contains the search text, so
-     * "coffee" finds cafes.
-     *
-     * @return list<string>
-     */
-    private function categoriesMatching(string $search): array
-    {
-        $needle = mb_strtolower($search);
-        $labels = config('business.industry_labels', []);
-
-        return collect(config('business.industries', []))
-            ->filter(fn (string $id) => str_contains(str_replace('_', ' ', $id), $needle)
-                || str_contains(mb_strtolower((string) ($labels[$id] ?? '')), $needle))
-            ->values()
-            ->all();
     }
 
     /** @return list<array{id: string, label: string, count: int}> */

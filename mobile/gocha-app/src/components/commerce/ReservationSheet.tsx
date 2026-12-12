@@ -24,6 +24,8 @@ type Props = {
   businessName: string;
   resolveConversation: () => Promise<number>;
   onPlaced: (conversationId: number) => void;
+  /** 4-09: a draft Gocha AI prepared; the sheet opens filled in and the person reviews and sends it. */
+  initial?: { itemId: number; date: string; time: string; party: number; note: string };
 };
 
 function reservationErrorKey(error: unknown): StringKey {
@@ -56,7 +58,7 @@ function reservationErrorKey(error: unknown): StringKey {
  * business chat, which puts one reservation card there for the owner to
  * confirm or decline.
  */
-export function ReservationSheet({ visible, onClose, businessId, businessName, resolveConversation, onPlaced }: Props) {
+export function ReservationSheet({ visible, onClose, businessId, businessName, resolveConversation, onPlaced, initial }: Props) {
   const { theme } = useGochaTheme();
   const { colors, spacing, radii, sizes } = theme;
   const { t, rtl } = useLanguage();
@@ -82,13 +84,21 @@ export function ReservationSheet({ visible, onClose, businessId, businessName, r
       .then((catalog) => {
         const list = catalog.items.filter((item) => item.type === 'service' && !item.soldOut);
         setServices(list);
-        if (list.length === 1) setItemId(list[0].id);
+        if (initial && list.some((item) => item.id === initial.itemId)) setItemId(initial.itemId);
+        else if (list.length === 1) setItemId(list[0].id);
       })
       .catch(() => setLoadFailed(true));
   };
 
   useEffect(() => {
     if (!visible) return;
+    if (initial) {
+      setDate(initial.date);
+      setTime(initial.time);
+      setParty(Math.min(PARTY_MAX, Math.max(PARTY_MIN, initial.party)));
+      setNote(initial.note);
+      setSlotError(null);
+    }
     load();
     setError(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
