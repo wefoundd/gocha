@@ -12,6 +12,7 @@ import { BrandBadge } from '../../components/brand';
 import { useAuth } from '../../context/AuthContext';
 import type { RootTabParamList } from '../../navigation/types';
 import { useGochaTheme } from '../../theme';
+import { ScreenContainer } from '../../components/app/ScreenContainer';
 
 const POLL_MS = 60_000;
 const catchUpCache = new Map<number, CatchUpPayload>();
@@ -129,11 +130,13 @@ export function CatchUpScreen() {
 
   if (error && data === null) {
     return (
-      <View style={[styles.emptyShell, { backgroundColor: theme.colors.background }]}>
-        <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans, fontSize: 15 }}>
-          {error}
-        </Text>
-      </View>
+      <ScreenContainer>
+        <View style={[styles.emptyShell, { backgroundColor: theme.colors.background }]}>
+          <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans, fontSize: 15 }}>
+            {error}
+          </Text>
+        </View>
+      </ScreenContainer>
     );
   }
 
@@ -146,157 +149,101 @@ export function CatchUpScreen() {
   const empty = payload.conversations.length === 0 && payload.attention.length === 0;
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <View style={styles.topBar}>
-        <Ionicons name="sparkles" size={22} color={theme.colors.primary} />
-        <Text
-          style={{
-            flex: 1,
-            color: theme.colors.cardForeground,
-            fontFamily: theme.typography.serif,
-            fontSize: 22,
-          }}>
-          What did I miss?
-        </Text>
-        <Pressable hitSlop={12} onPress={() => void load('poll')}>
-          <Ionicons name="refresh" size={22} color={theme.colors.primary} />
-        </Pressable>
-      </View>
+    <ScreenContainer>
+      <ScrollView
+        style={{ flex: 1, backgroundColor: theme.colors.background }}
+        contentContainerStyle={styles.content}>
+        <View style={styles.topBar}>
+          <Ionicons name="sparkles" size={22} color={theme.colors.primary} />
+          <Text
+            style={{
+              flex: 1,
+              color: theme.colors.cardForeground,
+              fontFamily: theme.typography.serif,
+              fontSize: 22,
+            }}>
+            What did I miss?
+          </Text>
+          <Pressable hitSlop={12} onPress={() => void load('poll')}>
+            <Ionicons name="refresh" size={22} color={theme.colors.primary} />
+          </Pressable>
+        </View>
 
-      {payload.briefing ? (
-        <View
-          style={[
-            styles.briefing,
-            {
-              backgroundColor: theme.colors.muted,
-              borderRadius: theme.radii.card,
-              borderColor: theme.colors.border,
-            },
-          ]}>
-          <View style={styles.briefingTitle}>
-            <Ionicons name="sparkles" size={18} color={theme.colors.primary} />
+        {payload.briefing ? (
+          <View
+            style={[
+              styles.briefing,
+              {
+                backgroundColor: theme.colors.muted,
+                borderRadius: theme.radii.card,
+                borderColor: theme.colors.border,
+              },
+            ]}>
+            <View style={styles.briefingTitle}>
+              <Ionicons name="sparkles" size={18} color={theme.colors.primary} />
+              <Text
+                style={{
+                  color: theme.colors.cardForeground,
+                  fontFamily: theme.typography.sans,
+                  fontSize: 17,
+                  fontWeight: '600',
+                }}>
+                Your briefing
+              </Text>
+            </View>
             <Text
               style={{
                 color: theme.colors.cardForeground,
                 fontFamily: theme.typography.sans,
-                fontSize: 17,
-                fontWeight: '600',
+                fontSize: 15,
+                lineHeight: 22,
               }}>
-              Your briefing
+              {payload.briefing}
             </Text>
           </View>
-          <Text
-            style={{
-              color: theme.colors.cardForeground,
-              fontFamily: theme.typography.sans,
-              fontSize: 15,
-              lineHeight: 22,
-            }}>
-            {payload.briefing}
-          </Text>
-        </View>
-      ) : null}
+        ) : null}
 
-      {payload.attention.length > 0 ? (
-        <>
-          <SectionLabel>NEEDS YOUR ATTENTION</SectionLabel>
-          {payload.attention.map((item) => (
-            <Pressable
-              key={item.id}
-              onPress={() => openConversation(item.conversationId)}
-              style={[
-                styles.attentionRow,
-                {
-                  backgroundColor: theme.colors.card,
-                  borderColor: theme.colors.border,
-                  borderRadius: theme.radii.pill,
-                },
-              ]}>
-              <View
+        {payload.attention.length > 0 ? (
+          <>
+            <SectionLabel>NEEDS YOUR ATTENTION</SectionLabel>
+            {payload.attention.map((item) => (
+              <Pressable
+                key={item.id}
+                onPress={() => openConversation(item.conversationId)}
                 style={[
-                  styles.dot,
+                  styles.attentionRow,
                   {
-                    backgroundColor:
-                      item.tone === 'critical' ? theme.colors.destructive : theme.colors.chart5,
+                    backgroundColor: theme.colors.card,
+                    borderColor: theme.colors.border,
+                    borderRadius: theme.radii.pill,
                   },
-                ]}
-              />
-              <Text
-                style={{
-                  flex: 1,
-                  color: theme.colors.cardForeground,
-                  fontFamily: theme.typography.sans,
-                  fontSize: 14,
-                  lineHeight: 20,
-                }}>
-                {item.text}
-              </Text>
-            </Pressable>
-          ))}
-        </>
-      ) : null}
+                ]}>
+                <View
+                  style={[
+                    styles.dot,
+                    {
+                      backgroundColor:
+                        item.tone === 'critical' ? theme.colors.destructive : theme.colors.chart5,
+                    },
+                  ]}
+                />
+                <Text
+                  style={{
+                    flex: 1,
+                    color: theme.colors.cardForeground,
+                    fontFamily: theme.typography.sans,
+                    fontSize: 14,
+                    lineHeight: 20,
+                  }}>
+                  {item.text}
+                </Text>
+              </Pressable>
+            ))}
+          </>
+        ) : null}
 
-      <SectionLabel>CONVERSATIONS</SectionLabel>
-      {empty ? (
-        <Text
-          style={{
-            color: theme.colors.mutedForeground,
-            fontFamily: theme.typography.sans,
-            fontSize: 14,
-            lineHeight: 20,
-          }}>
-          {user?.aiFeaturesEnabled === false
-            ? 'Catch Up summarizes your chats with AI. Turn on AI features in Settings to use it.'
-            : 'No conversation summaries yet.'}
-        </Text>
-      ) : null}
-      {empty && user?.aiFeaturesEnabled === false ? (
-        <Pressable
-          onPress={() => navigation.navigate('SettingsTab', { screen: 'SettingsHome' })}
-          accessibilityRole="button"
-          style={{ marginTop: 12 }}>
-          <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans, fontWeight: '600' }}>
-            Open Settings
-          </Text>
-        </Pressable>
-      ) : null}
-      {payload.conversations.map((brief) => (
-        <Pressable
-          key={brief.id}
-          onPress={() => openConversation(brief.id)}
-          style={[
-            styles.conversationCard,
-            {
-              backgroundColor: theme.colors.card,
-              borderColor: theme.colors.border,
-              borderRadius: theme.radii.card,
-            },
-          ]}>
-          <View style={styles.conversationHeader}>
-            <ProfileAvatar
-              avatarUrl={brief.avatarUrl}
-              displayName={brief.name}
-              size={44}
-              accessibilityLabel={brief.name}
-            />
-            <View style={{ flex: 1 }}>
-              <Text
-                style={{
-                  color: theme.colors.cardForeground,
-                  fontFamily: theme.typography.sans,
-                  fontSize: 16,
-                  fontWeight: '600',
-                }}>
-                {brief.name}
-              </Text>
-              <View style={styles.badgeRow}>
-                <BrandBadge label={`${brief.unreadCount} unread`} />
-                <BrandBadge label={brief.priority} tone="secondary" />
-              </View>
-            </View>
-          </View>
+        <SectionLabel>CONVERSATIONS</SectionLabel>
+        {empty ? (
           <Text
             style={{
               color: theme.colors.mutedForeground,
@@ -304,37 +251,95 @@ export function CatchUpScreen() {
               fontSize: 14,
               lineHeight: 20,
             }}>
-            {brief.summary}
+            {user?.aiFeaturesEnabled === false
+              ? 'Catch Up summarizes your chats with AI. Turn on AI features in Settings to use it.'
+              : 'No conversation summaries yet.'}
           </Text>
-          {brief.plans.length > 0 ? (
-            <>
-              <View style={styles.plans}>
-                <Ionicons name="calendar-outline" size={16} color={theme.colors.primary} />
+        ) : null}
+        {empty && user?.aiFeaturesEnabled === false ? (
+          <Pressable
+            onPress={() => navigation.navigate('SettingsTab', { screen: 'SettingsHome' })}
+            accessibilityRole="button"
+            style={{ marginTop: 12 }}>
+            <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans, fontWeight: '600' }}>
+              Open Settings
+            </Text>
+          </Pressable>
+        ) : null}
+        {payload.conversations.map((brief) => (
+          <Pressable
+            key={brief.id}
+            onPress={() => openConversation(brief.id)}
+            style={[
+              styles.conversationCard,
+              {
+                backgroundColor: theme.colors.card,
+                borderColor: theme.colors.border,
+                borderRadius: theme.radii.card,
+              },
+            ]}>
+            <View style={styles.conversationHeader}>
+              <ProfileAvatar
+                avatarUrl={brief.avatarUrl}
+                displayName={brief.name}
+                size={44}
+                accessibilityLabel={brief.name}
+              />
+              <View style={{ flex: 1 }}>
                 <Text
                   style={{
                     color: theme.colors.cardForeground,
                     fontFamily: theme.typography.sans,
-                    fontSize: 14,
+                    fontSize: 16,
+                    fontWeight: '600',
                   }}>
-                  Dates & plans
+                  {brief.name}
                 </Text>
+                <View style={styles.badgeRow}>
+                  <BrandBadge label={`${brief.unreadCount} unread`} />
+                  <BrandBadge label={brief.priority} tone="secondary" />
+                </View>
               </View>
-              {brief.plans.map((plan) => (
-                <Text
-                  key={plan}
-                  style={{
-                    color: theme.colors.mutedForeground,
-                    fontFamily: theme.typography.sans,
-                    fontSize: 14,
-                  }}>
-                  • {plan}
-                </Text>
-              ))}
-            </>
-          ) : null}
-        </Pressable>
-      ))}
-    </ScrollView>
+            </View>
+            <Text
+              style={{
+                color: theme.colors.mutedForeground,
+                fontFamily: theme.typography.sans,
+                fontSize: 14,
+                lineHeight: 20,
+              }}>
+              {brief.summary}
+            </Text>
+            {brief.plans.length > 0 ? (
+              <>
+                <View style={styles.plans}>
+                  <Ionicons name="calendar-outline" size={16} color={theme.colors.primary} />
+                  <Text
+                    style={{
+                      color: theme.colors.cardForeground,
+                      fontFamily: theme.typography.sans,
+                      fontSize: 14,
+                    }}>
+                    Dates & plans
+                  </Text>
+                </View>
+                {brief.plans.map((plan) => (
+                  <Text
+                    key={plan}
+                    style={{
+                      color: theme.colors.mutedForeground,
+                      fontFamily: theme.typography.sans,
+                      fontSize: 14,
+                    }}>
+                    • {plan}
+                  </Text>
+                ))}
+              </>
+            ) : null}
+          </Pressable>
+        ))}
+      </ScrollView>
+    </ScreenContainer>
   );
 }
 

@@ -16,6 +16,7 @@ import {
 } from '../../api/client';
 import { formatApiError } from '../../api/formatApiError';
 import { ConfirmDialog, ProfileAvatar, UniversalLoader } from '../../components/app';
+import { useKeyboardInset } from '../../components/ui/useKeyboardInset';
 import { ActionSheet } from '../../components/chat/ActionSheet';
 import { blockUser, reportContent, type ReportReason } from '../../api/client';
 import { StatusVideo } from '../../components/status/StatusVideo';
@@ -45,6 +46,7 @@ export function StatusViewerScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<AppStackParamList>>();
   const route = useRoute<Route>();
   const insets = useSafeAreaInsets();
+  const keyboardInset = useKeyboardInset();
   const { theme } = useGochaTheme();
   const { t } = useLanguage();
   const { user } = useAuth();
@@ -458,7 +460,12 @@ export function StatusViewerScreen() {
           </Pressable>
         </View>
       ) : replyOpen && !isOwn ? (
-        <View style={[styles.replyBar, { paddingBottom: insets.bottom + 12 }]}>
+        <View
+          style={[
+            styles.replyBar,
+            // Above the keyboard while replying (Android draws edge-to-edge).
+            { paddingBottom: keyboardInset > 0 ? keyboardInset + 8 : insets.bottom + 12 },
+          ]}>
           <Pressable
             onPress={() => void openDirectMessage()}
             style={styles.messageChip}

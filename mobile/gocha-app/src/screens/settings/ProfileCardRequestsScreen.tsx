@@ -15,6 +15,7 @@ import { LoadingShell } from '../../components/app';
 import { CtaButton } from '../../components/brand';
 import type { SettingsStackParamList } from '../../navigation/types';
 import { useGochaTheme } from '../../theme';
+import { ScreenContainer } from '../../components/app/ScreenContainer';
 
 export function ProfileCardRequestsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<SettingsStackParamList>>();
@@ -60,69 +61,71 @@ export function ProfileCardRequestsScreen() {
   }
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontSize: 16 }}>Back</Text>
-      </Pressable>
+    <ScreenContainer>
+      <ScrollView
+        style={{ flex: 1, backgroundColor: theme.colors.background }}
+        contentContainerStyle={styles.content}>
+        <Pressable onPress={() => navigation.goBack()} style={styles.back}>
+          <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
+          <Text style={{ color: theme.colors.primary, fontSize: 16 }}>Back</Text>
+        </Pressable>
 
-      <Text
-        style={{
-          color: theme.colors.cardForeground,
-          fontFamily: theme.typography.serif,
-          fontSize: 28,
-          marginBottom: 8,
-        }}>
-        Access requests
-      </Text>
-      <Text style={{ color: theme.colors.mutedForeground, marginBottom: 16 }}>
-        Approve who can load a private profile card.
-      </Text>
+        <Text
+          style={{
+            color: theme.colors.cardForeground,
+            fontFamily: theme.typography.serif,
+            fontSize: 28,
+            marginBottom: 8,
+          }}>
+          Access requests
+        </Text>
+        <Text style={{ color: theme.colors.mutedForeground, marginBottom: 16 }}>
+          Approve who can load a private profile card.
+        </Text>
 
-      {error ? <Text style={{ color: theme.colors.destructive, marginBottom: 12 }}>{error}</Text> : null}
+        {error ? <Text style={{ color: theme.colors.destructive, marginBottom: 12 }}>{error}</Text> : null}
 
-      {(requests ?? []).length === 0 ? (
-        <Text style={{ color: theme.colors.mutedForeground }}>No pending requests.</Text>
-      ) : (
-        (requests ?? []).map((item) => (
-          <View
-            key={item.id}
-            style={[
-              styles.card,
-              {
-                backgroundColor: theme.colors.card,
-                borderColor: theme.colors.border,
-                borderRadius: theme.radii.card,
-              },
-            ]}>
-            <Text style={{ color: theme.colors.cardForeground, fontWeight: '600', fontSize: 16 }}>
-              {item.viewer?.displayName ?? 'Someone'}
-            </Text>
-            <Text style={{ color: theme.colors.mutedForeground, marginTop: 4 }}>
-              wants access to {item.cardTitle ?? 'a profile'}
-            </Text>
-            <View style={styles.actions}>
-              <Pressable
-                disabled={busyId === item.id}
-                onPress={() => void decide(item.id, 'decline')}
-                style={styles.decline}>
-                <Text style={{ color: theme.colors.destructive }}>Decline</Text>
-              </Pressable>
-              <View style={{ flex: 1 }}>
-                <CtaButton
-                  compact
-                  label="Approve"
-                  loading={busyId === item.id}
-                  onPress={() => void decide(item.id, 'approve')}
-                />
+        {(requests ?? []).length === 0 ? (
+          <Text style={{ color: theme.colors.mutedForeground }}>No pending requests.</Text>
+        ) : (
+          (requests ?? []).map((item) => (
+            <View
+              key={item.id}
+              style={[
+                styles.card,
+                {
+                  backgroundColor: theme.colors.card,
+                  borderColor: theme.colors.border,
+                  borderRadius: theme.radii.card,
+                },
+              ]}>
+              <Text style={{ color: theme.colors.cardForeground, fontWeight: '600', fontSize: 16 }}>
+                {item.viewer?.displayName ?? 'Someone'}
+              </Text>
+              <Text style={{ color: theme.colors.mutedForeground, marginTop: 4 }}>
+                wants access to {item.cardTitle ?? 'a profile'}
+              </Text>
+              <View style={styles.actions}>
+                <Pressable
+                  disabled={busyId === item.id}
+                  onPress={() => void decide(item.id, 'decline')}
+                  style={styles.decline}>
+                  <Text style={{ color: theme.colors.destructive }}>Decline</Text>
+                </Pressable>
+                <View style={{ flex: 1 }}>
+                  <CtaButton
+                    compact
+                    label="Approve"
+                    loading={busyId === item.id}
+                    onPress={() => void decide(item.id, 'approve')}
+                  />
+                </View>
               </View>
             </View>
-          </View>
-        ))
-      )}
-    </ScrollView>
+          ))
+        )}
+      </ScrollView>
+    </ScreenContainer>
   );
 }
 

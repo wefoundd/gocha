@@ -7,6 +7,7 @@ import React, {
   useState,
   type ReactNode,
 } from 'react';
+import { useColorScheme } from 'react-native';
 
 import {
   darkTheme,
@@ -16,13 +17,20 @@ import {
 } from './tokens';
 import {
   applyWebThemeShell,
-  readStoredThemeMode,
-  writeStoredThemeMode,
+  readStoredThemePreference,
+  resolveThemeMode,
+  writeStoredThemePreference,
+  type ThemePreference,
 } from './themeStore';
 
 type ThemeContextValue = {
   theme: GochaTheme;
+  /** The theme being drawn. */
   mode: ThemeMode;
+  /** Settings → Appearance: System, Light or Dark (default: DEFAULT_THEME_PREFERENCE). */
+  preference: ThemePreference;
+  setPreference: (preference: ThemePreference) => void;
+  /** Picks Light or Dark explicitly. */
   setMode: (mode: ThemeMode) => void;
   toggleMode: () => void;
 };
@@ -36,24 +44,23 @@ export function ThemeProvider({
   children: ReactNode;
   initialMode?: ThemeMode;
 }) {
-  const [mode, setModeState] = useState<ThemeMode>(
-    () => initialMode ?? readStoredThemeMode(),
+  const [preference, setPreferenceState] = useState<ThemePreference>(
+    () => initialMode ?? readStoredThemePreference(),
   );
+  // Follows the device's light / dark setting while the preference is 'system'.
+  const systemScheme = useColorScheme();
+  const mode = resolveThemeMode(preference, systemScheme);
 
-  const setMode = useCallback((next: ThemeMode) => {
-    setModeState(next);
-    writeStoredThemeMode(next);
-    applyWebThemeShell(next);
+  const setPreference = useCallback((next: ThemePreference) => {
+    setPreferenceState(next);
+    writeStoredThemePreference(next);
   }, []);
+
+  const setMode = useCallback((next: ThemeMode) => setPreference(next), [setPreference]);
 
   const toggleMode = useCallback(() => {
-    setModeState((current) => {
-      const next = current === 'dark' ? 'light' : 'dark';
-      writeStoredThemeMode(next);
-      applyWebThemeShell(next);
-      return next;
-    });
-  }, []);
+    setPreference(mode === 'dark' ? 'light' : 'dark');
+  }, [mode, setPreference]);
 
   useEffect(() => {
     applyWebThemeShell(mode);
@@ -64,10 +71,12 @@ export function ThemeProvider({
     return {
       theme,
       mode,
+      preference,
+      setPreference,
       setMode,
       toggleMode,
     };
-  }, [mode, setMode, toggleMode]);
+  }, [mode, preference, setPreference, setMode, toggleMode]);
 
   return (
     <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>

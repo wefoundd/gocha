@@ -37,6 +37,7 @@ import { profileCardShareUrl } from '../../profileCards/shareUrl';
 import { openPublicProfileCard } from '../../navigation/rootNavigation';
 import type { SettingsStackParamList } from '../../navigation/types';
 import { useGochaTheme } from '../../theme';
+import { ScreenContainer } from '../../components/app/ScreenContainer';
 
 const VISIBILITY_OPTIONS: { value: ProfileCardVisibility; label: string; hint: string }[] = [
   { value: 'public', label: 'Public', hint: 'Anyone who opens your profile can view it.' },
@@ -193,230 +194,232 @@ export function EditProfileCardScreen() {
   }
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}
-      keyboardShouldPersistTaps="handled">
-      <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontSize: 16 }}>Back</Text>
-      </Pressable>
+    <ScreenContainer>
+      <ScrollView
+        style={{ flex: 1, backgroundColor: theme.colors.background }}
+        contentContainerStyle={styles.content}
+        keyboardShouldPersistTaps="handled">
+        <Pressable onPress={() => navigation.goBack()} style={styles.back}>
+          <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
+          <Text style={{ color: theme.colors.primary, fontSize: 16 }}>Back</Text>
+        </Pressable>
 
-      <Text
-        style={{
-          color: theme.colors.cardForeground,
-          fontFamily: theme.typography.serif,
-          fontSize: 28,
-          marginBottom: 16,
-        }}>
-        {cardId ? title || 'Edit profile' : 'New profile'}
-      </Text>
+        <Text
+          style={{
+            color: theme.colors.cardForeground,
+            fontFamily: theme.typography.serif,
+            fontSize: 28,
+            marginBottom: 16,
+          }}>
+          {cardId ? title || 'Edit profile' : 'New profile'}
+        </Text>
 
-      <Pressable onPress={pickPhoto} disabled={!MEDIA_PICKING_SUPPORTED} style={styles.photoWrap}>
-        {photoUrl ? (
-          <Image source={{ uri: photoUrl }} style={styles.photo} />
-        ) : (
-          <View style={[styles.photo, styles.photoPlaceholder, { backgroundColor: theme.colors.muted }]}>
-            <Ionicons name="camera-outline" size={28} color={theme.colors.mutedForeground} />
-          </View>
-        )}
-        {MEDIA_PICKING_SUPPORTED ? (
-          <Text style={{ color: theme.colors.primary, marginTop: 8 }}>Add photo</Text>
+        <Pressable onPress={pickPhoto} disabled={!MEDIA_PICKING_SUPPORTED} style={styles.photoWrap}>
+          {photoUrl ? (
+            <Image source={{ uri: photoUrl }} style={styles.photo} />
+          ) : (
+            <View style={[styles.photo, styles.photoPlaceholder, { backgroundColor: theme.colors.muted }]}>
+              <Ionicons name="camera-outline" size={28} color={theme.colors.mutedForeground} />
+            </View>
+          )}
+          {MEDIA_PICKING_SUPPORTED ? (
+            <Text style={{ color: theme.colors.primary, marginTop: 8 }}>Add photo</Text>
+          ) : null}
+        </Pressable>
+
+        <FieldLabel label="Title" />
+        <BrandInput value={title} onChangeText={setTitle} placeholder="Profile name" />
+
+        <FieldLabel label="Headline" />
+        <BrandInput value={headline} onChangeText={setHeadline} placeholder="Short intro" />
+
+        {cardId && slug ? (
+          <>
+            <FieldLabel label="Link" />
+            <BrandInput
+              value={slug}
+              onChangeText={setSlug}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <Text style={{ color: theme.colors.mutedForeground, fontSize: 13, marginTop: 6 }}>
+              {profileCardShareUrl(slug)}
+            </Text>
+            <View style={styles.linkActions}>
+              <CtaButton
+                label={message === 'Copied' ? 'Copied' : 'Copy link'}
+                compact
+                onPress={() => {
+                  void copyText(profileCardShareUrl(slug)).then((ok) => {
+                    if (ok) setMessage('Copied');
+                  });
+                }}
+              />
+              <CtaButton
+                label="View page"
+                compact
+                onPress={() => openPublicProfileCard(slug)}
+              />
+            </View>
+          </>
         ) : null}
-      </Pressable>
 
-      <FieldLabel label="Title" />
-      <BrandInput value={title} onChangeText={setTitle} placeholder="Profile name" />
-
-      <FieldLabel label="Headline" />
-      <BrandInput value={headline} onChangeText={setHeadline} placeholder="Short intro" />
-
-      {cardId && slug ? (
-        <>
-          <FieldLabel label="Link" />
-          <BrandInput
-            value={slug}
-            onChangeText={setSlug}
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-          <Text style={{ color: theme.colors.mutedForeground, fontSize: 13, marginTop: 6 }}>
-            {profileCardShareUrl(slug)}
-          </Text>
-          <View style={styles.linkActions}>
-            <CtaButton
-              label={message === 'Copied' ? 'Copied' : 'Copy link'}
-              compact
-              onPress={() => {
-                void copyText(profileCardShareUrl(slug)).then((ok) => {
-                  if (ok) setMessage('Copied');
-                });
+        {type === 'professional' ? (
+          <>
+            <FieldLabel label="Company" />
+            <BrandInput value={body.company ?? ''} onChangeText={(value) => patchBody({ company: value })} />
+            <FieldLabel label="Role" />
+            <BrandInput value={body.role ?? ''} onChangeText={(value) => patchBody({ role: value })} />
+            <FieldLabel label="Location" />
+            <AddressAutocompleteField
+              value={body.location ?? ''}
+              placeId={locationPlaceId}
+              types="geocode"
+              placeholder="City or address"
+              onChangeText={(value) => {
+                setLocationPlaceId(null);
+                patchBody({ location: value });
+              }}
+              onSelect={(place) => {
+                setLocationPlaceId(place.placeId);
+                setSavedLocation(place.formattedAddress);
+                patchBody({ location: place.formattedAddress });
               }}
             />
-            <CtaButton
-              label="View page"
-              compact
-              onPress={() => openPublicProfileCard(slug)}
+            <FieldLabel label="Skills" />
+            <BrandInput
+              value={body.skills ?? ''}
+              onChangeText={(value) => patchBody({ skills: value })}
+              placeholder="Comma separated"
             />
-          </View>
-        </>
-      ) : null}
+            <FieldLabel label="Website" />
+            <BrandInput
+              value={body.website ?? ''}
+              onChangeText={(value) => patchBody({ website: value })}
+              autoCapitalize="none"
+            />
+          </>
+        ) : null}
 
-      {type === 'professional' ? (
-        <>
-          <FieldLabel label="Company" />
-          <BrandInput value={body.company ?? ''} onChangeText={(value) => patchBody({ company: value })} />
-          <FieldLabel label="Role" />
-          <BrandInput value={body.role ?? ''} onChangeText={(value) => patchBody({ role: value })} />
-          <FieldLabel label="Location" />
-          <AddressAutocompleteField
-            value={body.location ?? ''}
-            placeId={locationPlaceId}
-            types="geocode"
-            placeholder="City or address"
-            onChangeText={(value) => {
-              setLocationPlaceId(null);
-              patchBody({ location: value });
-            }}
-            onSelect={(place) => {
-              setLocationPlaceId(place.placeId);
-              setSavedLocation(place.formattedAddress);
-              patchBody({ location: place.formattedAddress });
-            }}
-          />
-          <FieldLabel label="Skills" />
-          <BrandInput
-            value={body.skills ?? ''}
-            onChangeText={(value) => patchBody({ skills: value })}
-            placeholder="Comma separated"
-          />
-          <FieldLabel label="Website" />
-          <BrandInput
-            value={body.website ?? ''}
-            onChangeText={(value) => patchBody({ website: value })}
-            autoCapitalize="none"
-          />
-        </>
-      ) : null}
+        {type === 'match' ? (
+          <>
+            <FieldLabel label="Location" />
+            <AddressAutocompleteField
+              value={body.location ?? ''}
+              placeId={locationPlaceId}
+              types="geocode"
+              placeholder="City or address"
+              onChangeText={(value) => {
+                setLocationPlaceId(null);
+                patchBody({ location: value });
+              }}
+              onSelect={(place) => {
+                setLocationPlaceId(place.placeId);
+                setSavedLocation(place.formattedAddress);
+                patchBody({ location: place.formattedAddress });
+              }}
+            />
+            <FieldLabel label="Looking for" />
+            <BrandInput value={body.lookingFor ?? ''} onChangeText={(value) => patchBody({ lookingFor: value })} />
+            <FieldLabel label="Interests" />
+            <BrandInput value={body.interests ?? ''} onChangeText={(value) => patchBody({ interests: value })} />
+          </>
+        ) : null}
 
-      {type === 'match' ? (
-        <>
-          <FieldLabel label="Location" />
-          <AddressAutocompleteField
-            value={body.location ?? ''}
-            placeId={locationPlaceId}
-            types="geocode"
-            placeholder="City or address"
-            onChangeText={(value) => {
-              setLocationPlaceId(null);
-              patchBody({ location: value });
-            }}
-            onSelect={(place) => {
-              setLocationPlaceId(place.placeId);
-              setSavedLocation(place.formattedAddress);
-              patchBody({ location: place.formattedAddress });
-            }}
-          />
-          <FieldLabel label="Looking for" />
-          <BrandInput value={body.lookingFor ?? ''} onChangeText={(value) => patchBody({ lookingFor: value })} />
-          <FieldLabel label="Interests" />
-          <BrandInput value={body.interests ?? ''} onChangeText={(value) => patchBody({ interests: value })} />
-        </>
-      ) : null}
+        {type === 'custom' ? (
+          <>
+            <FieldLabel label="Details" />
+            <BrandInput
+              value={body.details ?? ''}
+              onChangeText={(value) => patchBody({ details: value })}
+              multiline
+            />
+          </>
+        ) : null}
 
-      {type === 'custom' ? (
-        <>
-          <FieldLabel label="Details" />
-          <BrandInput
-            value={body.details ?? ''}
-            onChangeText={(value) => patchBody({ details: value })}
-            multiline
-          />
-        </>
-      ) : null}
+        <FieldLabel label="About" />
+        <BrandInput
+          value={body.about ?? ''}
+          onChangeText={(value) => patchBody({ about: value })}
+          multiline
+          style={{ minHeight: 90, textAlignVertical: 'top' }}
+        />
 
-      <FieldLabel label="About" />
-      <BrandInput
-        value={body.about ?? ''}
-        onChangeText={(value) => patchBody({ about: value })}
-        multiline
-        style={{ minHeight: 90, textAlignVertical: 'top' }}
-      />
+        <FieldLabel label="Visibility" />
+        <View style={styles.visibilityRow}>
+          {VISIBILITY_OPTIONS.map((option) => {
+            const active = visibility === option.value;
+            return (
+              <Pressable
+                key={option.value}
+                onPress={() => setVisibility(option.value)}
+                style={[
+                  styles.visibilityChip,
+                  {
+                    borderColor: active ? theme.colors.primary : theme.colors.border,
+                    backgroundColor: active ? theme.colors.muted : theme.colors.card,
+                  },
+                ]}>
+                <Text
+                  style={{
+                    color: theme.colors.cardForeground,
+                    fontSize: 13,
+                    fontWeight: active ? '600' : '400',
+                  }}>
+                  {option.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <Text style={{ color: theme.colors.mutedForeground, fontSize: 13, marginBottom: 16 }}>
+          {VISIBILITY_OPTIONS.find((option) => option.value === visibility)?.hint}
+        </Text>
 
-      <FieldLabel label="Visibility" />
-      <View style={styles.visibilityRow}>
-        {VISIBILITY_OPTIONS.map((option) => {
-          const active = visibility === option.value;
-          return (
-            <Pressable
-              key={option.value}
-              onPress={() => setVisibility(option.value)}
-              style={[
-                styles.visibilityChip,
-                {
-                  borderColor: active ? theme.colors.primary : theme.colors.border,
-                  backgroundColor: active ? theme.colors.muted : theme.colors.card,
-                },
-              ]}>
-              <Text
-                style={{
-                  color: theme.colors.cardForeground,
-                  fontSize: 13,
-                  fontWeight: active ? '600' : '400',
-                }}>
-                {option.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
-      <Text style={{ color: theme.colors.mutedForeground, fontSize: 13, marginBottom: 16 }}>
-        {VISIBILITY_OPTIONS.find((option) => option.value === visibility)?.hint}
-      </Text>
+        {cardId ? (
+          <>
+            <FieldLabel label="Share with someone" />
+            <BrandInput
+              value={shareQuery}
+              onChangeText={setShareQuery}
+              placeholder="Search a person"
+              autoCapitalize="none"
+            />
+            {shareResults.map((person) => (
+              <Pressable
+                key={person.id}
+                disabled={sharing}
+                onPress={() => void shareWith(person)}
+                style={[styles.shareRow, { borderColor: theme.colors.border }]}>
+                <Text style={{ color: theme.colors.cardForeground, flex: 1 }}>{person.displayName}</Text>
+                <Text style={{ color: theme.colors.primary }}>Share</Text>
+              </Pressable>
+            ))}
+          </>
+        ) : null}
 
-      {cardId ? (
-        <>
-          <FieldLabel label="Share with someone" />
-          <BrandInput
-            value={shareQuery}
-            onChangeText={setShareQuery}
-            placeholder="Search a person"
-            autoCapitalize="none"
-          />
-          {shareResults.map((person) => (
-            <Pressable
-              key={person.id}
-              disabled={sharing}
-              onPress={() => void shareWith(person)}
-              style={[styles.shareRow, { borderColor: theme.colors.border }]}>
-              <Text style={{ color: theme.colors.cardForeground, flex: 1 }}>{person.displayName}</Text>
-              <Text style={{ color: theme.colors.primary }}>Share</Text>
-            </Pressable>
-          ))}
-        </>
-      ) : null}
+        {error ? <Text style={{ color: theme.colors.destructive, marginVertical: 8 }}>{error}</Text> : null}
+        {message ? <Text style={{ color: theme.colors.primary, marginVertical: 8 }}>{message}</Text> : null}
 
-      {error ? <Text style={{ color: theme.colors.destructive, marginVertical: 8 }}>{error}</Text> : null}
-      {message ? <Text style={{ color: theme.colors.primary, marginVertical: 8 }}>{message}</Text> : null}
+        <CtaButton label={cardId ? 'Save' : 'Create profile'} loading={saving} onPress={() => void save()} />
 
-      <CtaButton label={cardId ? 'Save' : 'Create profile'} loading={saving} onPress={() => void save()} />
+        {cardId ? (
+          <Pressable onPress={() => setConfirmDelete(true)} style={styles.deleteBtn}>
+            <Text style={{ color: theme.colors.destructive, textAlign: 'center' }}>Delete profile</Text>
+          </Pressable>
+        ) : null}
 
-      {cardId ? (
-        <Pressable onPress={() => setConfirmDelete(true)} style={styles.deleteBtn}>
-          <Text style={{ color: theme.colors.destructive, textAlign: 'center' }}>Delete profile</Text>
-        </Pressable>
-      ) : null}
-
-      <ConfirmDialog
-        visible={confirmDelete}
-        title="Delete this profile?"
-        message="People you shared it with will lose access."
-        confirmLabel="Delete"
-        destructive
-        onCancel={() => setConfirmDelete(false)}
-        onConfirm={() => void remove()}
-      />
-    </ScrollView>
+        <ConfirmDialog
+          visible={confirmDelete}
+          title="Delete this profile?"
+          message="People you shared it with will lose access."
+          confirmLabel="Delete"
+          destructive
+          onCancel={() => setConfirmDelete(false)}
+          onConfirm={() => void remove()}
+        />
+      </ScrollView>
+    </ScreenContainer>
   );
 }
 

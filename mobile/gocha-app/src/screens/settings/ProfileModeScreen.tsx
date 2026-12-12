@@ -16,6 +16,7 @@ import {
 import { useAuth } from '../../context/AuthContext';
 import type { SettingsStackParamList } from '../../navigation/types';
 import { useGochaTheme } from '../../theme';
+import { ScreenContainer } from '../../components/app/ScreenContainer';
 
 export function ProfileModeScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<SettingsStackParamList>>();
@@ -57,88 +58,90 @@ export function ProfileModeScreen() {
   const approvedListings = listings.filter((entry) => entry.status === 'approved');
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>Settings</Text>
-      </Pressable>
+    <ScreenContainer>
+      <ScrollView
+        style={{ flex: 1, backgroundColor: theme.colors.background }}
+        contentContainerStyle={styles.content}>
+        <Pressable onPress={() => navigation.goBack()} style={styles.back}>
+          <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
+          <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>Settings</Text>
+        </Pressable>
 
-      <Text style={[styles.title, { color: theme.colors.cardForeground, fontFamily: theme.typography.serif }]}>
-        Chat profile
-      </Text>
-      <Text style={{ color: theme.colors.mutedForeground, marginBottom: 16, fontFamily: theme.typography.sans }}>
-        Use personal or business identity in chats. Verified business listings override personal verification.
-      </Text>
+        <Text style={[styles.title, { color: theme.colors.cardForeground, fontFamily: theme.typography.serif }]}>
+          Chat profile
+        </Text>
+        <Text style={{ color: theme.colors.mutedForeground, marginBottom: 16, fontFamily: theme.typography.sans }}>
+          Use personal or business identity in chats. Verified business listings override personal verification.
+        </Text>
 
-      <SectionLabel>MODE</SectionLabel>
-      <View style={styles.modeRow}>
-        <BrandButton
-          label="Personal"
-          variant={mode === 'personal' ? 'primary' : 'outline'}
-          onPress={() => setMode('personal')}
-        />
-        <BrandButton
-          label="Business"
-          variant={mode === 'business' ? 'primary' : 'outline'}
-          onPress={() => setMode('business')}
-        />
-      </View>
-
-      {mode === 'business' ? (
-        <>
-          <Text style={[styles.label, { color: theme.colors.mutedForeground }]}>Business display name</Text>
-          <TextInput
-            value={businessName}
-            onChangeText={setBusinessName}
-            placeholder="Business name in chats"
-            placeholderTextColor={theme.colors.mutedForeground}
-            style={[
-              styles.input,
-              {
-                color: theme.colors.cardForeground,
-                borderColor: theme.colors.border,
-                fontFamily: theme.typography.sans,
-              },
-            ]}
+        <SectionLabel>MODE</SectionLabel>
+        <View style={styles.modeRow}>
+          <BrandButton
+            label="Personal"
+            variant={mode === 'personal' ? 'primary' : 'outline'}
+            onPress={() => setMode('personal')}
           />
-          <Text style={[styles.label, { color: theme.colors.mutedForeground }]}>Website</Text>
-          <TextInput
-            value={website}
-            onChangeText={setWebsite}
-            placeholder="https://"
-            autoCapitalize="none"
-            placeholderTextColor={theme.colors.mutedForeground}
-            style={[
-              styles.input,
-              {
-                color: theme.colors.cardForeground,
-                borderColor: theme.colors.border,
-                fontFamily: theme.typography.sans,
-              },
-            ]}
+          <BrandButton
+            label="Business"
+            variant={mode === 'business' ? 'primary' : 'outline'}
+            onPress={() => setMode('business')}
           />
-          <SectionLabel>LINKED LISTING</SectionLabel>
-          {approvedListings.map((listing) => (
-            <Pressable
-              key={listing.id}
-              onPress={() => setListingId(listing.id)}
-              style={[styles.listingRow, { borderColor: theme.colors.border }]}>
-              <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
-                {listing.name}
-              </Text>
-              {listingId === listing.id ? (
-                <Ionicons name="checkmark-circle" size={20} color={theme.colors.primary} />
-              ) : null}
-            </Pressable>
-          ))}
-        </>
-      ) : null}
+        </View>
 
-      {error ? <Text style={{ color: theme.colors.destructive }}>{error}</Text> : null}
-      <CtaButton label="Save" loading={loading} onPress={save} />
-    </ScrollView>
+        {mode === 'business' ? (
+          <>
+            <Text style={[styles.label, { color: theme.colors.mutedForeground }]}>Business display name</Text>
+            <TextInput
+              value={businessName}
+              onChangeText={setBusinessName}
+              placeholder="Business name in chats"
+              placeholderTextColor={theme.colors.mutedForeground}
+              style={[
+                styles.input,
+                {
+                  color: theme.colors.cardForeground,
+                  borderColor: theme.colors.border,
+                  fontFamily: theme.typography.sans,
+                },
+              ]}
+            />
+            <Text style={[styles.label, { color: theme.colors.mutedForeground }]}>Website</Text>
+            <TextInput
+              value={website}
+              onChangeText={setWebsite}
+              placeholder="https://"
+              autoCapitalize="none"
+              placeholderTextColor={theme.colors.mutedForeground}
+              style={[
+                styles.input,
+                {
+                  color: theme.colors.cardForeground,
+                  borderColor: theme.colors.border,
+                  fontFamily: theme.typography.sans,
+                },
+              ]}
+            />
+            <SectionLabel>LINKED LISTING</SectionLabel>
+            {approvedListings.map((listing) => (
+              <Pressable
+                key={listing.id}
+                onPress={() => setListingId(listing.id)}
+                style={[styles.listingRow, { borderColor: theme.colors.border }]}>
+                <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans }}>
+                  {listing.name}
+                </Text>
+                {listingId === listing.id ? (
+                  <Ionicons name="checkmark-circle" size={20} color={theme.colors.primary} />
+                ) : null}
+              </Pressable>
+            ))}
+          </>
+        ) : null}
+
+        {error ? <Text style={{ color: theme.colors.destructive }}>{error}</Text> : null}
+        <CtaButton label="Save" loading={loading} onPress={save} />
+      </ScrollView>
+    </ScreenContainer>
   );
 }
 

@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react';
 import {
   Image,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   ScrollView,
   Text,
   View,
   StyleSheet,
 } from 'react-native';
+import { KeyboardSafeView } from '../../components/ui/KeyboardSafeView';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -27,6 +26,7 @@ import { BrandInput } from '../../components/brand/BrandInput';
 import { useAuth } from '../../context/AuthContext';
 import type { SettingsStackParamList } from '../../navigation/types';
 import { useGochaTheme } from '../../theme';
+import { ScreenContainer } from '../../components/app/ScreenContainer';
 
 export function ProfileSettingsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<SettingsStackParamList>>();
@@ -160,153 +160,153 @@ export function ProfileSettingsScreen() {
   }
 
   return (
-    <KeyboardAvoidingView
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      style={{ flex: 1, backgroundColor: theme.colors.background }}>
-      <ScrollView contentContainerStyle={styles.content}>
-        <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-          <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-          <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>Settings</Text>
-        </Pressable>
+    <ScreenContainer>
+      <KeyboardSafeView style={{ flex: 1, backgroundColor: theme.colors.background }}>
+        <ScrollView contentContainerStyle={styles.content}>
+          <Pressable onPress={() => navigation.goBack()} style={styles.back}>
+            <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
+            <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>Settings</Text>
+          </Pressable>
 
-        <Text
-          style={{
-            color: theme.colors.cardForeground,
-            fontFamily: theme.typography.serif,
-            fontSize: 28,
-            marginBottom: 16,
-          }}>
-          Edit profile
-        </Text>
+          <Text
+            style={{
+              color: theme.colors.cardForeground,
+              fontFamily: theme.typography.serif,
+              fontSize: 28,
+              marginBottom: 16,
+            }}>
+            Edit profile
+          </Text>
 
-        <Pressable onPress={pickAvatar} disabled={!MEDIA_PICKING_SUPPORTED} style={styles.avatarRow}>
-          {pendingAvatar && avatarPreview ? (
-            <Image source={{ uri: avatarPreview }} style={styles.avatar} />
-          ) : (
-            <ProfileAvatar
-              avatarUrl={user?.avatarUrl}
-              displayName={displayName || user?.displayName}
-              email={user?.email}
-              userId={user?.id}
-              size={96}
-              style={styles.avatar}
-            />
-          )}
-          {MEDIA_PICKING_SUPPORTED ? (
-            <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>
-              Change photo
-            </Text>
-          ) : null}
-        </Pressable>
-
-        <BrandInput
-          placeholder="Name"
-          value={displayName}
-          onChangeText={setDisplayName}
-          autoComplete="name"
-        />
-        <Pressable
-          onPress={() => navigation.navigate('UsernameSettings')}
-          style={[
-            styles.linkCard,
-            {
-              backgroundColor: theme.colors.card,
-              borderColor: theme.colors.border,
-              borderRadius: theme.radii.card,
-            },
-          ]}>
-          <View style={{ flex: 1 }}>
-            <Text style={{ color: theme.colors.mutedForeground, fontSize: 13, fontFamily: theme.typography.sans }}>
-              Username
-            </Text>
-            <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans, fontSize: 16 }}>
-              {user?.username ? `@${user.username}` : 'Set username'}
-            </Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
-        </Pressable>
-        <BrandInput placeholder="Status" value={status} onChangeText={setStatus} />
-        <BrandInput
-          placeholder="Bio"
-          value={bio}
-          onChangeText={setBio}
-          multiline
-          style={styles.bio}
-        />
-        <Text style={{ color: theme.colors.mutedForeground, fontFamily: theme.typography.sans, fontSize: 13 }}>
-          Email {user?.emailVerified ? '(verified)' : user?.email ? '(unverified)' : '(optional)'}
-        </Text>
-        <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans, fontSize: 16 }}>
-          {user?.email ?? 'Not added'}
-        </Text>
-        <Text style={{ color: theme.colors.mutedForeground, fontFamily: theme.typography.sans, fontSize: 13 }}>
-          Phone {user?.phoneVerified ? '(verified)' : user?.phone ? '(unverified)' : '(optional)'}
-        </Text>
-        <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans, fontSize: 16 }}>
-          {user?.phone ?? 'Not added'}
-        </Text>
-        {(!user?.emailVerified || (!user?.phoneVerified && PHONE_SIGN_IN_SUPPORTED)) ? (
-          <>
-            <BrandInput
-              placeholder={!user?.emailVerified ? 'Add email' : 'Add phone with country code'}
-              value={optionalContact}
-              onChangeText={(text) => {
-                setOptionalContact(text);
-                setLinkSent(false);
-                setLinkCode('');
-              }}
-              autoCapitalize="none"
-              keyboardType={!user?.emailVerified ? 'email-address' : 'phone-pad'}
-              autoComplete={!user?.emailVerified ? 'email' : 'tel'}
-            />
-            {linkSent ? (
-              <BrandInput
-                placeholder="6-digit code"
-                value={linkCode}
-                onChangeText={(text) => setLinkCode(text.replace(/\D/g, '').slice(0, 6))}
-                keyboardType="number-pad"
-                autoComplete="one-time-code"
+          <Pressable onPress={pickAvatar} disabled={!MEDIA_PICKING_SUPPORTED} style={styles.avatarRow}>
+            {pendingAvatar && avatarPreview ? (
+              <Image source={{ uri: avatarPreview }} style={styles.avatar} />
+            ) : (
+              <ProfileAvatar
+                avatarUrl={user?.avatarUrl}
+                displayName={displayName || user?.displayName}
+                email={user?.email}
+                userId={user?.id}
+                size={96}
+                style={styles.avatar}
               />
+            )}
+            {MEDIA_PICKING_SUPPORTED ? (
+              <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>
+                Change photo
+              </Text>
             ) : null}
-            {user?.emailVerified && !user?.phoneVerified ? <RecaptchaSlot /> : null}
-            <CtaButton
-              label={linkSent ? 'Verify contact' : 'Send verification code'}
-              loading={linkLoading}
-              onPress={() => {
-                void handleLinkContact();
-              }}
-            />
-            {user?.emailVerified && !user?.phoneVerified ? <RecaptchaLegalNote /> : null}
-          </>
-        ) : null}
+          </Pressable>
 
-        <View
-          style={[
-            styles.toggleCard,
-            {
-              backgroundColor: theme.colors.card,
-              borderColor: theme.colors.border,
-              borderRadius: theme.radii.card,
-            },
-          ]}>
-          <SettingsToggleRow
-            icon="search-outline"
-            label="Discoverable in search"
-            value={discoverable}
-            onValueChange={setDiscoverable}
+          <BrandInput
+            placeholder="Name"
+            value={displayName}
+            onChangeText={setDisplayName}
+            autoComplete="name"
           />
-        </View>
+          <Pressable
+            onPress={() => navigation.navigate('UsernameSettings')}
+            style={[
+              styles.linkCard,
+              {
+                backgroundColor: theme.colors.card,
+                borderColor: theme.colors.border,
+                borderRadius: theme.radii.card,
+              },
+            ]}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: theme.colors.mutedForeground, fontSize: 13, fontFamily: theme.typography.sans }}>
+                Username
+              </Text>
+              <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans, fontSize: 16 }}>
+                {user?.username ? `@${user.username}` : 'Set username'}
+              </Text>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color={theme.colors.mutedForeground} />
+          </Pressable>
+          <BrandInput placeholder="Status" value={status} onChangeText={setStatus} />
+          <BrandInput
+            placeholder="Bio"
+            value={bio}
+            onChangeText={setBio}
+            multiline
+            style={styles.bio}
+          />
+          <Text style={{ color: theme.colors.mutedForeground, fontFamily: theme.typography.sans, fontSize: 13 }}>
+            Email {user?.emailVerified ? '(verified)' : user?.email ? '(unverified)' : '(optional)'}
+          </Text>
+          <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans, fontSize: 16 }}>
+            {user?.email ?? 'Not added'}
+          </Text>
+          <Text style={{ color: theme.colors.mutedForeground, fontFamily: theme.typography.sans, fontSize: 13 }}>
+            Phone {user?.phoneVerified ? '(verified)' : user?.phone ? '(unverified)' : '(optional)'}
+          </Text>
+          <Text style={{ color: theme.colors.cardForeground, fontFamily: theme.typography.sans, fontSize: 16 }}>
+            {user?.phone ?? 'Not added'}
+          </Text>
+          {(!user?.emailVerified || (!user?.phoneVerified && PHONE_SIGN_IN_SUPPORTED)) ? (
+            <>
+              <BrandInput
+                placeholder={!user?.emailVerified ? 'Add email' : 'Add phone with country code'}
+                value={optionalContact}
+                onChangeText={(text) => {
+                  setOptionalContact(text);
+                  setLinkSent(false);
+                  setLinkCode('');
+                }}
+                autoCapitalize="none"
+                keyboardType={!user?.emailVerified ? 'email-address' : 'phone-pad'}
+                autoComplete={!user?.emailVerified ? 'email' : 'tel'}
+              />
+              {linkSent ? (
+                <BrandInput
+                  placeholder="6-digit code"
+                  value={linkCode}
+                  onChangeText={(text) => setLinkCode(text.replace(/\D/g, '').slice(0, 6))}
+                  keyboardType="number-pad"
+                  autoComplete="one-time-code"
+                />
+              ) : null}
+              {user?.emailVerified && !user?.phoneVerified ? <RecaptchaSlot /> : null}
+              <CtaButton
+                label={linkSent ? 'Verify contact' : 'Send verification code'}
+                loading={linkLoading}
+                onPress={() => {
+                  void handleLinkContact();
+                }}
+              />
+              {user?.emailVerified && !user?.phoneVerified ? <RecaptchaLegalNote /> : null}
+            </>
+          ) : null}
 
-        {error ? (
-          <Text style={{ color: theme.colors.destructive, fontFamily: theme.typography.sans }}>{error}</Text>
-        ) : null}
-        {message ? (
-          <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>{message}</Text>
-        ) : null}
+          <View
+            style={[
+              styles.toggleCard,
+              {
+                backgroundColor: theme.colors.card,
+                borderColor: theme.colors.border,
+                borderRadius: theme.radii.card,
+              },
+            ]}>
+            <SettingsToggleRow
+              icon="search-outline"
+              label="Discoverable in search"
+              value={discoverable}
+              onValueChange={setDiscoverable}
+            />
+          </View>
 
-        <CtaButton label="Save profile" loading={loading} onPress={handleSave} />
-      </ScrollView>
-    </KeyboardAvoidingView>
+          {error ? (
+            <Text style={{ color: theme.colors.destructive, fontFamily: theme.typography.sans }}>{error}</Text>
+          ) : null}
+          {message ? (
+            <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>{message}</Text>
+          ) : null}
+
+          <CtaButton label="Save profile" loading={loading} onPress={handleSave} />
+        </ScrollView>
+      </KeyboardSafeView>
+    </ScreenContainer>
   );
 }
 

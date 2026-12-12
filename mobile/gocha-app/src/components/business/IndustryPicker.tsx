@@ -4,6 +4,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { BUSINESS_INDUSTRY_IDS, BUSINESS_INDUSTRY_LABELS, industryLabel } from '../../data/businessIndustries';
 import { useGochaTheme } from '../../theme';
+import { useKeyboardInset } from '../ui/useKeyboardInset';
 
 type IndustryOption = { id: string; label: string };
 
@@ -15,6 +16,8 @@ type Props = {
 
 export function IndustryPicker({ value, onChange, options }: Props) {
   const { theme } = useGochaTheme();
+  // The search field stays above the keyboard (Android draws edge-to-edge).
+  const keyboardInset = useKeyboardInset();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
 
@@ -48,7 +51,7 @@ export function IndustryPicker({ value, onChange, options }: Props) {
       </Pressable>
 
       <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
-        <Pressable style={styles.backdrop} onPress={() => setOpen(false)}>
+        <Pressable style={[styles.backdrop, { paddingBottom: 24 + keyboardInset }]} onPress={() => setOpen(false)}>
           <Pressable
             style={[
               styles.sheet,

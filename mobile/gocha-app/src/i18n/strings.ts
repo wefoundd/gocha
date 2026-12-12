@@ -142,7 +142,34 @@ export type StringKey =
   | 'calls.outgoing'
   | 'calls.missed'
   | 'calls.openChat'
-  | 'calls.groupCall';
+  | 'calls.groupCall'
+  | 'chat.preview.you'
+  | 'chat.preview.voice'
+  | 'chat.preview.video'
+  | 'chat.preview.sticker'
+  | 'chat.preview.message'
+  | 'chat.preview.noMessages'
+  | 'chat.preview.cleared'
+  | 'chat.preview.offer'
+  | 'chat.gochaAi.preview'
+  | 'language.restartForDirection'
+  | 'chat.camera.offTitle'
+  | 'chat.camera.offBody'
+  | 'chat.camera.deniedTitle'
+  | 'chat.camera.deniedBody'
+  | 'chat.camera.openSettings'
+  | 'chat.camera.notNow'
+  | 'settings.theme'
+  | 'settings.theme.system'
+  | 'settings.theme.light'
+  | 'settings.theme.dark'
+  | 'chat.photo'
+  | 'chat.file'
+  | 'chat.post.poll'
+  | 'chat.post.rsvp'
+  | 'chat.post.ride'
+  | 'chat.today'
+  | 'chat.yesterday';
 
 type Dictionary = Record<StringKey, string>;
 
@@ -289,6 +316,34 @@ const en: Dictionary = {
   'calls.missed': 'Missed',
   'calls.openChat': 'Open chat',
   'calls.groupCall': 'Group call',
+  // Device test fixes (Android): chat list previews, camera permission, layout direction, theme.
+  'chat.preview.you': 'You: {text}',
+  'chat.preview.voice': 'Voice message',
+  'chat.preview.video': 'Video',
+  'chat.preview.sticker': 'Sticker',
+  'chat.preview.message': 'Message',
+  'chat.preview.noMessages': 'No messages yet',
+  'chat.preview.cleared': 'Messages cleared',
+  'chat.preview.offer': 'Offer',
+  'chat.gochaAi.preview': 'Ask me anything. I am here to help.',
+  'language.restartForDirection': 'Close and reopen Gocha to switch the layout direction.',
+  'chat.camera.offTitle': 'Camera access is off',
+  'chat.camera.offBody': 'To take a photo, allow Gocha to use the camera in Settings.',
+  'chat.camera.deniedTitle': 'Camera access needed',
+  'chat.camera.deniedBody': 'Gocha uses the camera only to take the photo you send. You can still send photos from your gallery.',
+  'chat.camera.openSettings': 'Open Settings',
+  'chat.camera.notNow': 'Not now',
+  'settings.theme': 'Theme',
+  'settings.theme.system': 'System',
+  'settings.theme.light': 'Light',
+  'settings.theme.dark': 'Dark',
+  'chat.photo': 'Photo',
+  'chat.file': 'File',
+  'chat.post.poll': 'Poll',
+  'chat.post.rsvp': 'RSVP',
+  'chat.post.ride': 'Ride',
+  'chat.today': 'Today',
+  'chat.yesterday': 'Yesterday',
 };
 
 const he: Dictionary = {
@@ -428,6 +483,34 @@ const he: Dictionary = {
   'calls.missed': 'לא נענתה',
   'calls.openChat': 'פתח צ׳אט',
   'calls.groupCall': 'שיחה קבוצתית',
+  // Device test fixes (Android): chat list previews, camera permission, layout direction, theme.
+  'chat.preview.you': 'את/ה: {text}',
+  'chat.preview.voice': 'הודעה קולית',
+  'chat.preview.video': 'סרטון',
+  'chat.preview.sticker': 'מדבקה',
+  'chat.preview.message': 'הודעה',
+  'chat.preview.noMessages': 'עדיין אין הודעות',
+  'chat.preview.cleared': 'ההודעות נמחקו',
+  'chat.preview.offer': 'מסירה',
+  'chat.gochaAi.preview': 'שאלו אותי כל דבר. אני כאן כדי לעזור.',
+  'language.restartForDirection': 'סגרו ופתחו מחדש את Gocha כדי להחליף את כיוון הפריסה.',
+  'chat.camera.offTitle': 'הגישה למצלמה כבויה',
+  'chat.camera.offBody': 'כדי לצלם, אפשרו ל-Gocha להשתמש במצלמה בהגדרות.',
+  'chat.camera.deniedTitle': 'נדרשת גישה למצלמה',
+  'chat.camera.deniedBody': 'Gocha משתמשת במצלמה רק כדי לצלם את התמונה שתשלחו. אפשר עדיין לשלוח תמונות מהגלריה.',
+  'chat.camera.openSettings': 'פתיחת ההגדרות',
+  'chat.camera.notNow': 'לא עכשיו',
+  'settings.theme': 'ערכת נושא',
+  'settings.theme.system': 'מערכת',
+  'settings.theme.light': 'בהיר',
+  'settings.theme.dark': 'כהה',
+  'chat.photo': 'תמונה',
+  'chat.file': 'קובץ',
+  'chat.post.poll': 'סקר',
+  'chat.post.rsvp': 'אישור הגעה',
+  'chat.post.ride': 'טרמפ',
+  'chat.today': 'היום',
+  'chat.yesterday': 'אתמול',
 };
 
 const es: Dictionary = {
@@ -535,6 +618,34 @@ const es: Dictionary = {
   'calls.missed': 'Perdida',
   'calls.openChat': 'Abrir chat',
   'calls.groupCall': 'Llamada grupal',
+  // Device test fixes (Android): chat list previews, camera permission, layout direction, theme.
+  'chat.preview.you': 'Tú: {text}',
+  'chat.preview.voice': 'Mensaje de voz',
+  'chat.preview.video': 'Vídeo',
+  'chat.preview.sticker': 'Sticker',
+  'chat.preview.message': 'Mensaje',
+  'chat.preview.noMessages': 'Aún no hay mensajes',
+  'chat.preview.cleared': 'Mensajes borrados',
+  'chat.preview.offer': 'Oferta',
+  'chat.gochaAi.preview': 'Pregúntame lo que quieras. Estoy aquí para ayudarte.',
+  'language.restartForDirection': 'Cierra y vuelve a abrir Gocha para cambiar la dirección del diseño.',
+  'chat.camera.offTitle': 'El acceso a la cámara está desactivado',
+  'chat.camera.offBody': 'Para hacer una foto, permite que Gocha use la cámara en Ajustes.',
+  'chat.camera.deniedTitle': 'Se necesita acceso a la cámara',
+  'chat.camera.deniedBody': 'Gocha usa la cámara solo para hacer la foto que envías. Puedes enviar fotos de tu galería.',
+  'chat.camera.openSettings': 'Abrir Ajustes',
+  'chat.camera.notNow': 'Ahora no',
+  'settings.theme': 'Tema',
+  'settings.theme.system': 'Sistema',
+  'settings.theme.light': 'Claro',
+  'settings.theme.dark': 'Oscuro',
+  'chat.photo': 'Foto',
+  'chat.file': 'Archivo',
+  'chat.post.poll': 'Encuesta',
+  'chat.post.rsvp': 'RSVP',
+  'chat.post.ride': 'Viaje',
+  'chat.today': 'Hoy',
+  'chat.yesterday': 'Ayer',
 };
 
 const fr: Dictionary = {
@@ -642,6 +753,34 @@ const fr: Dictionary = {
   'calls.missed': 'Manqué',
   'calls.openChat': 'Ouvrir la discussion',
   'calls.groupCall': 'Appel de groupe',
+  // Device test fixes (Android): chat list previews, camera permission, layout direction, theme.
+  'chat.preview.you': 'Vous : {text}',
+  'chat.preview.voice': 'Message vocal',
+  'chat.preview.video': 'Vidéo',
+  'chat.preview.sticker': 'Autocollant',
+  'chat.preview.message': 'Message',
+  'chat.preview.noMessages': 'Aucun message pour l\'instant',
+  'chat.preview.cleared': 'Messages effacés',
+  'chat.preview.offer': 'Don',
+  'chat.gochaAi.preview': 'Posez-moi vos questions. Je suis là pour vous aider.',
+  'language.restartForDirection': 'Fermez puis rouvrez Gocha pour changer le sens de l\'affichage.',
+  'chat.camera.offTitle': 'L\'accès à l\'appareil photo est désactivé',
+  'chat.camera.offBody': 'Pour prendre une photo, autorisez Gocha à utiliser l\'appareil photo dans les réglages.',
+  'chat.camera.deniedTitle': 'Accès à l\'appareil photo requis',
+  'chat.camera.deniedBody': 'Gocha utilise l\'appareil photo uniquement pour la photo que vous envoyez. Vous pouvez toujours envoyer des photos de votre galerie.',
+  'chat.camera.openSettings': 'Ouvrir les réglages',
+  'chat.camera.notNow': 'Plus tard',
+  'settings.theme': 'Thème',
+  'settings.theme.system': 'Système',
+  'settings.theme.light': 'Clair',
+  'settings.theme.dark': 'Sombre',
+  'chat.photo': 'Photo',
+  'chat.file': 'Fichier',
+  'chat.post.poll': 'Sondage',
+  'chat.post.rsvp': 'RSVP',
+  'chat.post.ride': 'Trajet',
+  'chat.today': 'Aujourd\'hui',
+  'chat.yesterday': 'Hier',
 };
 
 const ar: Dictionary = {
@@ -749,6 +888,34 @@ const ar: Dictionary = {
   'calls.missed': 'فائتة',
   'calls.openChat': 'فتح الدردشة',
   'calls.groupCall': 'مكالمة جماعية',
+  // Device test fixes (Android): chat list previews, camera permission, layout direction, theme.
+  'chat.preview.you': 'أنت: {text}',
+  'chat.preview.voice': 'رسالة صوتية',
+  'chat.preview.video': 'فيديو',
+  'chat.preview.sticker': 'ملصق',
+  'chat.preview.message': 'رسالة',
+  'chat.preview.noMessages': 'لا توجد رسائل بعد',
+  'chat.preview.cleared': 'تم مسح الرسائل',
+  'chat.preview.offer': 'عرض',
+  'chat.gochaAi.preview': 'اسألني أي شيء. أنا هنا للمساعدة.',
+  'language.restartForDirection': 'أغلق Gocha وافتحه من جديد لتغيير اتجاه الواجهة.',
+  'chat.camera.offTitle': 'الوصول إلى الكاميرا متوقف',
+  'chat.camera.offBody': 'لالتقاط صورة، اسمح لـ Gocha باستخدام الكاميرا من الإعدادات.',
+  'chat.camera.deniedTitle': 'يلزم الوصول إلى الكاميرا',
+  'chat.camera.deniedBody': 'يستخدم Gocha الكاميرا فقط لالتقاط الصورة التي ترسلها. لا يزال بإمكانك إرسال صور من المعرض.',
+  'chat.camera.openSettings': 'فتح الإعدادات',
+  'chat.camera.notNow': 'ليس الآن',
+  'settings.theme': 'السمة',
+  'settings.theme.system': 'النظام',
+  'settings.theme.light': 'فاتح',
+  'settings.theme.dark': 'داكن',
+  'chat.photo': 'صورة',
+  'chat.file': 'ملف',
+  'chat.post.poll': 'استطلاع',
+  'chat.post.rsvp': 'تأكيد الحضور',
+  'chat.post.ride': 'توصيلة',
+  'chat.today': 'اليوم',
+  'chat.yesterday': 'أمس',
 };
 
 const ru: Dictionary = {
@@ -856,6 +1023,34 @@ const ru: Dictionary = {
   'calls.missed': 'Пропущенный',
   'calls.openChat': 'Открыть чат',
   'calls.groupCall': 'Групповой звонок',
+  // Device test fixes (Android): chat list previews, camera permission, layout direction, theme.
+  'chat.preview.you': 'Вы: {text}',
+  'chat.preview.voice': 'Голосовое сообщение',
+  'chat.preview.video': 'Видео',
+  'chat.preview.sticker': 'Стикер',
+  'chat.preview.message': 'Сообщение',
+  'chat.preview.noMessages': 'Сообщений пока нет',
+  'chat.preview.cleared': 'Сообщения очищены',
+  'chat.preview.offer': 'Отдам',
+  'chat.gochaAi.preview': 'Спрашивайте что угодно. Я здесь, чтобы помочь.',
+  'language.restartForDirection': 'Закройте и снова откройте Gocha, чтобы сменить направление интерфейса.',
+  'chat.camera.offTitle': 'Доступ к камере выключен',
+  'chat.camera.offBody': 'Чтобы сделать снимок, разрешите Gocha доступ к камере в настройках.',
+  'chat.camera.deniedTitle': 'Нужен доступ к камере',
+  'chat.camera.deniedBody': 'Gocha использует камеру только для снимка, который вы отправляете. Фото из галереи можно отправлять и так.',
+  'chat.camera.openSettings': 'Открыть настройки',
+  'chat.camera.notNow': 'Не сейчас',
+  'settings.theme': 'Тема',
+  'settings.theme.system': 'Системная',
+  'settings.theme.light': 'Светлая',
+  'settings.theme.dark': 'Тёмная',
+  'chat.photo': 'Фото',
+  'chat.file': 'Файл',
+  'chat.post.poll': 'Опрос',
+  'chat.post.rsvp': 'RSVP',
+  'chat.post.ride': 'Поездка',
+  'chat.today': 'Сегодня',
+  'chat.yesterday': 'Вчера',
 };
 
 const de: Dictionary = {
@@ -963,6 +1158,34 @@ const de: Dictionary = {
   'calls.missed': 'Verpasst',
   'calls.openChat': 'Chat öffnen',
   'calls.groupCall': 'Gruppenanruf',
+  // Device test fixes (Android): chat list previews, camera permission, layout direction, theme.
+  'chat.preview.you': 'Du: {text}',
+  'chat.preview.voice': 'Sprachnachricht',
+  'chat.preview.video': 'Video',
+  'chat.preview.sticker': 'Sticker',
+  'chat.preview.message': 'Nachricht',
+  'chat.preview.noMessages': 'Noch keine Nachrichten',
+  'chat.preview.cleared': 'Nachrichten gelöscht',
+  'chat.preview.offer': 'Angebot',
+  'chat.gochaAi.preview': 'Frag mich alles. Ich bin hier, um zu helfen.',
+  'language.restartForDirection': 'Schließe Gocha und öffne es erneut, um die Leserichtung zu wechseln.',
+  'chat.camera.offTitle': 'Kamerazugriff ist aus',
+  'chat.camera.offBody': 'Um ein Foto aufzunehmen, erlaube Gocha in den Einstellungen die Kamera.',
+  'chat.camera.deniedTitle': 'Kamerazugriff nötig',
+  'chat.camera.deniedBody': 'Gocha nutzt die Kamera nur für das Foto, das du sendest. Fotos aus der Galerie kannst du weiterhin senden.',
+  'chat.camera.openSettings': 'Einstellungen öffnen',
+  'chat.camera.notNow': 'Nicht jetzt',
+  'settings.theme': 'Design',
+  'settings.theme.system': 'System',
+  'settings.theme.light': 'Hell',
+  'settings.theme.dark': 'Dunkel',
+  'chat.photo': 'Foto',
+  'chat.file': 'Datei',
+  'chat.post.poll': 'Umfrage',
+  'chat.post.rsvp': 'Zusage',
+  'chat.post.ride': 'Fahrt',
+  'chat.today': 'Heute',
+  'chat.yesterday': 'Gestern',
 };
 
 const pt: Dictionary = {
@@ -1070,6 +1293,34 @@ const pt: Dictionary = {
   'calls.missed': 'Perdida',
   'calls.openChat': 'Abrir conversa',
   'calls.groupCall': 'Chamada em grupo',
+  // Device test fixes (Android): chat list previews, camera permission, layout direction, theme.
+  'chat.preview.you': 'Você: {text}',
+  'chat.preview.voice': 'Mensagem de voz',
+  'chat.preview.video': 'Vídeo',
+  'chat.preview.sticker': 'Figurinha',
+  'chat.preview.message': 'Mensagem',
+  'chat.preview.noMessages': 'Nenhuma mensagem ainda',
+  'chat.preview.cleared': 'Mensagens apagadas',
+  'chat.preview.offer': 'Oferta',
+  'chat.gochaAi.preview': 'Pergunte o que quiser. Estou aqui para ajudar.',
+  'language.restartForDirection': 'Feche e abra o Gocha de novo para mudar a direção do layout.',
+  'chat.camera.offTitle': 'O acesso à câmera está desativado',
+  'chat.camera.offBody': 'Para tirar uma foto, permita que o Gocha use a câmera nos Ajustes.',
+  'chat.camera.deniedTitle': 'É preciso acesso à câmera',
+  'chat.camera.deniedBody': 'O Gocha usa a câmera só para tirar a foto que você envia. Você ainda pode enviar fotos da galeria.',
+  'chat.camera.openSettings': 'Abrir Ajustes',
+  'chat.camera.notNow': 'Agora não',
+  'settings.theme': 'Tema',
+  'settings.theme.system': 'Sistema',
+  'settings.theme.light': 'Claro',
+  'settings.theme.dark': 'Escuro',
+  'chat.photo': 'Foto',
+  'chat.file': 'Arquivo',
+  'chat.post.poll': 'Enquete',
+  'chat.post.rsvp': 'RSVP',
+  'chat.post.ride': 'Carona',
+  'chat.today': 'Hoje',
+  'chat.yesterday': 'Ontem',
 };
 
 const DICTIONARIES: Partial<Record<AppLanguageCode, Dictionary>> = {

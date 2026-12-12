@@ -6,6 +6,7 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 import { getBusinessById } from '../../data/mock';
 import { neonShadowStyle, useGochaTheme, type GochaTheme } from '../../theme';
 import type { DiscoverStackParamList } from '../../navigation/types';
+import { ScreenContainer } from '../../components/app/ScreenContainer';
 
 export function BusinessDetailScreen() {
   const navigation = useNavigation();
@@ -18,134 +19,136 @@ export function BusinessDetailScreen() {
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
-      <View style={styles.nav}>
-        <Pressable onPress={() => navigation.goBack()} hitSlop={12}>
-          <Ionicons name="chevron-back" size={26} color={theme.colors.primary} />
-        </Pressable>
-        <Text
-          style={{
-            flex: 1,
-            textAlign: 'center',
-            color: theme.colors.cardForeground,
-            fontFamily: theme.typography.sans,
-            fontSize: 17,
-            fontWeight: '600',
-          }}>
-          {business.name}
-        </Text>
-        <View style={{ width: 26 }} />
-      </View>
-
-      <ScrollView contentContainerStyle={styles.content}>
-        <View
-          style={[
-            styles.hero,
-            { backgroundColor: business.imageColor, borderRadius: theme.radii.card },
-          ]}>
+    <ScreenContainer edges={['top', 'left', 'right', 'bottom']}>
+      <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+        <View style={styles.nav}>
+          <Pressable onPress={() => navigation.goBack()} hitSlop={12}>
+            <Ionicons name="chevron-back" size={26} color={theme.colors.primary} />
+          </Pressable>
           <Text
             style={{
-              color: theme.colors.primaryForeground,
-              fontFamily: theme.typography.serif,
-              fontSize: 28,
+              flex: 1,
+              textAlign: 'center',
+              color: theme.colors.cardForeground,
+              fontFamily: theme.typography.sans,
+              fontSize: 17,
+              fontWeight: '600',
             }}>
             {business.name}
           </Text>
-          <Text
-            style={{
-              color: theme.colors.primaryForeground,
-              fontFamily: theme.typography.sans,
-              fontSize: 14,
-            }}>
-            ★ {business.rating} · {business.reviewCount} reviews · {business.priceLevel}
-          </Text>
+          <View style={{ width: 26 }} />
         </View>
 
-        <View style={styles.metaRow}>
-          <Meta icon="time-outline" label={business.etaLabel} theme={theme} />
-          <Meta icon="car-outline" label={business.feeLabel} theme={theme} />
-          <Meta icon="location-outline" label={business.address} theme={theme} />
-        </View>
-
-        <Text
-          style={{
-            color: theme.colors.mutedForeground,
-            fontFamily: theme.typography.sans,
-            fontSize: 14,
-            marginBottom: 16,
-          }}>
-          {business.description}
-        </Text>
-
-        {business.menu.map((section) => (
-          <View key={section.id} style={styles.menuSection}>
+        <ScrollView contentContainerStyle={styles.content}>
+          <View
+            style={[
+              styles.hero,
+              { backgroundColor: business.imageColor, borderRadius: theme.radii.card },
+            ]}>
             <Text
               style={{
-                color: theme.colors.secondary,
-                fontFamily: theme.typography.sans,
-                fontSize: 18,
-                fontWeight: '600',
-                marginBottom: 8,
+                color: theme.colors.primaryForeground,
+                fontFamily: theme.typography.serif,
+                fontSize: 28,
               }}>
-              {section.title}
+              {business.name}
             </Text>
-            {section.items.map((item) => (
-              <View
-                key={item.id}
-                style={[
-                  styles.menuItem,
-                  {
-                    borderColor: theme.colors.border,
-                    borderRadius: theme.radii.card,
-                    backgroundColor: theme.colors.card,
-                  },
-                ]}>
-                <View style={{ flex: 1 }}>
-                  <Text
-                    style={{
-                      color: theme.colors.cardForeground,
-                      fontFamily: theme.typography.sans,
-                      fontSize: 16,
-                      fontWeight: '600',
-                    }}>
-                    {item.name}
-                  </Text>
-                  <Text
-                    style={{
-                      color: theme.colors.mutedForeground,
-                      fontFamily: theme.typography.sans,
-                      fontSize: 13,
-                    }}>
-                    {item.description}
-                  </Text>
-                  <Text
-                    style={{
-                      color: theme.colors.cardForeground,
-                      fontFamily: theme.typography.sans,
-                      fontSize: 15,
-                      fontWeight: '600',
-                      marginTop: 4,
-                    }}>
-                    {item.price}
-                  </Text>
-                </View>
-                <Pressable
-                  style={[
-                    styles.addBtn,
-                    {
-                      backgroundColor: theme.colors.primary,
-                      borderRadius: theme.radii.pill,
-                    },
-                    neonShadowStyle(theme),
-                  ]}>
-                  <Ionicons name="add" size={22} color={theme.colors.primaryForeground} />
-                </Pressable>
-              </View>
-            ))}
+            <Text
+              style={{
+                color: theme.colors.primaryForeground,
+                fontFamily: theme.typography.sans,
+                fontSize: 14,
+              }}>
+              ★ {business.rating} · {business.reviewCount} reviews · {business.priceLevel}
+            </Text>
           </View>
-        ))}
-      </ScrollView>
-    </View>
+
+          <View style={styles.metaRow}>
+            <Meta icon="time-outline" label={business.etaLabel} theme={theme} />
+            <Meta icon="car-outline" label={business.feeLabel} theme={theme} />
+            <Meta icon="location-outline" label={business.address} theme={theme} />
+          </View>
+
+          <Text
+            style={{
+              color: theme.colors.mutedForeground,
+              fontFamily: theme.typography.sans,
+              fontSize: 14,
+              marginBottom: 16,
+            }}>
+            {business.description}
+          </Text>
+
+          {business.menu.map((section) => (
+            <View key={section.id} style={styles.menuSection}>
+              <Text
+                style={{
+                  color: theme.colors.secondary,
+                  fontFamily: theme.typography.sans,
+                  fontSize: 18,
+                  fontWeight: '600',
+                  marginBottom: 8,
+                }}>
+                {section.title}
+              </Text>
+              {section.items.map((item) => (
+                <View
+                  key={item.id}
+                  style={[
+                    styles.menuItem,
+                    {
+                      borderColor: theme.colors.border,
+                      borderRadius: theme.radii.card,
+                      backgroundColor: theme.colors.card,
+                    },
+                  ]}>
+                  <View style={{ flex: 1 }}>
+                    <Text
+                      style={{
+                        color: theme.colors.cardForeground,
+                        fontFamily: theme.typography.sans,
+                        fontSize: 16,
+                        fontWeight: '600',
+                      }}>
+                      {item.name}
+                    </Text>
+                    <Text
+                      style={{
+                        color: theme.colors.mutedForeground,
+                        fontFamily: theme.typography.sans,
+                        fontSize: 13,
+                      }}>
+                      {item.description}
+                    </Text>
+                    <Text
+                      style={{
+                        color: theme.colors.cardForeground,
+                        fontFamily: theme.typography.sans,
+                        fontSize: 15,
+                        fontWeight: '600',
+                        marginTop: 4,
+                      }}>
+                      {item.price}
+                    </Text>
+                  </View>
+                  <Pressable
+                    style={[
+                      styles.addBtn,
+                      {
+                        backgroundColor: theme.colors.primary,
+                        borderRadius: theme.radii.pill,
+                      },
+                      neonShadowStyle(theme),
+                    ]}>
+                    <Ionicons name="add" size={22} color={theme.colors.primaryForeground} />
+                  </Pressable>
+                </View>
+              ))}
+            </View>
+          ))}
+        </ScrollView>
+      </View>
+    </ScreenContainer>
   );
 }
 

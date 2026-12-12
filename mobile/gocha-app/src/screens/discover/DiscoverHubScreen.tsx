@@ -4,6 +4,7 @@ import { Pressable, Text, View, StyleSheet } from 'react-native';
 import { AroundMeScreen } from './AroundMeScreen';
 import { BusinessesScreen } from '../businesses/BusinessesScreen';
 import { useGochaTheme } from '../../theme';
+import { ScreenContainer } from '../../components/app/ScreenContainer';
 
 type DiscoverSection = 'around' | 'businesses';
 
@@ -12,21 +13,23 @@ export function DiscoverHubScreen() {
   const [section, setSection] = useState<DiscoverSection>('around');
 
   return (
-    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
-      <View style={styles.switcher}>
-        <SectionPill
-          label="Around Me"
-          active={section === 'around'}
-          onPress={() => setSection('around')}
-        />
-        <SectionPill
-          label="Businesses"
-          active={section === 'businesses'}
-          onPress={() => setSection('businesses')}
-        />
+    <ScreenContainer>
+      <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+        <View style={styles.switcher}>
+          <SectionPill
+            label="Around Me"
+            active={section === 'around'}
+            onPress={() => setSection('around')}
+          />
+          <SectionPill
+            label="Businesses"
+            active={section === 'businesses'}
+            onPress={() => setSection('businesses')}
+          />
+        </View>
+        {section === 'around' ? <AroundMeScreen /> : <BusinessesScreen embedded />}
       </View>
-      {section === 'around' ? <AroundMeScreen /> : <BusinessesScreen embedded />}
-    </View>
+    </ScreenContainer>
   );
 }
 

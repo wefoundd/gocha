@@ -12,6 +12,7 @@ import {
 } from './src/accounts/accountStore';
 import { hydrateAccountState } from './src/chat/accountScopedKv';
 import { hydrateStoredThemeMode } from './src/theme/themeStore';
+import { hydrateStoredLanguage } from './src/i18n/languageStore';
 import { hydrateDeviceId } from './src/push/deviceId';
 import { BootstrapErrorBoundary } from './src/components/app/BootstrapErrorBoundary';
 import { AccountsProvider, useAccounts } from './src/context/AccountsContext';
@@ -174,7 +175,8 @@ function AppShell() {
 
 /**
  * Native reads saved state from disk before anything renders: accounts, the
- * theme (so the first frame is the right theme), each saved account's chat
+ * theme (so the first frame is the right theme), the chosen language (so the
+ * first frame has its words and direction), each saved account's chat
  * state, and the install's device id. Web reads localStorage synchronously, so all of this resolves
  * at once there.
  */
@@ -184,7 +186,7 @@ function hydrateDeviceState(): Promise<void> {
   const accounts = hydrateStoredAccounts().then(() =>
     hydrateAccountState(readStoredAccounts().map((account) => account.userId)),
   );
-  return Promise.all([accounts, hydrateStoredThemeMode(), hydrateDeviceId()]).then(() => {
+  return Promise.all([accounts, hydrateStoredThemeMode(), hydrateStoredLanguage(), hydrateDeviceId()]).then(() => {
     deviceStateReady = true;
   });
 }

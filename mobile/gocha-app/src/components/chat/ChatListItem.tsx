@@ -3,9 +3,14 @@ import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { Avatar } from '../app/Avatar';
 import { StatusRing } from '../status/StatusRing';
-import { chatListAvatarBadge } from '../../chat/chatListPresentation';
+import {
+  chatListAvatarBadge,
+  localizeChatDateLabel,
+  localizeChatPreview,
+} from '../../chat/chatListPresentation';
 import type { ChatRecord } from '../../chat/types';
 import { useChat } from '../../chat/ChatContext';
+import { useLanguage } from '../../i18n/LanguageContext';
 import { statusRingTone } from '../../status/statusLogic';
 import { useGochaTheme } from '../../theme';
 import { formatActivityLabel } from '../../utils/formatDateTime';
@@ -24,14 +29,19 @@ type Props = {
 
 export function ChatListItem({ chat, selected, onPress, onLongPress, onAvatarPress }: Props) {
   const { theme } = useGochaTheme();
+  const { t } = useLanguage();
   const { labels, preferences, getChatDraft, getChatDraftUpdatedAt } = useChat();
 
   const draftText = getChatDraft(chat.id).trim();
   const draftUpdatedAt = getChatDraftUpdatedAt(chat.id);
   const hasDraft = draftText.length > 0;
-  const previewText = hasDraft ? `Draft: ${draftText}` : chat.preview;
+  // Fixed English words from the server and the device ("You: ", "Voice message",
+  // the Gocha AI row and its "Today") in the app language; never what people wrote.
+  const previewText = hasDraft ? `Draft: ${draftText}` : localizeChatPreview(chat.preview, t);
   const dateLabel =
-    hasDraft && draftUpdatedAt ? formatDraftDateLabel(draftUpdatedAt) : chat.dateLabel;
+    hasDraft && draftUpdatedAt
+      ? formatDraftDateLabel(draftUpdatedAt)
+      : localizeChatDateLabel(chat.dateLabel, t);
 
   const chatLabels = preferences.labelsEnabled
     ? labels.filter((label) => chat.labelIds.includes(label.id))

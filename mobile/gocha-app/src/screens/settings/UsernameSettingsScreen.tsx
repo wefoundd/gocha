@@ -9,6 +9,7 @@ import { ApiError, updateUsername } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import type { SettingsStackParamList } from '../../navigation/types';
 import { useGochaTheme } from '../../theme';
+import { ScreenContainer } from '../../components/app/ScreenContainer';
 
 export function UsernameSettingsScreen() {
   const navigation = useNavigation<NativeStackNavigationProp<SettingsStackParamList>>();
@@ -44,40 +45,42 @@ export function UsernameSettingsScreen() {
   }
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>Settings</Text>
-      </Pressable>
+    <ScreenContainer>
+      <ScrollView
+        style={{ flex: 1, backgroundColor: theme.colors.background }}
+        contentContainerStyle={styles.content}>
+        <Pressable onPress={() => navigation.goBack()} style={styles.back}>
+          <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
+          <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>Settings</Text>
+        </Pressable>
 
-      <Text style={[styles.title, { color: theme.colors.cardForeground, fontFamily: theme.typography.serif }]}>
-        Username
-      </Text>
-      <Text style={{ color: theme.colors.mutedForeground, marginBottom: 16 }}>
-        Your unique handle for tags and search, like WhatsApp. Must be unique across Gocha.
-      </Text>
+        <Text style={[styles.title, { color: theme.colors.cardForeground, fontFamily: theme.typography.serif }]}>
+          Username
+        </Text>
+        <Text style={{ color: theme.colors.mutedForeground, marginBottom: 16 }}>
+          Your unique handle for tags and search, like WhatsApp. Must be unique across Gocha.
+        </Text>
 
-      <View style={[styles.atRow, { borderColor: theme.colors.border }]}>
-        <Text style={{ color: theme.colors.mutedForeground, fontSize: 17 }}>@</Text>
-        <TextInput
-          value={username}
-          onChangeText={(text) => setUsername(text.toLowerCase())}
-          autoCapitalize="none"
-          autoCorrect={false}
-          placeholder="username"
-          placeholderTextColor={theme.colors.mutedForeground}
-          style={{ flex: 1, color: theme.colors.cardForeground, fontSize: 17 }}
-        />
-      </View>
+        <View style={[styles.atRow, { borderColor: theme.colors.border }]}>
+          <Text style={{ color: theme.colors.mutedForeground, fontSize: 17 }}>@</Text>
+          <TextInput
+            value={username}
+            onChangeText={(text) => setUsername(text.toLowerCase())}
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder="username"
+            placeholderTextColor={theme.colors.mutedForeground}
+            style={{ flex: 1, color: theme.colors.cardForeground, fontSize: 17 }}
+          />
+        </View>
 
-      {error ? <Text style={{ color: theme.colors.destructive, marginTop: 8 }}>{error}</Text> : null}
-      {message ? <Text style={{ color: theme.colors.primary, marginTop: 8 }}>{message}</Text> : null}
-      <View style={{ marginTop: 16 }}>
-        <CtaButton label="Save username" loading={loading} onPress={save} />
-      </View>
-    </ScrollView>
+        {error ? <Text style={{ color: theme.colors.destructive, marginTop: 8 }}>{error}</Text> : null}
+        {message ? <Text style={{ color: theme.colors.primary, marginTop: 8 }}>{message}</Text> : null}
+        <View style={{ marginTop: 16 }}>
+          <CtaButton label="Save username" loading={loading} onPress={save} />
+        </View>
+      </ScrollView>
+    </ScreenContainer>
   );
 }
 

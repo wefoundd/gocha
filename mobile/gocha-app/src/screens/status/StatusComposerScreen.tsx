@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react';
 import {
   Image,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
   Text,
   TextInput,
   View,
   StyleSheet,
 } from 'react-native';
+import { KeyboardSafeView } from '../../components/ui/KeyboardSafeView';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import type { RouteProp } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
@@ -192,9 +191,7 @@ export function StatusComposerScreen() {
   }
 
   return (
-    <KeyboardAvoidingView
-      style={{ flex: 1, backgroundColor: mode === 'text' ? background : theme.colors.background }}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardSafeView style={{ flex: 1, backgroundColor: mode === 'text' ? background : theme.colors.background }}>
       <View style={[styles.top, { paddingTop: insets.top + 8 }]}>
         <Pressable onPress={() => navigation.goBack()} hitSlop={12} accessibilityRole="button">
           <Ionicons name="close" size={26} color={mode === 'text' ? '#fff' : theme.colors.cardForeground} />
@@ -274,7 +271,7 @@ export function StatusComposerScreen() {
         </View>
         <CtaButton label={itemId ? t('status.save') : t('status.post')} loading={loading} onPress={() => void publish()} />
       </View>
-    </KeyboardAvoidingView>
+    </KeyboardSafeView>
   );
 }
 

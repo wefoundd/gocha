@@ -17,6 +17,7 @@ import { isSelectedPlace } from '../../places/addressPlaces';
 import { MEDIA_PICKING_SUPPORTED, pickImage, type PickedMedia } from '../../chat/pickMedia';
 import { SettingsToggleRow } from '../app';
 import { useGochaTheme } from '../../theme';
+import { useKeyboardInset } from '../ui/useKeyboardInset';
 
 export type GroupPostKind = 'offer' | 'poll' | 'rsvp';
 
@@ -41,6 +42,8 @@ type Props = {
 
 export function GroupPostComposer({ kind, onClose, onSubmit }: Props) {
   const { theme } = useGochaTheme();
+  // The fields stay above the keyboard (Android draws edge-to-edge).
+  const keyboardInset = useKeyboardInset();
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [location, setLocation] = useState('');
@@ -117,7 +120,7 @@ export function GroupPostComposer({ kind, onClose, onSubmit }: Props) {
 
   return (
     <Modal visible={kind !== null} transparent animationType="fade" onRequestClose={onClose}>
-      <Pressable style={styles.backdrop} onPress={onClose}>
+      <Pressable style={[styles.backdrop, { paddingBottom: 16 + keyboardInset }]} onPress={onClose}>
         <Pressable
           style={[styles.sheet, { backgroundColor: theme.colors.card, borderColor: theme.colors.border }]}
           onPress={(event) => event.stopPropagation()}>

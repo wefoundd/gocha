@@ -27,6 +27,7 @@ import { listingsForTab, pickListingsTab, type ListingsTabId } from '../../busin
 import { industryLabel } from '../../data/businessIndustries';
 import type { SettingsStackParamList } from '../../navigation/types';
 import { useGochaTheme } from '../../theme';
+import { ScreenContainer } from '../../components/app/ScreenContainer';
 
 type TabId = ListingsTabId;
 
@@ -110,154 +111,156 @@ export function MyBusinessListingsScreen() {
   ];
 
   return (
-    <ScrollView
-      style={{ flex: 1, backgroundColor: theme.colors.background }}
-      contentContainerStyle={styles.content}>
-      <Pressable onPress={() => navigation.goBack()} style={styles.back}>
-        <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>Settings</Text>
-      </Pressable>
+    <ScreenContainer>
+      <ScrollView
+        style={{ flex: 1, backgroundColor: theme.colors.background }}
+        contentContainerStyle={styles.content}>
+        <Pressable onPress={() => navigation.goBack()} style={styles.back}>
+          <Ionicons name="chevron-back" size={22} color={theme.colors.primary} />
+          <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>Settings</Text>
+        </Pressable>
 
-      <Text style={[styles.title, { color: theme.colors.cardForeground, fontFamily: theme.typography.serif }]}>
-        My business listings
-      </Text>
-
-      <View style={styles.tabRow}>
-        {tabs.map((item) => {
-          const active = activeTab === item.id;
-          return (
-            <Pressable
-              key={item.id}
-              onPress={() => setTab(item.id)}
-              style={[
-                styles.tab,
-                {
-                  backgroundColor: active ? theme.colors.primary : theme.colors.card,
-                  borderColor: theme.colors.border,
-                },
-              ]}>
-              <Text
-                style={{
-                  color: active ? theme.colors.primaryForeground : theme.colors.cardForeground,
-                  fontFamily: theme.typography.sans,
-                  fontSize: 13,
-                }}>
-                {item.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
-
-      <Pressable
-        onPress={() => navigation.navigate('BusinessListingForm')}
-        style={[styles.addRow, { borderColor: theme.colors.primary }]}>
-        <Ionicons name="add" size={20} color={theme.colors.primary} />
-        <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>Add listing</Text>
-      </Pressable>
-
-      {error ? <Text style={{ color: theme.colors.destructive, marginBottom: 8 }}>{error}</Text> : null}
-
-      {loading ? (
-        <ActivityIndicator color={theme.colors.primary} />
-      ) : visible.length === 0 ? (
-        <Text style={{ color: theme.colors.mutedForeground, fontFamily: theme.typography.sans }}>
-          No listings in this tab yet.
+        <Text style={[styles.title, { color: theme.colors.cardForeground, fontFamily: theme.typography.serif }]}>
+          My business listings
         </Text>
-      ) : (
-        visible.map((listing) => {
-          const busy = actionId === listing.id;
-          const canEdit =
-            listing.status !== 'pending_review' && listing.status !== 'approved';
-          const canRepublish =
-            ['draft', 'unpublished', 'rejected'].includes(listing.status);
-          const canUnpublish = listing.status === 'approved';
-          const canNavigate = listing.address && !listing.noPhysicalAddress;
 
-          return (
-            <View
-              key={listing.id}
-              style={[
-                styles.card,
-                {
-                  backgroundColor: theme.colors.card,
-                  borderColor: theme.colors.border,
-                  borderRadius: theme.radii.card,
-                },
-              ]}>
-              {listing.coverPhotoUrl ? (
-                <Image source={{ uri: listing.coverPhotoUrl }} style={styles.cover} />
-              ) : null}
-              <View style={styles.cardBody}>
-                <View style={styles.cardHeader}>
-                  {listing.logoPhotoUrl ? (
-                    <Image source={{ uri: listing.logoPhotoUrl }} style={styles.logo} />
-                  ) : null}
-                  <Text
-                    style={{
-                      color: theme.colors.cardForeground,
-                      fontFamily: theme.typography.sans,
-                      fontSize: 17,
-                      fontWeight: '600',
-                      flex: 1,
-                    }}>
-                    {listing.name}
-                  </Text>
-                  <Text style={{ color: theme.colors.primary, fontSize: 12 }}>{statusLabel(listing.status)}</Text>
-                </View>
-                <Text style={{ color: theme.colors.mutedForeground, fontSize: 13 }}>
-                  {industryLabel(listing.category)}
+        <View style={styles.tabRow}>
+          {tabs.map((item) => {
+            const active = activeTab === item.id;
+            return (
+              <Pressable
+                key={item.id}
+                onPress={() => setTab(item.id)}
+                style={[
+                  styles.tab,
+                  {
+                    backgroundColor: active ? theme.colors.primary : theme.colors.card,
+                    borderColor: theme.colors.border,
+                  },
+                ]}>
+                <Text
+                  style={{
+                    color: active ? theme.colors.primaryForeground : theme.colors.cardForeground,
+                    fontFamily: theme.typography.sans,
+                    fontSize: 13,
+                  }}>
+                  {item.label}
                 </Text>
-                {listing.rejectionReason ? (
-                  <Text style={{ color: theme.colors.destructive, fontSize: 13, marginTop: 6 }}>
-                    {listing.rejectionReason}
-                  </Text>
-                ) : null}
+              </Pressable>
+            );
+          })}
+        </View>
 
-                <View style={styles.actionRow}>
-                  {canEdit ? (
-                    <Pressable
-                      onPress={() =>
-                        navigation.navigate('BusinessListingForm', { listingId: listing.id })
-                      }>
-                      <Text style={{ color: theme.colors.primary }}>Edit</Text>
-                    </Pressable>
+        <Pressable
+          onPress={() => navigation.navigate('BusinessListingForm')}
+          style={[styles.addRow, { borderColor: theme.colors.primary }]}>
+          <Ionicons name="add" size={20} color={theme.colors.primary} />
+          <Text style={{ color: theme.colors.primary, fontFamily: theme.typography.sans }}>Add listing</Text>
+        </Pressable>
+
+        {error ? <Text style={{ color: theme.colors.destructive, marginBottom: 8 }}>{error}</Text> : null}
+
+        {loading ? (
+          <ActivityIndicator color={theme.colors.primary} />
+        ) : visible.length === 0 ? (
+          <Text style={{ color: theme.colors.mutedForeground, fontFamily: theme.typography.sans }}>
+            No listings in this tab yet.
+          </Text>
+        ) : (
+          visible.map((listing) => {
+            const busy = actionId === listing.id;
+            const canEdit =
+              listing.status !== 'pending_review' && listing.status !== 'approved';
+            const canRepublish =
+              ['draft', 'unpublished', 'rejected'].includes(listing.status);
+            const canUnpublish = listing.status === 'approved';
+            const canNavigate = listing.address && !listing.noPhysicalAddress;
+
+            return (
+              <View
+                key={listing.id}
+                style={[
+                  styles.card,
+                  {
+                    backgroundColor: theme.colors.card,
+                    borderColor: theme.colors.border,
+                    borderRadius: theme.radii.card,
+                  },
+                ]}>
+                {listing.coverPhotoUrl ? (
+                  <Image source={{ uri: listing.coverPhotoUrl }} style={styles.cover} />
+                ) : null}
+                <View style={styles.cardBody}>
+                  <View style={styles.cardHeader}>
+                    {listing.logoPhotoUrl ? (
+                      <Image source={{ uri: listing.logoPhotoUrl }} style={styles.logo} />
+                    ) : null}
+                    <Text
+                      style={{
+                        color: theme.colors.cardForeground,
+                        fontFamily: theme.typography.sans,
+                        fontSize: 17,
+                        fontWeight: '600',
+                        flex: 1,
+                      }}>
+                      {listing.name}
+                    </Text>
+                    <Text style={{ color: theme.colors.primary, fontSize: 12 }}>{statusLabel(listing.status)}</Text>
+                  </View>
+                  <Text style={{ color: theme.colors.mutedForeground, fontSize: 13 }}>
+                    {industryLabel(listing.category)}
+                  </Text>
+                  {listing.rejectionReason ? (
+                    <Text style={{ color: theme.colors.destructive, fontSize: 13, marginTop: 6 }}>
+                      {listing.rejectionReason}
+                    </Text>
                   ) : null}
-                  {canRepublish ? (
+
+                  <View style={styles.actionRow}>
+                    {canEdit ? (
+                      <Pressable
+                        onPress={() =>
+                          navigation.navigate('BusinessListingForm', { listingId: listing.id })
+                        }>
+                        <Text style={{ color: theme.colors.primary }}>Edit</Text>
+                      </Pressable>
+                    ) : null}
+                    {canRepublish ? (
+                      <Pressable
+                        disabled={busy}
+                        onPress={() =>
+                          runAction(listing.id, () => submitBusinessListingForReview(listing.id))
+                        }>
+                        <Text style={{ color: theme.colors.primary }}>
+                          {listing.status === 'rejected' ? 'Republish' : 'Submit for review'}
+                        </Text>
+                      </Pressable>
+                    ) : null}
+                    {canUnpublish ? (
+                      <Pressable
+                        disabled={busy}
+                        onPress={() => runAction(listing.id, () => unpublishBusinessListing(listing.id))}>
+                        <Text style={{ color: theme.colors.primary }}>Unpublish</Text>
+                      </Pressable>
+                    ) : null}
+                    {canNavigate ? (
+                      <Pressable onPress={() => openMaps(listing.address!)}>
+                        <Text style={{ color: theme.colors.primary }}>Navigate</Text>
+                      </Pressable>
+                    ) : null}
                     <Pressable
                       disabled={busy}
-                      onPress={() =>
-                        runAction(listing.id, () => submitBusinessListingForReview(listing.id))
-                      }>
-                      <Text style={{ color: theme.colors.primary }}>
-                        {listing.status === 'rejected' ? 'Republish' : 'Submit for review'}
-                      </Text>
+                      onPress={() => runAction(listing.id, () => deleteBusinessListing(listing.id))}>
+                      <Text style={{ color: theme.colors.destructive }}>Delete</Text>
                     </Pressable>
-                  ) : null}
-                  {canUnpublish ? (
-                    <Pressable
-                      disabled={busy}
-                      onPress={() => runAction(listing.id, () => unpublishBusinessListing(listing.id))}>
-                      <Text style={{ color: theme.colors.primary }}>Unpublish</Text>
-                    </Pressable>
-                  ) : null}
-                  {canNavigate ? (
-                    <Pressable onPress={() => openMaps(listing.address!)}>
-                      <Text style={{ color: theme.colors.primary }}>Navigate</Text>
-                    </Pressable>
-                  ) : null}
-                  <Pressable
-                    disabled={busy}
-                    onPress={() => runAction(listing.id, () => deleteBusinessListing(listing.id))}>
-                    <Text style={{ color: theme.colors.destructive }}>Delete</Text>
-                  </Pressable>
+                  </View>
                 </View>
               </View>
-            </View>
-          );
-        })
-      )}
-    </ScrollView>
+            );
+          })
+        )}
+      </ScrollView>
+    </ScreenContainer>
   );
 }
 
