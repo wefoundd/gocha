@@ -29,6 +29,8 @@ class Message extends Model
         'delivered_at',
         'read_at',
         'deleted_at',
+        // 4-10: set only by the server for a message it wrote (MessageSenderKind).
+        'sender_kind',
     ];
 
     protected $casts = [
@@ -118,6 +120,15 @@ class Message extends Model
     public function hides(): HasMany
     {
         return $this->hasMany(MessageHide::class);
+    }
+
+    /**
+     * Written by the server for the business (4-10), not by the person in
+     * sender_user_id. Never counts as that person's reply.
+     */
+    public function isAutomated(): bool
+    {
+        return $this->sender_kind !== null;
     }
 
     public function isDeletedForEveryone(): bool

@@ -14,6 +14,7 @@ use App\Models\User;
 use App\Models\UserBlock;
 use App\Services\Ai\Pipeline\AiPipeline;
 use App\Services\Ai\Retrieval\RetrievalIndexer;
+use App\Services\Business\Assistant\BusinessAssistant;
 use App\Services\Push\MessagePushService;
 use App\Support\MessageType;
 use Closure;
@@ -322,6 +323,10 @@ class ChatRealtime
             // conversation at most, a few batched reads for the whole send; it guards itself
             // (never throws outside tests) and never calls a model here.
             app(AiPipeline::class)->messagesCreated($messages);
+            // 4-10 business assistant (docs/design/ai-pipeline.md section 19): off by default,
+            // then one config read. Queues one delayed job per business chat and window for a
+            // customer's text; guards itself and never calls a model here.
+            app(BusinessAssistant::class)->messagesCreated($messages);
         }
     }
 

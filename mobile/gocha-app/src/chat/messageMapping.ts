@@ -87,6 +87,7 @@ export function mapMessageRecord(
     post: record.post,
     ...(card ? { card } : {}),
     ...(record.call ? { call: record.call } : {}),
+    ...(record.automated === true ? { automated: true } : {}),
   };
 }
 
@@ -177,6 +178,7 @@ export function sameMessageList(previous: ChatMessage[], next: ChatMessage[]): b
       message.text === other.text &&
       message.originalText === other.originalText &&
       message.isTranslated === other.isTranslated &&
+      Boolean(message.automated) === Boolean(other.automated) &&
       message.status === other.status &&
       message.mediaUrl === other.mediaUrl &&
       JSON.stringify(message.transcript ?? null) === JSON.stringify(other.transcript ?? null) &&

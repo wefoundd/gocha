@@ -245,6 +245,24 @@ function ChatBubble({
           {message.senderName}
         </Text>
       ) : null}
+      {message.automated ? (
+        // 4-10: written by the business assistant, shown the same on both sides.
+        <View
+          accessible
+          accessibilityLabel={t('chat.automatedReply')}
+          style={[
+            styles.automated,
+            {
+              gap: spacing.xs / 2,
+              marginBottom: spacing.xs / 2,
+              paddingHorizontal: spacing.xs,
+              alignSelf: outgoing ? 'flex-end' : 'flex-start',
+            },
+          ]}>
+          <Ionicons name="sparkles-outline" size={sizes.icon - 8} color={colors.primaryText} />
+          <Text style={[theme.text.small, font, { color: colors.primaryText }]}>{t('chat.automatedReply')}</Text>
+        </View>
+      ) : null}
       {replyPreview ? (
         <View
           style={[
@@ -357,6 +375,10 @@ function ChatBubble({
 const MEDIA_SIZE = 220;
 
 const styles = StyleSheet.create({
+  automated: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   row: {
     width: '100%',
     flexDirection: 'row',

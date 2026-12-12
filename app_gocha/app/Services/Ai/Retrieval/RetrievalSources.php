@@ -69,7 +69,8 @@ final class RetrievalSources
      */
     public static function textsOf(Message $message): array
     {
-        if ($message->deleted_at !== null || ! in_array((string) $message->type, self::indexableTypes(), true)) {
+        // 4-10: an automated business reply is not the owner's words; it is not indexed under them.
+        if ($message->deleted_at !== null || $message->sender_kind !== null || ! in_array((string) $message->type, self::indexableTypes(), true)) {
             return [];
         }
 

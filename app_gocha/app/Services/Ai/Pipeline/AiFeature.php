@@ -25,6 +25,9 @@ final class AiFeature
     /** 4-07: reply options for a chat 4-06 flagged, made when the reader asks (SuggestedReplyService). */
     public const SUGGESTED_REPLIES = 'suggested_replies';
 
+    /** 4-10: automated answers to customers in business chats (BusinessAssistantResponder). */
+    public const BUSINESS_ASSISTANT = 'business_assistant';
+
     /** Reserved for 4-08: the user is waiting for the answer. */
     public const ASSISTANT_CHAT = 'assistant_chat';
 

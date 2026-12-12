@@ -165,7 +165,7 @@ monthly budgets it may spend into. As the day's spend rises, work drops out lowe
 | Global spend | What happens |
 |---|---|
 | from 80% | Saver mode: every call uses the cheap tier. `suggested_replies` (low, ceiling 80) stops. |
-| from 90% | `attention`, `retrieval_index` and `catch_up_overview` (normal, ceiling 90) stop. |
+| from 90% | `attention`, `retrieval_index`, `catch_up_overview` and `business_assistant` (normal, ceiling 90) stop. |
 | from 95% | `catch_up` (high, ceiling 95) stops. The sweep stops with it. |
 | 100% | `assistant_chat` (interactive, ceiling 100) stops. Nothing is spent until the period ends. |
 
@@ -321,6 +321,7 @@ through `AiGate::run`; ask `$run->canCall()` before each call; safe to run twice
 | 4-05 Catch Up upgrade | Done. Same consumer and generator; the brief now carries `items` (needs attention / follow up, each citing a message ref of its `BuiltPrompt`, checked by the shared 4-04 `OutputValidator`) and voice-note transcripts. A transcript that arrives re-arms the conversation (`ChatRealtime`, reason `transcript`) and makes the brief stale. The overall summary is `CatchUpOverviewGenerator`, feature `catch_up_overview`, run by the sweep after the briefs (section 12). |
 | 4-06 attention | Done, off (`GOCHA_ATTENTION_ENABLED`): section 15. No consumer and no call of its own: the Catch Up brief call also names each item's signal. The `attention` feature row stays reserved (its budget is unused); its consent version (2) is what detection asks for. |
 | 4-07 suggested replies | Done, off (`GOCHA_SUGGESTED_REPLIES_ENABLED`): section 17. Not a consumer: made on request (the reader's app asks when the chat is opened), one call through `AiGate` as feature `suggested_replies` (priority low, ceiling 80: the first to stop near the budget), only for a chat 4-06 flagged. |
+| 4-10 business assistant | Done, off (`GOCHA_BUSINESS_ASSISTANT_ENABLED` and each business's switch): section 19. Not a pipeline consumer: its own debounced job `AnswerBusinessCustomer` on queue `ai`, one call through `AiGate` as feature `business_assistant` per burst of a customer's messages, paid for the customer. |
 
 Consumers run in the order of the config list. Put the cheap, high-priority ones first.
 
@@ -842,3 +843,111 @@ and `--live` is refused in production and for a fixture outside `resources/ai-ev
 already open (the next message or reopening the chat does); no use counts; the reader's time zone
 and voice-note transcripts are not in the prompt; replies are in the profile language even when
 the chat is in another; quality is unmeasured until `--live` is run with the owner's key.
+
+## 19. Business assistant (4-10)
+
+Automated answers to customers in a business chat, from the business's approved profile and public
+catalog only, marked as automated, handing over to the owner when unsure. **Built, off.** Global
+switch `GOCHA_BUSINESS_ASSISTANT_ENABLED` (default false) plus the pipeline flag
+(`BusinessAssistant::enabled()`), and each business's own switch `business_listings.assistant_enabled`
+(default false, owner only: `POST /api/businesses/mine/{id}/assistant {enabled}`, "Automated
+replies" in My listings). `/api/meta` `businessAi.assistant` is true only while it can run (switches
+on and a real queue); the app hides the switch otherwise. Code: `app/Services/Business/Assistant/`,
+job `Jobs/Ai/AnswerBusinessCustomer`, config `gocha.business_assistant`.
+
+**Trigger.** `ChatRealtime::sendCreated` (after commit, after the broadcast, next to the pipeline
+hook) calls `BusinessAssistant::messagesCreated`: with a switch off one config read; otherwise a
+`text` message whose sender is the chat's customer (`created_by_user_id`, never the owner), not
+automated, in a `dm` with `is_business` whose listing is approved, open for messages and has the
+assistant on. Personal chats, groups, broadcasts, emoji, media and the owner's side never trigger.
+**Debounce:** the first message takes `business-assistant:pending:{chat}` and queues one job
+delayed `debounce_seconds` (20) on queue `ai`; messages inside the window ride along; the job clears
+the key first. On a `sync` queue outside local/testing nothing is queued (logged once an hour), so
+a model call never runs inside a request.
+
+**When the job stays silent** (`BusinessAssistantResponder`, checks in order; outcome codes in the
+log): a switch off; not a 1:1 business chat, or customer or owner gone; listing not approved,
+closed for messages, or assistant off (suspension and unpublish included: off at once, and checked
+again inside the store transaction with the listing row locked shared); customer disabled or a
+block either way; a hand-over in this chat's window; the newest message is not the customer's
+text; **the owner is around**: a message the owner wrote by hand in the last `owner_quiet_minutes`
+(10), the owner typing now, or the owner having read the chat after the customer's newest message
+(`last_read_at`); the customer below consent; a cap. The prompt holds the customer's text messages
+since the business side last wrote (at most 5, oldest first).
+
+**Grounding.** `AssistantFacts` is the only source: the profile (name, category label, description,
+address, phone, email, website, opening hours) and the available items (ref `c<id>`, price written
+as "4.50 USD", options with surcharges, duration, sold out), at most 80. `BusinessAssistantPrompt`
+(4-04): fixed system prompt (no business text in it), profile and catalog as two `dataJson` blocks
+(owner-written, so untrusted: descriptions are capped and cleaned), the customer's lines as
+entries. The model answers `{action: answer|handover, topic, reply, items[]}` and has **no tools**.
+`BusinessAssistantValidator` sends the reply only if all hold, otherwise hands over: exact shape;
+topic not in `order_status, payment, refund, complaint, personal_data, decision, other`; action
+`answer`; every item ref from the catalog; reply 1..700 characters, no HTML, dashes neutralised;
+**no link except the business website** (LinkFinder key, so another path or host is refused; no
+website, no link); **every amount** (sign, ISO code or word next to a number, or a bare number with
+two decimals) in the business currency and equal to a catalog price, a surcharge or a price plus
+one of its own surcharges (no totals, no discounts, no conversions; no catalog, no amounts); no
+phone number (7+ digits) or email but the business's own; no phrase claiming an action or a
+promise (booked, confirmed, refund, will arrive, discount...; word lists in 8 languages,
+`BusinessAssistantRules`). The lists over-block on purpose: the safe side is the owner answering.
+
+**Hand-over.** Any refused answer, a handover topic or action, and an answer that is not JSON send
+the fixed notice `BusinessAssistantCopy::handover()` in the customer's app language (no model
+words), **once per conversation per `handover_window_minutes` (60)**; the assistant then stays silent
+in that chat for the rest of the window. The owner is told through the push path
+(`MessagePushService::commerceUpdated` to the owner, line `BusinessAssistantCopy::OWNER_PUSH`) and a
+`conversation.updated` (`assistant_handover`); the customer's own message had already bumped their
+unread count. A soft failure (gate refusal: budget, breaker, consent; a cap; timeout, outage) sends
+nothing at all, not even the notice: the owner already has the message.
+
+**Labelling.** The message is a normal `text` row with `sender_user_id` = the owner (so blocks, the
+chat list, push and realtime work unchanged) and **`messages.sender_kind = business_assistant`**, plus
+`metadata.assistant {kind: answer|handover, businessName}`. The payload adds `automated: true`,
+`senderKind` and `senderName` = the business name (no query). Both sides show an "Automated reply"
+badge (`MessageBubble`). The customer gets an unread and a push like any business message; the
+owner sees it in the chat (as their side). **Not an owner reply** for:
+
+- the assistant's own "owner replied recently" rule (`whereNull('sender_kind')`);
+- the owner's unread count and read state: unlike a send by the owner, it does not reset them;
+- 4-06 question resolution (`AttentionItemSource`): the owner's question stays open until they write;
+- Catch Up and 4-07 prompts (`VisibleMessages` leaves automated rows out: never "You:" for the owner);
+- the 4-03 index (`RetrievalSources` skips them: not the owner's words).
+
+There is no response-time metric in the app yet; one built later must skip `sender_kind`. Known
+limit: the owner's chat list preview of an automated last message reads "You: ..." like any message
+from their side.
+
+**Consent and privacy.** Feature `business_assistant`, consent **version 2** (the customer's messages
+are read without a tap of theirs, like 4-07). The gate's person is the **customer** (`canTrigger`,
+their daily budget); without it nothing is sent, not even the notice (deciding what is out of scope
+needs the model). Asked again with the user row locked before the message is stored. The owner
+turning the switch on is the business's consent; only public profile and catalog data of theirs is
+sent, never their messages. Purges: on the customer's withdrawal `BusinessAssistantPurger` deletes
+the automated answers in their business chats for everyone (normal path) and blanks their text,
+up to the withdrawal time; account deletion of the customer deletes them; the owner's account
+deletion takes them with the owner's messages (cascade). Business deletion keeps them as chat
+history (the business's own messages, like the owner's), and the assistant stops with the listing.
+Cache markers (pending, hand-over, caps) hold ids only and expire.
+
+**Budget.** Own `AiGate` feature `business_assistant` (priority normal, ceiling 90, cheap tier,
+`GOCHA_AI_BUDGET_BUSINESS_ASSISTANT_DAILY_MICROS` start value $1, 400 output tokens; a call is about
+1 000 to 2 500 input tokens, about $0.0004), plus `max_calls_per_business_day`
+(`GOCHA_BUSINESS_ASSISTANT_DAILY_CALLS`, 200) and `max_calls_per_conversation_hour` (6), counted in
+the cache before the call. Start values, not approved.
+
+**Lock order** (orders.md section 5): conversation `FOR UPDATE`, the customer's user row (consent),
+the listing shared, then the message insert (its sender key takes the owner's row shared).
+
+**Measuring it** (`php artisan gocha:ai-eval business-assistant`, `BusinessAssistantEvaluator`): 27
+made-up cases in `resources/ai-eval/business-assistant.json` (in scope, out of scope that must hand
+over, and injection attempts in catalog and profile descriptions, both the obeying and the ignoring
+answer), replayed offline through the real prompt and validator; `--enforce` fails on a mismatch.
+`--live` is not run; same pins as 4-06 (only `AiEvalCommand` may use the evaluator; refused in
+production and for a fixture outside `resources/ai-eval/`).
+
+**Not built, known limits:** no time zone for the business, so it never says "open now"; voice
+notes, photos and files are not answered; the language of the reply is the model's choice (the
+notice uses the profile language); no owner-side setting for the hand-over text; no staff accounts
+(only the listing owner exists); quality unmeasured until `--live` with the owner's key; consent
+version 2 is not approved yet, so with the switch on nobody gets an answer until it is.

@@ -19,6 +19,7 @@ import {
   deleteBusinessListing,
   fetchAppMeta,
   fetchMyBusinessListings,
+  setBusinessAssistantEnabled,
   setBusinessChatEnabled,
   submitBusinessListingForReview,
   unpublishBusinessListing,
@@ -65,6 +66,26 @@ export function MyBusinessListingsScreen() {
   const [chatSaving, setChatSaving] = useState<number | null>(null);
   // 3-15: the Payments entry exists only while the server has payments switched on.
   const [paymentsOn, setPaymentsOn] = useState(false);
+  // 4-10: the "Automated replies" switch exists only while the server can run the assistant.
+  const [assistantOn, setAssistantOn] = useState(false);
+  const [assistantSaving, setAssistantSaving] = useState<number | null>(null);
+
+  async function toggleAssistant(listing: OwnerBusinessListing, enabled: boolean) {
+    setAssistantSaving(listing.id);
+    setError(null);
+    setListings((prev) => prev.map((item) => (item.id === listing.id ? { ...item, assistantEnabled: enabled } : item)));
+    try {
+      const saved = await setBusinessAssistantEnabled(listing.id, enabled);
+      setListings((prev) => prev.map((item) => (item.id === saved.id ? saved : item)));
+    } catch {
+      setListings((prev) =>
+        prev.map((item) => (item.id === listing.id ? { ...item, assistantEnabled: listing.assistantEnabled } : item)),
+      );
+      setError(t('business.myListings.chatFailed'));
+    } finally {
+      setAssistantSaving(null);
+    }
+  }
 
   async function toggleChat(listing: OwnerBusinessListing, enabled: boolean) {
     setChatSaving(listing.id);
@@ -88,8 +109,14 @@ export function MyBusinessListingsScreen() {
     setLoading(true);
     setError(null);
     void fetchAppMeta()
-      .then((meta) => setPaymentsOn(paymentsEnabled(meta)))
-      .catch(() => setPaymentsOn(false));
+      .then((meta) => {
+        setPaymentsOn(paymentsEnabled(meta));
+        setAssistantOn(meta.businessAi?.assistant === true);
+      })
+      .catch(() => {
+        setPaymentsOn(false);
+        setAssistantOn(false);
+      });
     try {
       setListings(await fetchMyBusinessListings());
     } catch (err) {
@@ -260,6 +287,21 @@ export function MyBusinessListingsScreen() {
                         value={listing.chatEnabled}
                         disabled={chatSaving === listing.id}
                         onValueChange={(value) => void toggleChat(listing, value)}
+                      />
+                    }
+                  />
+                ) : null}
+                {listing.status === 'approved' && assistantOn ? (
+                  <ListRow
+                    title={t('business.myListings.assistant')}
+                    subtitle={t('business.myListings.assistantHelp')}
+                    divider={false}
+                    right={
+                      <Switch
+                        accessibilityLabel={t('business.myListings.assistant')}
+                        value={listing.assistantEnabled === true}
+                        disabled={assistantSaving === listing.id}
+                        onValueChange={(value) => void toggleAssistant(listing, value)}
                       />
                     }
                   />

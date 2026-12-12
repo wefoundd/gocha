@@ -492,6 +492,40 @@ return [
         ],
     ],
 
+    // 4-10 business assistant (docs/design/ai-pipeline.md section 19). Off unless
+    // turned on, and only with the AI pipeline flag on as well (every call is paid
+    // through AiGate as feature `business_assistant`). Each business also has its
+    // own switch, `business_listings.assistant_enabled`, default off.
+    'business_assistant' => [
+        'enabled' => (bool) env('GOCHA_BUSINESS_ASSISTANT_ENABLED', false),
+        // One answer per burst: the first customer message opens the window, later
+        // ones ride along. Seconds. Fixed from the first message (not sliding).
+        'debounce_seconds' => 20,
+        // Silent while the owner is around: a message the owner wrote (by hand) in
+        // the last this many minutes, the owner typing, or the owner having read
+        // the chat after the customer's newest message.
+        'owner_quiet_minutes' => 10,
+        // One hand-over notice per conversation in this window; the assistant then
+        // stays silent in that chat for the rest of it.
+        'handover_window_minutes' => 60,
+        // Model calls per conversation per hour and per business per day (counted
+        // before the call). At the cap: silent, never an error to the customer.
+        'max_calls_per_conversation_hour' => 6,
+        'max_calls_per_business_day' => (int) env('GOCHA_BUSINESS_ASSISTANT_DAILY_CALLS', 200),
+        // What goes into the prompt (untrusted text is capped by PromptBuilder).
+        'customer_messages' => 5,
+        'message_chars' => 1000,
+        'catalog_items' => 80,
+        'item_description_chars' => 300,
+        'profile_description_chars' => 1500,
+        // An answer longer than this is not sent (hand-over instead).
+        'reply_chars' => 700,
+        'eval' => [
+            // The set `gocha:ai-eval business-assistant` runs.
+            'fixture' => resource_path('ai-eval/business-assistant.json'),
+        ],
+    ],
+
     // AI pipeline (4-01, docs/design/ai-pipeline.md). Off unless turned on.
     // New message -> one debounced job per conversation on the `ai` queue ->
     // AiGate (consent, circuit breaker, budgets) -> consumers. Money is in
@@ -587,6 +621,17 @@ return [
                 // 4-07: three options of up to 120 characters; Hebrew, Arabic and
                 // Russian take about one token per two characters.
                 'max_output_tokens' => 300,
+            ],
+            // 4-10: answers to customers in business chats, made by a queued job.
+            // Paid for the customer (their consent and daily budget apply); the
+            // business has its own call cap in gocha.business_assistant.
+            'business_assistant' => [
+                'priority' => 'normal',
+                'tier' => 'cheap',
+                'ceiling_percent' => 90,
+                'daily_micros' => (int) env('GOCHA_AI_BUDGET_BUSINESS_ASSISTANT_DAILY_MICROS', 1_000_000),
+                'estimate_micros' => 1_500,
+                'max_output_tokens' => 400,
             ],
             'assistant_chat' => [
                 'priority' => 'interactive',
@@ -745,6 +790,8 @@ return [
                 'retrieval_index' => 2,
                 'attention' => 2,
                 'suggested_replies' => 2,
+                // 4-10: the customer's messages are read without a tap of theirs.
+                'business_assistant' => 2,
             ],
             'default_version' => 2,
             // Classes that delete one kind of AI-derived data when a user
@@ -765,6 +812,8 @@ return [
                 App\Services\Ai\Consent\Purgers\BusinessDraftPurger::class,
                 // 4-03: embeddings made from the person's messages, file names and transcripts.
                 App\Services\Ai\Consent\Purgers\RetrievalEmbeddingPurger::class,
+                // 4-10: automated answers in the person's business chats (as a customer).
+                App\Services\Ai\Consent\Purgers\BusinessAssistantPurger::class,
             ],
         ],
         // 4-04, docs/design/ai-prompt-safety.md. Caps on untrusted text in prompts

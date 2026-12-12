@@ -153,6 +153,8 @@ export type ChatMessage = {
   /** The structured card (2-02), resolved by the server for this viewer. */
   card?: StructuredCardData;
   call?: CallLogInfo;
+  /** 4-10: an automated reply the business assistant wrote for the business. */
+  automated?: boolean;
 };
 
 export type MuteDuration = '1h' | '8h' | '1w' | 'forever';

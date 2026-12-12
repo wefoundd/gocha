@@ -351,7 +351,8 @@ export type AppMeta = {
    * older API) hides it and the manual form stays; `websiteReader` false hides
    * the website step (menu files only).
    */
-  businessAi?: { extraction?: boolean; websiteReader?: boolean } | null;
+  /** `assistant` (4-10): false or absent hides the owner's "Automated replies" switch. */
+  businessAi?: { extraction?: boolean; websiteReader?: boolean; assistant?: boolean } | null;
   /** 4-08. Absent (older API) or `enabled: false`: no Find it in search or Gocha AI chat. */
   findIt?: { enabled?: boolean } | null;
 };
@@ -772,6 +773,8 @@ export type OwnerBusinessListing = PublicBusinessListing & {
   rejectionReason: string | null;
   /** Set while Gocha has suspended the listing (status `suspended`, 3-17). */
   suspensionReason?: string | null;
+  /** 4-10: automated replies in customer chats (owner's switch, default off); absent from older APIs. */
+  assistantEnabled?: boolean;
 };
 
 export type BusinessIndustry = {
@@ -865,6 +868,15 @@ export async function startBusinessConversation(listingId: number): Promise<Conv
 /** The owner turns customer messages on or off for one listing. */
 export async function setBusinessChatEnabled(listingId: number, enabled: boolean): Promise<OwnerBusinessListing> {
   const payload = await apiRequest<{ listing: OwnerBusinessListing }>(API_PATHS.businessChatSetting(listingId), {
+    method: 'POST',
+    body: JSON.stringify({ enabled }),
+  });
+  return payload.listing;
+}
+
+/** 4-10: the owner turns automated replies on or off for one listing. */
+export async function setBusinessAssistantEnabled(listingId: number, enabled: boolean): Promise<OwnerBusinessListing> {
+  const payload = await apiRequest<{ listing: OwnerBusinessListing }>(API_PATHS.businessAssistantSetting(listingId), {
     method: 'POST',
     body: JSON.stringify({ enabled }),
   });
@@ -1386,6 +1398,9 @@ export type ConversationMessageRecord = {
   card?: unknown;
   /** Type `call` only: the call-log entry (1B-02). `text` carries a plain label for older builds. */
   call?: import('../chat/types').CallLogInfo | null;
+  /** 4-10: written by the business assistant for the business (senderName is the business). */
+  automated?: boolean;
+  senderKind?: string;
 };
 
 export async function fetchConversations(): Promise<ConversationRecord[]> {

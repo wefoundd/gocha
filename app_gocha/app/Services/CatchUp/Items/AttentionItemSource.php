@@ -86,6 +86,8 @@ class AttentionItemSource implements CatchUpItemSource
             // Only what the reader wrote: a call log and an order or reservation card
             // are written by the server and answer nothing (PR #122 review).
             ->whereNotIn('type', self::SERVER_WRITTEN_TYPES)
+            // Nor an automated business reply (4-10): the owner has not answered yet.
+            ->whereNull('sender_kind')
             // Only messages a brief would show: the rule waits for the brief to see them.
             ->whereNull('deleted_at')
             ->whereDoesntHave('hides', fn ($query) => $query->where('user_id', $reader->id))

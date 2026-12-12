@@ -60,6 +60,33 @@ class MessagePayloadFactory
             ...$this->mediaPayload($message),
             ...$this->transcriptPayload($message, $viewer),
             ...$this->callPayload($message),
+            ...$this->automatedPayload($message),
+        ];
+    }
+
+    /**
+     * 4-10: a message the business assistant wrote. Marked in data (`automated`,
+     * `senderKind`) and attributed to the business, never to the owner as a
+     * person; both sides show an "Automated reply" badge. Other messages get no
+     * keys (shipped builds see the same shape). Reads only the row: no query.
+     *
+     * @return array<string, mixed>
+     */
+    private function automatedPayload(Message $message): array
+    {
+        if ($message->sender_kind === null) {
+            return [];
+        }
+
+        $metadata = is_array($message->metadata) ? $message->metadata : [];
+        $business = trim((string) ($metadata['assistant']['businessName'] ?? ''));
+        $name = $business !== '' ? $business : 'Business';
+
+        return [
+            'automated' => true,
+            'senderKind' => (string) $message->sender_kind,
+            'senderName' => $name,
+            'senderAvatarLabel' => self::avatarLabel($name),
         ];
     }
 

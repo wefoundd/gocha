@@ -101,6 +101,9 @@ Route::get('/meta', function (FirebasePhoneAuthService $firebasePhone, ReviewLog
         'businessAi' => [
             'extraction' => app(BusinessDraftService::class)->canQueue(),
             'websiteReader' => app(BusinessWebsiteReadService::class)->canQueue(),
+            // 4-10: false hides the owner's "Automated replies" switch (the assistant is off
+            // for everyone, or the queue would run it inside a request).
+            'assistant' => app(\App\Services\Business\Assistant\BusinessAssistant::class)->canQueue(),
         ],
         'languages' => AppLanguage::options(),
         'defaultLanguage' => AppLanguage::DEFAULT,
@@ -313,6 +316,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/businesses/mine/{businessListing}/logo', [BusinessListingController::class, 'uploadLogo']);
     Route::post('/businesses/mine/{businessListing}/sync-reviews', [BusinessListingController::class, 'syncReviews']);
     Route::post('/businesses/mine/{businessListing}/chat', [BusinessListingController::class, 'setChat']);
+    // 4-10: the owner turns the automated business assistant on or off (default off).
+    Route::post('/businesses/mine/{businessListing}/assistant', [BusinessListingController::class, 'setAssistant'])
+        ->middleware('throttle:30,1');
     Route::delete('/businesses/mine/{businessListing}', [BusinessListingController::class, 'destroy']);
     // Safe website reader (3-04). Owner only; per-business and per-user limits are in the service.
     Route::post('/businesses/mine/{businessListing}/website-read', [BusinessWebsiteReadController::class, 'store']);

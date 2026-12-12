@@ -51,6 +51,7 @@ class BusinessListing extends Model
         'suspended_at' => 'datetime',
         'chat_enabled' => 'boolean',
         'opening_hours' => 'array',
+        'assistant_enabled' => 'boolean',
     ];
 
     public function owner(): BelongsTo
@@ -202,6 +203,8 @@ class BusinessListing extends Model
             'rejectionReason' => $this->rejection_reason,
             // 3-17: why an admin suspended it (the owner sees it in My listings).
             'suspensionReason' => $this->status === BusinessListingStatus::SUSPENDED ? $this->suspension_reason : null,
+            // 4-10: the owner's switch for the automated assistant (default off).
+            'assistantEnabled' => (bool) $this->assistant_enabled,
         ]);
     }
 }
