@@ -17,6 +17,7 @@ use App\Services\Payments\StripeGatewayException;
 use App\Services\Payments\StripeWebhookService;
 use App\Support\OrderStatus;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Arr;
 use Stripe\WebhookSignature;
 use Tests\Support\CommerceFixtures;
 use Tests\Support\PaymentFixtures;
@@ -201,7 +202,8 @@ class StripeWebhookTest extends TestCase
 
         // Each is kept for a person, with ids and amounts only; none wrote a ledger row.
         $this->assertSame(3, PaymentReconciliationIssue::query()->where('type', 'payment_refused')->count());
-        $this->assertSame(['code' => 'AMOUNT_MISMATCH', 'amountReceived' => 1249, 'currency' => 'USD'], PaymentReconciliationIssue::query()->where('order_id', $short->id)->sole()->details);
+        // MySQL's JSON type returns object keys in its own order: compare by key.
+        $this->assertSame(Arr::sortRecursive(['code' => 'AMOUNT_MISMATCH', 'amountReceived' => 1249, 'currency' => 'USD']), Arr::sortRecursive(PaymentReconciliationIssue::query()->where('order_id', $short->id)->sole()->details));
         $this->assertSame(0, PaymentLedgerEntry::query()->count());
 
         // Not actually succeeded at Stripe, whatever the event type says.
@@ -473,7 +475,8 @@ class StripeWebhookTest extends TestCase
         $this->stripe->fees[$feeId]['amount'] = 99;
         $this->platformEvent('application_fee.refunded', $feeId)->assertOk();
         $issue = PaymentReconciliationIssue::query()->sole();
-        $this->assertSame(['application_fee_mismatch', $order->id, ['expectedMinor' => 13, 'actualMinor' => 99]], [$issue->type, $issue->order_id, $issue->details]);
+        // MySQL's JSON type returns object keys in its own order: compare by key.
+        $this->assertSame(['application_fee_mismatch', $order->id, Arr::sortRecursive(['expectedMinor' => 13, 'actualMinor' => 99])], [$issue->type, $issue->order_id, Arr::sortRecursive($issue->details)]);
 
         // The connect secret does not open the platform endpoint.
         $this->deliver('platform', 'whsec_connect_fake', ['id' => 'evt_x', 'type' => 'application_fee.created', 'data' => ['object' => ['id' => $feeId]]])
