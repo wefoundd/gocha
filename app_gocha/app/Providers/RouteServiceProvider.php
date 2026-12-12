@@ -61,6 +61,12 @@ class RouteServiceProvider extends ServiceProvider
             return Limit::perMinute(30)->by('business-photos:'.($request->user()?->id ?: $request->ip()));
         });
 
+        // 4-06: dismissing Catch Up items and undoing it.
+        RateLimiter::for('catch-up-dismiss', function (Request $request) {
+            return Limit::perMinute(max(1, (int) config('gocha.attention.dismiss_per_minute', 60)))
+                ->by('catch-up-dismiss:'.($request->user()?->id ?: $request->ip()));
+        });
+
         RateLimiter::for('otp-verify', function (Request $request) {
             return Limit::perMinute(30)->by($request->ip());
         });

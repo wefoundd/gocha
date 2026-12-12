@@ -115,6 +115,11 @@ jobs:
       - name: Run Catch Up upgrade tests on MariaDB
         run: php artisan test --filter='CatchUpUpgradeTest|CatchUpUpgradeReviewTest|CatchUpPrivacyTest'
 
+      # Attention detection 4-06: the dismissals table, the grouped "reader's newest
+      # message" query, the purge and the signal re-check under the user row locks.
+      - name: Run attention detection tests on MariaDB
+        run: php artisan test --filter=CatchUpAttentionTest
+
       # Retrieval (docs/design/ai-retrieval.md): the migration and the portable blob
       # store on the engine and version CI has (10.11 has no VECTOR type; the
       # MariaDB 11.7+ store test skips itself here). AiRetrievalQueryPlanTest

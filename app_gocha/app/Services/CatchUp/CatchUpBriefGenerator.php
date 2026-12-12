@@ -22,6 +22,8 @@ use App\Services\Ai\Pipeline\AiReservation;
 use App\Services\Ai\Prompt\BuiltPrompt;
 use App\Services\Ai\Prompt\PromptBuilder;
 use App\Services\Ai\Prompt\PromptSpec;
+use App\Services\CatchUp\Attention\AttentionContext;
+use App\Services\CatchUp\Attention\AttentionSignal;
 use App\Services\Alerts\SuperAdminAlerter;
 use App\Support\ConversationType;
 use App\Support\MessagePreview;
@@ -247,23 +249,25 @@ class CatchUpBriefGenerator
             return self::SKIPPED;
         }
 
+        // 4-06: the same call also names each item's signal, when the switch is on and
+        // the reader agreed to the attention feature. No extra call. The source hash
+        // above does not know about it, so turning the switch on or off rewrites
+        // nothing: signals come with the next brief a chat gets anyway.
+        $attention = $this->attentionContext($messages, $user);
+
         try {
             // 4-04: the transcript is untrusted data in a marked block; the system prompt is fixed.
             // One entry per message: the viewer's own lines are marked by the builder (no
             // sender name can pose as them), and over the cap the oldest lines go first.
-            $prompt = PromptBuilder::for(new PromptSpec('catch-up', $this->systemPrompt()))
-                ->entries(
-                    'chat_transcript',
-                    'the chat messages to summarize, one per line as "sender: text"',
-                    $entries,
-                    (int) config('gocha.ai.prompt.catch_up_message_chars', 4000),
-                    (int) config('gocha.ai.prompt.catch_up_transcript_chars', 120000),
-                )
-                ->build();
+            $prompt = CatchUpBriefPrompt::build(
+                PromptBuilder::for(new PromptSpec(CatchUpBriefPrompt::FEATURE, CatchUpBriefPrompt::system($attention !== null))),
+                $entries,
+                $attention !== null,
+            );
             $decoded = $this->summarize($user, (int) $conversation->id, $prompt, $correlationId);
 
             // Items may only point at a message this prompt showed (4-05, the refs of 4-04).
-            $validated = $this->validator->validate($decoded, $prompt);
+            $validated = $this->validator->validate($decoded, $prompt, $attention);
         } catch (AiRefusedException|OpenAiCircuitOpenException|OpenAiBudgetExceededException $e) {
             // Refused before anything was tried: not this brief's fault.
             throw $e;
@@ -287,10 +291,16 @@ class CatchUpBriefGenerator
         // The reader is one of them.
         $people = $messages->pluck('sender_user_id')->push($user->id)->map(fn ($id) => (int) $id)->unique()->values()->all();
         $shownIds = array_values(array_filter(array_map(fn (string $ref) => $prompt->messageId($ref), $prompt->references)));
-        $stored = DB::transaction(function () use ($user, $conversation, $people, $validated, $latest, $shownIds, $sourceHash) {
+        $senderOf = $messages->mapWithKeys(fn (Message $message) => [(int) $message->id => (int) $message->sender_user_id])->all();
+        $stored = DB::transaction(function () use ($user, $conversation, $people, &$validated, $latest, $shownIds, $sourceHash, $senderOf) {
             if (! $this->consent->stillAllowsContentOf($people, AiConsent::CATCH_UP, lock: true)) {
                 return false;
             }
+
+            // 4-06: a signal is kept only while the reader and the sender of its message
+            // still allow the attention feature (same rows, already locked). Otherwise
+            // the item is stored as the plain 4-05 item it also is.
+            $validated['items'] = $this->withoutRefusedSignals($validated['items'], (int) $user->id, $senderOf);
 
             CatchUpBrief::query()->updateOrCreate(
                 [
@@ -498,6 +508,8 @@ class CatchUpBriefGenerator
                 'who' => (string) ($message->sender?->chatDisplayName() ?? 'Member'),
                 'text' => $text,
                 'viewer' => (int) $message->sender_user_id === (int) $viewer->id,
+                // 4-06: written in front of the text only when detection is on.
+                'day' => CatchUpBriefPrompt::day($message->created_at ?? now()),
             ];
         }
 
@@ -523,24 +535,58 @@ class CatchUpBriefGenerator
         return mb_strlen($text) > $max ? rtrim(mb_substr($text, 0, $max)).'...' : $text;
     }
 
-    private function systemPrompt(): string
+    /**
+     * 4-06: what the validator needs to check signals, or null when detection
+     * is off for this reader (the switch, the pipeline flag, or the reader has
+     * not agreed to the wording the attention feature needs).
+     *
+     * @param  \Illuminate\Support\Collection<int, Message>  $messages
+     */
+    private function attentionContext($messages, User $reader): ?AttentionContext
     {
-        return implode(' ', [
-            'You summarize one chat for the viewer.',
-            'Each line is one message: [mN] sender: text.',
-            'Lines from the sender '.PromptBuilder::VIEWER.' are the viewer\'s own messages; every other sender is another member.',
-            'Reply with JSON only using this exact shape:',
-            '{"summary":"string","items":[{"kind":"needs_attention|follow_up","reason":"string","messageId":"mN"}],"plans":[{"when":"string","what":"string"}],"priority":"high|medium|low"}',
-            'summary is 1 or 2 sentences about what the viewer missed or the current state.',
-            'items: needs_attention is a question or request to the viewer that is still open;',
-            'follow_up is something the viewer promised or should check on later.',
-            'reason is one short sentence saying why. messageId is the reference of the one message it comes from, copied from the start of its line, for example "m42".',
-            'At most 6 items. Use an empty array if none.',
-            'plans lists dated plans mentioned in the messages. Use an empty array if none.',
-            'priority is high if the viewer must act soon, medium if useful, low otherwise.',
-            'Use only facts from the messages. Do not invent names, times, plans or ids.',
-            'Do not use em dashes or en dashes.',
-        ]);
+        if (! AttentionSignal::enabled() || ! $this->consent->canTrigger($reader, AiFeature::ATTENTION)) {
+            return null;
+        }
+
+        $facts = [];
+        foreach ($messages as $message) {
+            $facts[(int) $message->id] = [
+                'viewer' => (int) $message->sender_user_id === (int) $reader->id,
+                'day' => ($message->created_at ?? now())->copy()->utc()->format('Y-m-d'),
+                'allowed' => $this->consent->canProcessContentOf($message->sender, AiFeature::ATTENTION),
+            ];
+        }
+
+        return new AttentionContext($facts);
+    }
+
+    /**
+     * Inside the storing transaction: takes the signal (and its date) off every
+     * item whose reader or message sender no longer allows the attention
+     * feature. The item itself stays; Catch Up consent was checked just before.
+     *
+     * @param  array<int, array<string, mixed>>|null  $items
+     * @param  array<int, int>  $senderOf  message id => sender id
+     * @return array<int, array<string, mixed>>|null
+     */
+    private function withoutRefusedSignals(?array $items, int $readerId, array $senderOf): ?array
+    {
+        if ($items === null) {
+            return null;
+        }
+
+        return array_map(function (array $item) use ($readerId, $senderOf) {
+            if (! isset($item['signal'])) {
+                return $item;
+            }
+            $sender = $senderOf[(int) $item['messageId']] ?? null;
+            if ($sender !== null && $this->consent->stillAllowsContentOf([$readerId, $sender], AiFeature::ATTENTION, lock: true)) {
+                return $item;
+            }
+            unset($item['signal'], $item['dueOn']);
+
+            return $item;
+        }, $items);
     }
 
     private function recordSuccess(string $lockDomain, int $written, string $correlationId): void

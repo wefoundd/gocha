@@ -50,6 +50,16 @@ class AiConsentArchitectureTest extends TestCase
         'Services/Ai/Retrieval/RetrievalSearch.php' => ['canTrigger', 'whereSenderAllows', 'canProcessMessage'],
     ];
 
+    /**
+     * Approved to hold the client without a consent decision, because they send
+     * no person's content at all: only made-up text that ships in the repository.
+     * Adding a file here is a review point like MODEL_CALLERS.
+     */
+    private const SYNTHETIC_DATA_CALLERS = [
+        // 4-06 `gocha:ai-eval attention --live`: the labelled fixture's invented conversations.
+        'Services/CatchUp/Attention/Eval/AttentionEvaluator.php',
+    ];
+
     /** The client itself and files that only name it in a comment. */
     private const CLIENT_INFRASTRUCTURE = [
         'Services/Ai/MeteredOpenAiClient.php',
@@ -92,6 +102,12 @@ class AiConsentArchitectureTest extends TestCase
         $missing = [];
         foreach ($this->appFiles() as $path => $source) {
             if (! str_contains($source, 'MeteredOpenAiClient') || in_array($path, self::CLIENT_INFRASTRUCTURE, true)) {
+                continue;
+            }
+            if (in_array($path, self::SYNTHETIC_DATA_CALLERS, true)) {
+                // It may not read users or messages either: nothing of a person can reach it.
+                $this->assertDoesNotMatchRegularExpression('/App\\\\Models\\\\|DB::|->user\(/', $source, $path.' must stay free of user data.');
+
                 continue;
             }
             if (! array_key_exists($path, self::MODEL_CALLERS)) {

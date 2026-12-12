@@ -5,6 +5,7 @@ namespace App\Services\Auth;
 use App\Models\BusinessDraftUpload;
 use App\Models\BusinessListing;
 use App\Models\CatchUpBrief;
+use App\Models\CatchUpItemDismissal;
 use App\Models\CatchUpOverview;
 use App\Models\CommunityGroup;
 use App\Models\CommunityGroupMembership;
@@ -94,6 +95,9 @@ class AccountDeletionService
                     CatchUpOverview::query()->whereIn('user_id', $readers)->delete();
                 }
             }
+
+            // 4-06: the Catch Up items the user dismissed.
+            CatchUpItemDismissal::query()->where('user_id', $user->id)->delete();
 
             // Orders and reservations stay as records of a sale (their user
             // link becomes NULL); what the customer typed does not. A paid

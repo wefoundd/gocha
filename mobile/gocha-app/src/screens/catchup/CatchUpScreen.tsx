@@ -5,24 +5,40 @@ import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { BottomTabNavigationProp } from '@react-navigation/bottom-tabs';
 import Ionicons from '@expo/vector-icons/Ionicons';
 
-import { fetchCatchUp, type CatchUpItem, type CatchUpPayload } from '../../api/client';
+import {
+  ApiError,
+  dismissCatchUpItem,
+  fetchCatchUp,
+  restoreCatchUpItem,
+  type CatchUpItem,
+  type CatchUpPayload,
+} from '../../api/client';
+import { dismissTarget, hideDismissed, restoreAfterFailure } from '../../catchup/catchUpDismiss';
 import { catchUpItemRoute, catchUpSections } from '../../catchup/catchUpSections';
 import { emptyCatchUp, mergeCatchUp } from '../../catchup/mergeCatchUp';
 import { ScreenContainer } from '../../components/app/ScreenContainer';
-import { Avatar, EmptyState, IconButton, ListRow, ScreenHeader, Skeleton, SkeletonRow } from '../../components/ui';
+import { Avatar, Banner, EmptyState, IconButton, ListRow, ScreenHeader, Skeleton, SkeletonRow } from '../../components/ui';
 import { useIsRtl } from '../../components/ui/internal';
 import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../i18n/LanguageContext';
 import type { StringKey } from '../../i18n/strings';
 import type { RootTabParamList } from '../../navigation/types';
 import { useGochaTheme } from '../../theme';
+import { formatIsoDate } from '../../utils/localeDateTime';
 
 const POLL_MS = 60_000;
+/** How long "Removed · Undo" stays after a dismiss. */
+const UNDO_MS = 8_000;
+const SIGNAL_KEYS: Record<string, StringKey> = {
+  question: 'catchUp.signalQuestion',
+  promise: 'catchUp.signalPromise',
+  deadline: 'catchUp.signalDeadline',
+};
 const catchUpCache = new Map<number, CatchUpPayload>();
 
 export function CatchUpScreen() {
   const { theme } = useGochaTheme();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const { user } = useAuth();
   const rtl = useIsRtl();
   const navigation = useNavigation<BottomTabNavigationProp<RootTabParamList>>();
@@ -36,6 +52,31 @@ export function CatchUpScreen() {
   const backoffRef = useRef(POLL_MS);
   const dataRef = useRef(data);
   dataRef.current = data;
+  // 4-06 dismissals: ids hidden at once (catchUpDismiss), the request of each, and
+  // when the server confirmed it (a load started after that no longer needs the id).
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
+  const [undoItem, setUndoItem] = useState<CatchUpItem | null>(null);
+  const [dismissFailed, setDismissFailed] = useState(false);
+  const dismissRequests = useRef(new Map<string, Promise<boolean>>());
+  const confirmedAt = useRef(new Map<string, number>());
+  const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
+
+  const setHiddenId = useCallback((id: string, on: boolean) => {
+    setHidden((current) => {
+      if (current.has(id) === on) {
+        return current;
+      }
+      const next = new Set(current);
+      if (on) {
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
+      return next;
+    });
+  }, []);
 
   const load = useCallback(
     async (mode: 'initial' | 'poll') => {
@@ -46,11 +87,19 @@ export function CatchUpScreen() {
       if (mode === 'initial' && dataRef.current === null) {
         setLoading(true);
       }
+      const startedAt = Date.now();
       try {
         const next = await fetchCatchUp();
         const merged = mergeCatchUp(dataRef.current, next);
         catchUpCache.set(userId, merged);
         setData(merged);
+        // Dismissals the server had before this request began are in its answer already.
+        confirmedAt.current.forEach((at, id) => {
+          if (at <= startedAt) {
+            confirmedAt.current.delete(id);
+            setHiddenId(id, false);
+          }
+        });
         setError(null);
         backoffRef.current = POLL_MS;
       } catch {
@@ -63,8 +112,94 @@ export function CatchUpScreen() {
         setLoading(false);
       }
     },
-    [userId],
+    [userId, setHiddenId],
   );
+
+  const clearUndo = useCallback(() => {
+    if (undoTimer.current) {
+      clearTimeout(undoTimer.current);
+      undoTimer.current = null;
+    }
+    setUndoItem(null);
+  }, []);
+
+  /** Hide the item at once, tell the server, and show it again if that fails. */
+  const dismissItem = useCallback(
+    (item: CatchUpItem) => {
+      const target = dismissTarget(item);
+      if (!target || dismissRequests.current.has(target.id)) {
+        return;
+      }
+      const forUser = userIdRef.current;
+      setHiddenId(target.id, true);
+      setDismissFailed(false);
+      clearUndo();
+      setUndoItem(item);
+      undoTimer.current = setTimeout(() => setUndoItem(null), UNDO_MS);
+
+      const request = dismissCatchUpItem(target.messageId, target.dismissKey)
+        .then(() => {
+          confirmedAt.current.set(target.id, Date.now());
+          return true;
+        })
+        .catch((error: unknown) => {
+          if (userIdRef.current !== forUser) {
+            return false;
+          }
+          if (restoreAfterFailure(error instanceof ApiError ? error.status : null)) {
+            setHiddenId(target.id, false);
+            setDismissFailed(true);
+          } else {
+            // Gone on the server: stays hidden, the next load drops it.
+            confirmedAt.current.set(target.id, Date.now());
+            void load('poll');
+          }
+          setUndoItem((current) => (current && dismissTarget(current)?.id === target.id ? null : current));
+          return false;
+        })
+        .finally(() => {
+          dismissRequests.current.delete(target.id);
+        });
+      dismissRequests.current.set(target.id, request);
+    },
+    [clearUndo, load, setHiddenId],
+  );
+
+  const undoDismiss = useCallback(
+    async (item: CatchUpItem) => {
+      const target = dismissTarget(item);
+      clearUndo();
+      if (!target) {
+        return;
+      }
+      const forUser = userIdRef.current;
+      // The dismiss may still be on its way: undo only what the server has.
+      const dismissed = (await dismissRequests.current.get(target.id)) ?? true;
+      if (!dismissed || userIdRef.current !== forUser) {
+        return;
+      }
+      try {
+        await restoreCatchUpItem(target.messageId, target.dismissKey);
+        confirmedAt.current.delete(target.id);
+        setHiddenId(target.id, false);
+        void load('poll');
+      } catch {
+        if (userIdRef.current === forUser) {
+          setDismissFailed(true);
+        }
+      }
+    },
+    [clearUndo, load, setHiddenId],
+  );
+
+  useEffect(() => {
+    // Another account: nothing of the last one's dismissals carries over.
+    setHidden(new Set());
+    confirmedAt.current.clear();
+    setDismissFailed(false);
+    clearUndo();
+    return clearUndo;
+  }, [userId, clearUndo]);
 
   useEffect(() => {
     const cached = userId != null ? catchUpCache.get(userId) ?? null : null;
@@ -188,7 +323,7 @@ export function CatchUpScreen() {
     );
   }
 
-  const payload = data ?? emptyCatchUp();
+  const payload = hideDismissed(data ?? emptyCatchUp(), hidden);
   const sections = catchUpSections(payload);
   const hasItems = sections.needsAttention.length > 0 || sections.followUp.length > 0;
   const empty = payload.conversations.length === 0 && !hasItems;
@@ -201,17 +336,36 @@ export function CatchUpScreen() {
           kind === 'follow_up' ? 'bookmark-outline' : item.tone === 'critical' ? 'alert-circle' : 'time-outline';
         const color =
           kind === 'follow_up' ? colors.primaryText : item.tone === 'critical' ? colors.dangerText : colors.warning;
+        // 4-06: what kind of item it is and when it is due, before the chat name.
+        const signalKey = item.signal ? SIGNAL_KEYS[item.signal] : undefined;
+        const subtitle = [
+          signalKey ? t(signalKey) : null,
+          item.dueOn ? t('catchUp.dueOn').replace('{date}', formatIsoDate(item.dueOn, language)) : null,
+          item.conversationName || null,
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        const dismissible = dismissTarget(item) !== null;
         return (
           <ListRow
             key={item.id}
             title={item.reason}
-            subtitle={item.conversationName || undefined}
+            subtitle={subtitle || undefined}
             numberOfLines={2}
             onPress={() => openItem(item)}
             accessibilityHint={item.messageId ? t('catchUp.itemHint') : undefined}
             divider={index < items.length - 1}
             left={<Ionicons name={icon} size={sizes.icon} color={color} />}
-            chevron
+            right={
+              dismissible ? (
+                <IconButton
+                  icon="close"
+                  accessibilityLabel={t('catchUp.dismiss')}
+                  onPress={() => dismissItem(item)}
+                />
+              ) : undefined
+            }
+            chevron={!dismissible}
           />
         );
       })}
@@ -244,6 +398,24 @@ export function CatchUpScreen() {
               </View>
               <Text style={[theme.text.body, font, { color: colors.text }]}>{sections.overall.summary}</Text>
             </View>
+          ) : null}
+
+          {dismissFailed ? (
+            <Banner
+              tone="error"
+              message={t('catchUp.dismissFailed')}
+              onDismiss={() => setDismissFailed(false)}
+              dismissLabel={t('common.close')}
+            />
+          ) : undoItem ? (
+            <Banner
+              tone="info"
+              message={t('catchUp.dismissed')}
+              actionLabel={t('catchUp.undo')}
+              onAction={() => void undoDismiss(undoItem)}
+              onDismiss={clearUndo}
+              dismissLabel={t('common.close')}
+            />
           ) : null}
 
           {sections.needsAttention.length > 0 ? (
