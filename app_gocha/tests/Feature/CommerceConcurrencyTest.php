@@ -15,6 +15,7 @@ use App\Support\OrderStatus;
 use App\Support\ReservationStatus;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Symfony\Component\Process\Process;
@@ -32,6 +33,10 @@ use Tests\TestCase;
  * The database is wiped (migrate:fresh). CI runs it on MariaDB. The workers
  * read the config files, not this process's config() overrides: the caps are
  * the defaults (5 open unpaid orders, 5 pending reservations).
+ *
+ * The workers commit real rows, so after this class the next RefreshDatabase
+ * test migrates afresh (see tearDownAfterClass): run together with other
+ * tests on MySQL, those rows would otherwise leak into them.
  */
 class CommerceConcurrencyTest extends TestCase
 {
@@ -53,6 +58,19 @@ class CommerceConcurrencyTest extends TestCase
         }
 
         config(['orders.max_open_unpaid_per_customer' => 1000]);
+    }
+
+    public static function tearDownAfterClass(): void
+    {
+        // The workers' rows are committed, outside any RefreshDatabase
+        // transaction. Make the next RefreshDatabase test in this process run
+        // migrate:fresh, as if it were the first, instead of seeing them.
+        if (self::$migrated) {
+            RefreshDatabaseState::$migrated = false;
+            self::$migrated = false;
+        }
+
+        parent::tearDownAfterClass();
     }
 
     /**
@@ -506,6 +524,51 @@ class CommerceConcurrencyTest extends TestCase
 
     public function test_two_dashboard_partial_refunds_settling_at_once_return_the_right_total_fee(): void
     {
+        $this->withFakeStripeFee(function (Order $order, \Closure $refund) {
+            // The business refunds 12.50 in two halves in its Stripe Dashboard;
+            // both refund webhooks settle at the same moment. Neither returned
+            // Gocha's fee, so the true-up must return all 0.13, once.
+            $this->together([
+                ['action' => 'sync-refund', 'orderId' => $order->id, 'refund' => $refund('re_dash_a')],
+                ['action' => 'sync-refund', 'orderId' => $order->id, 'refund' => $refund('re_dash_b')],
+            ]);
+
+            $this->assertFeeReturnedOnce($order);
+        });
+    }
+
+    public function test_two_settles_of_the_same_dashboard_refunds_at_once_return_the_fee_once(): void
+    {
+        $this->withFakeStripeFee(function (Order $order, \Closure $refund) {
+            // Both halves are already stored (charge.refunded and
+            // refund.updated for the same refunds, say), and two settle steps
+            // run at once. Both see the full refund; the second takes the
+            // order lock while the first is returning the fee, and must read
+            // what the first returned: nothing more is sent, nothing refused.
+            $refunds = app(\App\Services\Payments\RefundService::class);
+            $refunds->syncFromStripe($order, $refund('re_dash_c'));
+            $refunds->syncFromStripe($order, $refund('re_dash_d'));
+
+            $this->together([
+                ['action' => 'settle', 'orderId' => $order->id],
+                ['action' => 'settle', 'orderId' => $order->id],
+            ]);
+
+            $this->assertFeeReturnedOnce($order);
+            $this->assertSame(1, DB::table('fake_stripe_fee_refunds')->where('fee_id', $order->application_fee_id)->count());
+        });
+    }
+
+    /**
+     * A card-paid order of 12.50 whose 0.13 fee is refundable, and Gocha's
+     * application fee at the fake Stripe the workers share (two scratch
+     * tables). The callback gets the order and a maker of succeeded
+     * dashboard refunds of 6.25.
+     *
+     * @param  \Closure(Order, \Closure(string): array<string, mixed>): void  $test
+     */
+    private function withFakeStripeFee(\Closure $test): void
+    {
         Schema::create('fake_stripe_fees', function (Blueprint $table) {
             $table->string('id')->primary();
             $table->integer('amount');
@@ -525,26 +588,24 @@ class CommerceConcurrencyTest extends TestCase
             $order->forceFill(['fee_bps' => 100, 'fee_minor' => 13, 'fee_refundable' => true, 'application_fee_id' => 'fee_conc'])->save();
             DB::table('fake_stripe_fees')->insert(['id' => 'fee_conc', 'amount' => 13, 'amount_refunded' => 0]);
 
-            // The business refunds 12.50 in two halves in its Stripe Dashboard;
-            // both refund webhooks settle at the same moment. Neither returned
-            // Gocha's fee, so the true-up must return all 0.13, once.
-            $refund = fn (string $id) => [
+            $test($order, fn (string $id) => [
                 'id' => $id, 'status' => 'succeeded', 'amount' => 625, 'currency' => 'usd',
                 'payment_intent' => $order->payment_intent_id, 'charge' => null, 'metadata' => [],
                 'failure_reason' => null, 'created' => time(), 'balance_transaction' => null,
-            ];
-            $this->together([
-                ['action' => 'sync-refund', 'orderId' => $order->id, 'refund' => $refund('re_dash_a')],
-                ['action' => 'sync-refund', 'orderId' => $order->id, 'refund' => $refund('re_dash_b')],
             ]);
-
-            $this->assertSame(13, (int) DB::table('fake_stripe_fees')->where('id', 'fee_conc')->value('amount_refunded'));
-            $this->assertSame(13, (int) DB::table('fake_stripe_fee_refunds')->sum('amount'));
-            $this->assertSame(0, \App\Models\PaymentReconciliationIssue::query()->where('type', 'fee_true_up_refused')->count());
-            $this->assertSame(OrderStatus::REFUNDED, $order->fresh()->status);
         } finally {
             Schema::dropIfExists('fake_stripe_fee_refunds');
             Schema::dropIfExists('fake_stripe_fees');
         }
+    }
+
+    /** All 0.13 back at Stripe, in fee refunds that add up to it, none refused, the order refunded. */
+    private function assertFeeReturnedOnce(Order $order): void
+    {
+        $this->assertSame(13, (int) DB::table('fake_stripe_fees')->where('id', 'fee_conc')->value('amount_refunded'));
+        $this->assertSame(13, (int) DB::table('fake_stripe_fee_refunds')->where('fee_id', 'fee_conc')->sum('amount'));
+        $this->assertSame(0, \App\Models\PaymentReconciliationIssue::query()
+            ->where('type', 'fee_true_up_refused')->where('order_id', $order->id)->count());
+        $this->assertSame(OrderStatus::REFUNDED, $order->fresh()->status);
     }
 }
