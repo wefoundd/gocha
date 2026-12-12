@@ -684,6 +684,32 @@ return [
                 App\Services\Ai\Consent\Purgers\RetrievalEmbeddingPurger::class,
             ],
         ],
+        // 4-04, docs/design/ai-prompt-safety.md. Caps on untrusted text in prompts
+        // (characters) and the limits of the tool framework.
+        'prompt' => [
+            'catch_up_message_chars' => 4000,
+            'catch_up_transcript_chars' => 120000,
+            // 4-05: each string of the overall summary's input (per-chat summaries, chat names).
+            'catch_up_overview_string_chars' => 1200,
+            'translation_chars' => 20000,
+            'chat_turn_chars' => 4000,
+            'chat_reply_chars' => 8000,
+        ],
+        // A translation the output check refused is not asked for again for this
+        // long (per message and target language), so a refused answer is paid once.
+        'translation_refused_cooldown_seconds' => 86400,
+        // Written bare ("Gocha.ai"), these are the product's name, not a link.
+        'own_domains' => ['gocha.ai'],
+        'tools' => [
+            'max_calls_per_turn' => 4,
+            // No table is open to a tool's own writes. AiGate's bookkeeping (ledger,
+            // budget counters, cache) runs through ToolSideEffectGuard::bookkeeping(),
+            // which allows only its own tables and statement shapes. List a table here
+            // only if a tool truly must write it; the same tight shapes apply.
+            'bookkeeping_tables' => [],
+            // Hosts a tool run may call (embeddings for retrieval).
+            'allowed_hosts' => ['api.openai.com'],
+        ],
         'forbidden_characters' => ['—', '–'],
         'style_rules' => [
             'Do not use em dashes or en dashes as punctuation.',

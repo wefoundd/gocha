@@ -2,6 +2,7 @@
 
 namespace App\Services\Ai;
 
+use App\Services\Ai\Tools\ToolSideEffectGuard;
 use App\Services\Alerts\SuperAdminAlerter;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -88,6 +89,12 @@ class AiCircuitBreaker
      */
     public function admit(): string
     {
+        // Its cache writes are bookkeeping: allowed while an AI tool runs (4-04).
+        return ToolSideEffectGuard::bookkeeping(fn (): string => $this->admitNow());
+    }
+
+    private function admitNow(): string
+    {
         if (! $this->active()) {
             return self::PASS;
         }
@@ -114,6 +121,11 @@ class AiCircuitBreaker
      */
     public function releaseProbe(): void
     {
+        ToolSideEffectGuard::bookkeeping(fn () => $this->releaseProbeNow());
+    }
+
+    private function releaseProbeNow(): void
+    {
         Cache::forget(self::PROBE_KEY);
     }
 
@@ -134,6 +146,11 @@ class AiCircuitBreaker
     }
 
     public function recordSuccess(int $latencyMs, ?int $slowMs = null): void
+    {
+        ToolSideEffectGuard::bookkeeping(fn () => $this->recordSuccessNow($latencyMs, $slowMs));
+    }
+
+    private function recordSuccessNow(int $latencyMs, ?int $slowMs): void
     {
         if (! $this->active()) {
             return;
@@ -170,6 +187,11 @@ class AiCircuitBreaker
      * @param  bool  $auth  OpenAI said invalid_api_key: every call would fail, so open at once
      */
     public function recordFailure(bool $auth = false): void
+    {
+        ToolSideEffectGuard::bookkeeping(fn () => $this->recordFailureNow($auth));
+    }
+
+    private function recordFailureNow(bool $auth): void
     {
         if (! $this->active()) {
             return;

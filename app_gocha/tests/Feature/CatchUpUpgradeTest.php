@@ -9,6 +9,8 @@ use App\Models\Message;
 use App\Models\MessageTranscript;
 use App\Models\User;
 use App\Models\UserBlock;
+use App\Services\Ai\Prompt\PromptBuilder;
+use App\Services\Ai\Prompt\PromptSpec;
 use App\Services\CatchUp\CatchUpBriefValidator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
@@ -71,26 +73,47 @@ class CatchUpUpgradeTest extends TestCase
         Http::assertNotSent(fn (Request $request) => str_contains($this->userPrompt($request), 'Old question'));
     }
 
-    public function test_the_validator_keeps_the_forbidden_characters_rule_and_drops_unknown_ids(): void
+    public function test_the_validator_keeps_the_4_04_text_rules_and_drops_unknown_ids(): void
     {
+        $prompt = PromptBuilder::for(new PromptSpec('catch-up', 'Summarize.'))
+            ->entries('chat_transcript', 'the chat messages', [
+                ['ref' => PromptBuilder::messageReference(11), 'who' => 'Bob', 'text' => 'Dinner on Friday?'],
+                ['ref' => PromptBuilder::messageReference(12), 'who' => 'Bob', 'text' => 'Confirm the time'],
+            ], 4000, 120000)
+            ->build();
+
         $validated = app(CatchUpBriefValidator::class)->validate([
             'summary' => "Plans changed \u{2014} dinner moved.",
             'items' => [
-                ['kind' => 'follow_up', 'reason' => "Confirm the time \u{2013} Friday.", 'messageId' => '12'],
-                ['kind' => 'needs_attention', 'reason' => 'Not shown to the model.', 'messageId' => 13],
+                // The shared rules apply to the new text: dashes become commas, a link becomes [link].
+                ['kind' => 'follow_up', 'reason' => "Confirm the time \u{2013} Friday at https://evil.test/pay", 'messageId' => '12'],
+                ['kind' => 'needs_attention', 'reason' => 'Not shown to the model.', 'messageId' => 'm13'],
+                ['kind' => 'needs_attention', 'reason' => 'A reference of another kind.', 'messageId' => 'x11'],
             ],
             'plans' => [],
             'priority' => 'medium',
-        ], [11, 12]);
+        ], $prompt);
 
         $this->assertStringNotContainsString("\u{2014}", $validated['summary']);
-        $this->assertSame([['kind' => 'follow_up', 'reason' => 'Confirm the time , Friday.', 'messageId' => 12]], $validated['items']);
+        $this->assertSame([['kind' => 'follow_up', 'reason' => 'Confirm the time , Friday at [link]', 'messageId' => 12]], $validated['items']);
+
+        // Without the prompt nothing can be cited.
+        $this->assertSame([], app(CatchUpBriefValidator::class)->validate([
+            'summary' => 'x', 'items' => [['kind' => 'follow_up', 'reason' => 'x', 'messageId' => 'm12']],
+            'plans' => [], 'priority' => 'low',
+        ])['items']);
+
+        // The overall summary gets the same rules.
+        $this->assertSame(
+            ['summary' => 'Two chats need you, see [link]'],
+            app(CatchUpBriefValidator::class)->validateOverview(['summary' => "Two chats need you, <b>see</b> www.evil.test"]),
+        );
 
         $this->expectException(\InvalidArgumentException::class);
         app(CatchUpBriefValidator::class)->validate([
-            'summary' => 'x', 'items' => [['kind' => 'follow_up', 'reason' => 'x', 'messageId' => 12, 'url' => 'https://evil.test']],
+            'summary' => 'x', 'items' => [['kind' => 'follow_up', 'reason' => 'x', 'messageId' => 'm12', 'url' => 'https://evil.test']],
             'plans' => [], 'priority' => 'low',
-        ], [12]);
+        ], $prompt);
     }
 
     // ------------------------------------------------- read-time visibility
@@ -246,6 +269,8 @@ class CatchUpUpgradeTest extends TestCase
         $this->assertStringContainsString('SUMMARY-BOB', $overviewPrompts[0]);
         $this->assertStringContainsString('SUMMARY-CAROL', $overviewPrompts[0]);
         $this->assertStringNotContainsString('RAW-', $overviewPrompts[0]);
+        // 4-04: the summaries are model output and go in as a marked data block, never as instructions.
+        $this->assertMatchesRegularExpression('/<<DATA ([0-9a-f]{16})>>\n\[.*SUMMARY-BOB.*\]\n<<END DATA \1>>$/s', $overviewPrompts[0]);
 
         // Paid through the gate as its own feature.
         $this->assertDatabaseHas('ai_usage_ledger', ['feature' => 'catch_up_overview', 'user_id' => $alice->id]);

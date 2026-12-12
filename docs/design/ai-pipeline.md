@@ -317,7 +317,7 @@ through `AiGate::run`; ask `$run->canCall()` before each call; safe to run twice
 |---|---|
 | 4-02 consent | Done: `docs/design/ai-consent.md`. Versions per feature, re-ask, withdrawal purgers. |
 | 4-03 retrieval | Done, off (`GOCHA_AI_RETRIEVAL_ENABLED`): `docs/design/ai-retrieval.md`. Consumer `retrieval_index` (listed only while its flag is on; `dm` and `group`) embeds consented messages (`filterMessages(…, RETRIEVAL_INDEX)`, consent version 2) through `AiGate::runEmbedding` and `MeteredOpenAiClient::embeddingsFor`; purger `RetrievalEmbeddingPurger`. A search question is embedded as `assistant_chat`, from the request, through the same gate. |
-| 4-05 Catch Up upgrade | Done. Same consumer and generator; the brief now carries `items` (needs attention / follow up, each citing a message of its prompt) and voice-note transcripts. A transcript that arrives re-arms the conversation (`ChatRealtime`, reason `transcript`) and makes the brief stale. The overall summary is `CatchUpOverviewGenerator`, feature `catch_up_overview`, run by the sweep after the briefs (section 12). |
+| 4-05 Catch Up upgrade | Done. Same consumer and generator; the brief now carries `items` (needs attention / follow up, each citing a message ref of its `BuiltPrompt`, checked by the shared 4-04 `OutputValidator`) and voice-note transcripts. A transcript that arrives re-arms the conversation (`ChatRealtime`, reason `transcript`) and makes the brief stale. The overall summary is `CatchUpOverviewGenerator`, feature `catch_up_overview`, run by the sweep after the briefs (section 12). |
 | 4-06 attention | Consumer `attention`, priority normal: runs in the same job after Catch Up, on the same batch. |
 | 4-07 suggested replies | Consumer `suggested_replies`, priority low: only for conversations 4-06 flagged; first to be dropped under load or near the budget. |
 
@@ -357,7 +357,8 @@ bounds the extra queries of a broadcast send at 3 whatever its size.
   10 calls and 60 s per run): for each reader with at least 2 briefs whose overview is missing or
   older than their newest brief and older than 15 minutes, one call through `AiGate::run` as
   `catch_up_overview` over **the reader's per-chat summaries and item reasons only, never message
-  text** (newest 12 chats they are still in). Unchanged briefs (sha256 fingerprint of ids and times)
+  text** (newest 12 chats they are still in), sent as one marked `PromptBuilder::dataJson()` block
+  (4-04: summaries are model output, names are chosen by members). Unchanged briefs (sha256 fingerprint of ids and times)
   cost nothing. Stored in `catch_up_overviews` only if the reader still allows it and every source
   brief is unchanged (brief rows locked). With the flag off nothing is written and the app shows the
   shipped `briefing` line. Kill switch `GOCHA_CATCH_UP_OVERVIEW_ENABLED`.

@@ -2,6 +2,12 @@
 
 namespace App\Services\CatchUp;
 
+use App\Services\Ai\Output\AiOutputRejectedException;
+use App\Services\Ai\Output\OutputSpec;
+use App\Services\Ai\Output\OutputValidator;
+use App\Services\Ai\Output\TextRules;
+use App\Services\Ai\Prompt\BuiltPrompt;
+use App\Services\Ai\Prompt\PromptBuilder;
 use InvalidArgumentException;
 
 class CatchUpBriefValidator
@@ -21,17 +27,18 @@ class CatchUpBriefValidator
      * missing fields, wrong types) reject the whole answer. An item whose
      * `messageId` was not in this chat's prompt is dropped: the model may only
      * point at messages it was shown (4-05), never at an id it made up or read
-     * inside a message.
+     * inside a message. The check is the shared one (OutputValidator with the
+     * prompt's references, 4-04); without a prompt no item is kept.
      *
      * `items` (4-05) and `attention` (shipped) are both optional; when items are
      * present the legacy `attention` strings are their reasons, so older app
      * builds keep showing the same list.
      *
      * @param  array<string, mixed>  $payload
-     * @param  array<int, int|string>  $promptMessageIds  the ids of the messages in this chat's prompt
+     * @param  BuiltPrompt|null  $prompt  this chat's prompt; its message references (4-04) are the only ids an item may cite
      * @return array{summary: string, attention: array<int, string>, plans: array<int, array{when: string, what: string}>, priority: string, items: array<int, array{kind: string, reason: string, messageId: int}>}
      */
-    public function validate(array $payload, array $promptMessageIds = []): array
+    public function validate(array $payload, ?BuiltPrompt $prompt = null): array
     {
         $allowed = ['summary', 'attention', 'plans', 'priority', 'items'];
         $unknown = array_diff(array_keys($payload), $allowed);
@@ -109,7 +116,7 @@ class CatchUpBriefValidator
             throw new InvalidArgumentException('Catch Up priority must be high, medium, or low.');
         }
 
-        $items = $this->items($payload['items'] ?? [], $promptMessageIds);
+        $items = $this->items($payload['items'] ?? [], $prompt);
         if ($items !== []) {
             // Older app builds read `attention`: the same items, attention first.
             $attention = array_map(
@@ -152,17 +159,17 @@ class CatchUpBriefValidator
 
     /**
      * @param  mixed  $raw
-     * @param  array<int, int|string>  $promptMessageIds
      * @return array<int, array{kind: string, reason: string, messageId: int}>
      */
-    private function items($raw, array $promptMessageIds): array
+    private function items($raw, ?BuiltPrompt $prompt): array
     {
         if (! is_array($raw) || ! array_is_list($raw) || count($raw) > self::MAX_RAW_ITEMS) {
             throw new InvalidArgumentException('Catch Up items must be a list of up to '.self::MAX_RAW_ITEMS.' objects.');
         }
 
-        $inPrompt = array_fill_keys(array_map('intval', $promptMessageIds), true);
         $max = max(0, (int) config('gocha.catch_up.max_items_per_conversation', 6));
+        $output = new OutputValidator();
+        $spec = $this->itemSpec();
         $items = [];
         $seen = [];
 
@@ -172,11 +179,26 @@ class CatchUpBriefValidator
             }
 
             $kind = is_string($item['kind'] ?? null) ? strtolower(trim($item['kind'])) : '';
-            $reason = is_string($item['reason'] ?? null) ? $this->cleanText($item['reason'], 240) : '';
-            $messageId = $this->messageId($item['messageId'] ?? null);
+            if (! in_array($kind, self::KINDS, true) || ! is_string($item['reason'] ?? null) || $prompt === null) {
+                continue;
+            }
 
-            // Dropped, not fatal: an unknown kind, no reason, or a message the model was not shown.
-            if (! in_array($kind, self::KINDS, true) || $reason === '' || $messageId === null || ! isset($inPrompt[$messageId])) {
+            // The shared check (4-04): the reference must be one this chat's prompt showed
+            // (BuiltPrompt::$references), and the reason passes the brief's text rules. An item
+            // that fails is dropped, not fatal: one bad pointer does not cost the whole brief.
+            try {
+                $checked = $output->json([
+                    'kind' => $kind,
+                    'reason' => $item['reason'],
+                    'messageId' => self::reference($item['messageId'] ?? null),
+                ], $spec, $prompt);
+            } catch (AiOutputRejectedException) {
+                continue;
+            }
+
+            $messageId = $prompt->messageId($checked['messageId']);
+            $reason = (string) $checked['reason'];
+            if ($messageId === null || $reason === '') {
                 continue;
             }
 
@@ -195,30 +217,62 @@ class CatchUpBriefValidator
         return $items;
     }
 
-    /** A message reference `m123` (4-04 format), or the bare id as a number or digits; anything else is null. */
-    private function messageId(mixed $value): ?int
+    private function itemSpec(): OutputSpec
     {
-        if (is_int($value)) {
-            return $value > 0 ? $value : null;
-        }
-        if (is_string($value) && preg_match('/^\s*m?(\d{1,18})\s*$/i', $value, $match) === 1) {
-            $id = (int) $match[1];
-
-            return $id > 0 ? $id : null;
-        }
-
-        return null;
+        return new OutputSpec(
+            schema: [
+                'type' => 'object',
+                'properties' => [
+                    'kind' => ['type' => 'string', 'enum' => self::KINDS],
+                    'reason' => ['type' => 'string'],
+                    'messageId' => ['type' => ['string', 'null']],
+                ],
+                'required' => ['kind', 'reason', 'messageId'],
+            ],
+            text: $this->textRules(240),
+            references: ['messageId'],
+        );
     }
 
-    private function cleanText(string $value, int $max): string
+    /**
+     * The reference as the prompt wrote it ("m12"). A model that drops the
+     * letter or adds spaces ("12", " M12 ") is read the same way; the result
+     * must still be one of the prompt's own references.
+     */
+    private static function reference(mixed $value): ?string
     {
-        $value = str_replace(["\u{2014}", "\u{2013}", '—', '–'], ', ', $value);
-        $value = trim(preg_replace('/\s+/', ' ', $value) ?? $value);
-
-        if (strlen($value) > $max) {
-            $value = rtrim(substr($value, 0, $max));
+        if (is_int($value)) {
+            $value = (string) $value;
+        }
+        if (! is_string($value) || preg_match('/^\s*'.PromptBuilder::MESSAGE_REFERENCE.'?(\d{1,18})\s*$/i', $value, $match) !== 1) {
+            return null;
         }
 
-        return $value;
+        return PromptBuilder::messageReference((int) $match[1]);
+    }
+
+    /**
+     * The shared output rules (4-04, docs/design/ai-prompt-safety.md): em and
+     * en dashes become commas, one line, cut at $max bytes; HTML tags are
+     * taken out and a link becomes "[link]", because a brief is made from
+     * other people's messages and is never a place for a link.
+     */
+    private function cleanText(string $value, int $max): string
+    {
+        return (new OutputValidator())->text($value, $this->textRules($max));
+    }
+
+    private function textRules(int $max): TextRules
+    {
+        return new TextRules(
+            maxChars: $max,
+            maxBytes: $max,
+            cutWhenTooLong: true,
+            forbidden: TextRules::NEUTRALISE,
+            forbiddenReplacement: ', ',
+            urls: TextRules::NEUTRALISE,
+            html: TextRules::NEUTRALISE,
+            singleLine: true,
+        );
     }
 }

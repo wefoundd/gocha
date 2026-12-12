@@ -13,6 +13,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
 use Tests\Support\InteractsWithAiPipeline;
+use Tests\Support\TestPrompt;
 use Tests\TestCase;
 
 /**
@@ -166,7 +167,7 @@ class AiCircuitBreakerTest extends TestCase
         $this->assertFalse($this->breaker->blocked());
 
         Http::fake(['https://api.openai.com/*' => Http::response(['choices' => [['message' => ['content' => 'Hello']]]], 200)]);
-        $this->assertSame('Hello', app(MeteredOpenAiClient::class)->chatText([['role' => 'user', 'content' => 'Hi']], 'c', 'test'));
+        $this->assertSame('Hello', app(MeteredOpenAiClient::class)->chatText(TestPrompt::make('Hi'), 'c', 'test'));
     }
 
     public function test_the_client_trips_it_on_provider_errors_and_then_sends_nothing(): void
@@ -176,12 +177,12 @@ class AiCircuitBreakerTest extends TestCase
         $user = User::factory()->aiEnabled()->create();
         $gate = app(AiGate::class);
         $client = app(MeteredOpenAiClient::class);
-        $prompt = [['role' => 'user', 'content' => 'x']];
+        $prompt = TestPrompt::make('x');
         $call = fn ($reservation) => $client->chatJsonFor($reservation, $prompt, 'test');
 
         for ($i = 0; $i < 3; $i++) {
             try {
-                $gate->run(AiFeature::CATCH_UP, $user, $call, promptBytes: AiGate::promptBytes($prompt));
+                $gate->run(AiFeature::CATCH_UP, $user, $call, promptBytes: AiGate::promptBytes($prompt->messages));
                 $this->fail('A 500 must fail the call.');
             } catch (RuntimeException $e) {
                 $this->assertNotInstanceOf(AiRefusedException::class, $e);
@@ -192,7 +193,7 @@ class AiCircuitBreakerTest extends TestCase
 
         // Open: the gate refuses before any budget is taken or request sent.
         try {
-            $gate->run(AiFeature::CATCH_UP, $user, $call, promptBytes: AiGate::promptBytes($prompt));
+            $gate->run(AiFeature::CATCH_UP, $user, $call, promptBytes: AiGate::promptBytes($prompt->messages));
             $this->fail('The open breaker must refuse.');
         } catch (AiRefusedException $e) {
             $this->assertSame(AiRefusedException::BREAKER_OPEN, $e->reason);
@@ -203,7 +204,7 @@ class AiCircuitBreakerTest extends TestCase
 
         // The older calls (Gocha AI chat, transcription, drafts) stop too.
         $this->expectException(OpenAiCircuitOpenException::class);
-        $client->chatText([['role' => 'user', 'content' => 'Hi']], 'c', 'test');
+        $client->chatText(TestPrompt::make('Hi'), 'c', 'test');
     }
 
     public function test_a_request_we_built_wrongly_does_not_count_against_the_provider(): void
@@ -214,7 +215,7 @@ class AiCircuitBreakerTest extends TestCase
 
         for ($i = 0; $i < 4; $i++) {
             try {
-                $client->chatText([['role' => 'user', 'content' => 'Hi']], 'c', 'test');
+                $client->chatText(TestPrompt::make('Hi'), 'c', 'test');
             } catch (RuntimeException) {
             }
         }
@@ -235,8 +236,8 @@ class AiCircuitBreakerTest extends TestCase
         $client = app(MeteredOpenAiClient::class);
 
         try {
-            $prompt = [['role' => 'user', 'content' => 'x']];
-            app(AiGate::class)->run(AiFeature::CATCH_UP, $user, fn ($r) => $client->chatJsonFor($r, $prompt, 'test'), promptBytes: AiGate::promptBytes($prompt));
+            $prompt = TestPrompt::make('x');
+            app(AiGate::class)->run(AiFeature::CATCH_UP, $user, fn ($r) => $client->chatJsonFor($r, $prompt, 'test'), promptBytes: AiGate::promptBytes($prompt->messages));
             $this->fail('Only one probe may pass.');
         } catch (AiRefusedException $e) {
             $this->assertSame(AiRefusedException::BREAKER_OPEN, $e->reason);
