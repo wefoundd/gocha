@@ -12,6 +12,13 @@ export type ChipProps = {
   onPress?: () => void;
   /** Secondary action, e.g. manage the list a filter chip stands for. Needs `onPress`. */
   onLongPress?: () => void;
+  /** Spoken after the label, e.g. what a long press does. Pass it through `t()`. */
+  accessibilityHint?: string;
+  /**
+   * Name of the long-press action for screen readers (e.g. "Edit"), offered as
+   * an accessibility action that runs `onLongPress`. Pass it through `t()`.
+   */
+  longPressActionLabel?: string;
   /** Leading Ionicon (outline). */
   icon?: IconName;
   /** Adds a trailing remove button (input chips, e.g. a picked contact). */
@@ -33,6 +40,8 @@ export function Chip({
   selected = false,
   onPress,
   onLongPress,
+  accessibilityHint,
+  longPressActionLabel,
   icon,
   onRemove,
   removeLabel,
@@ -95,7 +104,20 @@ export function Chip({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityHint={accessibilityHint}
       accessibilityState={{ selected, disabled }}
+      accessibilityActions={
+        onLongPress && longPressActionLabel ? [{ name: 'longpress', label: longPressActionLabel }] : undefined
+      }
+      onAccessibilityAction={
+        onLongPress && longPressActionLabel
+          ? (event) => {
+              if (event.nativeEvent.actionName === 'longpress') {
+                onLongPress();
+              }
+            }
+          : undefined
+      }
       disabled={disabled}
       hitSlop={slop}
       onPress={onPress}

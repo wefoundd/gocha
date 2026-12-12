@@ -67,6 +67,12 @@ class RouteServiceProvider extends ServiceProvider
                 ->by('catch-up-dismiss:'.($request->user()?->id ?: $request->ip()));
         });
 
+        // 4-07: reading (which may make) and hiding suggested replies.
+        RateLimiter::for('suggested-replies', function (Request $request) {
+            return Limit::perMinute(max(1, (int) config('gocha.suggested_replies.per_minute', 30)))
+                ->by('suggested-replies:'.($request->user()?->id ?: $request->ip()));
+        });
+
         RateLimiter::for('otp-verify', function (Request $request) {
             return Limit::perMinute(30)->by($request->ip());
         });

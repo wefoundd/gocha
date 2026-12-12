@@ -22,7 +22,7 @@ final class AiFeature
     /** Reserved for 4-06. */
     public const ATTENTION = 'attention';
 
-    /** Reserved for 4-07. */
+    /** 4-07: reply options for a chat 4-06 flagged, made when the reader asks (SuggestedReplyService). */
     public const SUGGESTED_REPLIES = 'suggested_replies';
 
     /** Reserved for 4-08: the user is waiting for the answer. */

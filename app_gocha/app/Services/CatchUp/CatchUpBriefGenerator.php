@@ -10,7 +10,6 @@ use App\Models\Message;
 use App\Models\MessageTranscript;
 use App\Models\PipelineHeartbeat;
 use App\Models\User;
-use App\Models\UserBlock;
 use App\Services\Ai\MeteredOpenAiClient;
 use App\Services\Ai\OpenAiBudgetExceededException;
 use App\Services\Ai\OpenAiCircuitOpenException;
@@ -382,13 +381,8 @@ class CatchUpBriefGenerator
      */
     private function visibleMessagesQuery(int $conversationId, User $reader)
     {
-        $hidden = UserBlock::hiddenUserIdsFor((int) $reader->id);
-
-        return Message::query()
-            ->where('conversation_id', $conversationId)
-            ->whereNull('deleted_at')
-            ->whereDoesntHave('hides', fn ($query) => $query->where('user_id', $reader->id))
-            ->when($hidden !== [], fn ($query) => $query->whereNotIn('sender_user_id', $hidden));
+        // One rule, shared with the 4-07 suggested replies.
+        return VisibleMessages::query($conversationId, $reader);
     }
 
     /**

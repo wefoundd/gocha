@@ -11,6 +11,7 @@ import { aiSetupString, type AiSetupStringKey } from './aiSetupStrings';
 import { paymentString, type PaymentStringKey } from './paymentStrings';
 import { aiConsentString, type AiConsentStringKey } from './aiConsentStrings';
 import { catchUpString, type CatchUpStringKey } from './catchUpStrings';
+import { suggestedReplyString, type SuggestedReplyStringKey } from './suggestedReplyStrings';
 import { findItString, type FindItStringKey } from './findItStrings';
 
 /**
@@ -39,6 +40,7 @@ export type StringKey =
   | AiSetupStringKey
   | AiConsentStringKey
   | CatchUpStringKey
+  | SuggestedReplyStringKey
   | FindItStringKey
   | PaymentStringKey;
 
@@ -1379,6 +1381,10 @@ export function translate(language: string, key: StringKey): string {
   const catchUp = catchUpString(language, key);
   if (catchUp !== null) {
     return catchUp;
+  }
+  const suggestedReply = suggestedReplyString(language, key);
+  if (suggestedReply !== null) {
+    return suggestedReply;
   }
   const findIt = findItString(language, key);
   if (findIt !== null) {

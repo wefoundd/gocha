@@ -28,6 +28,26 @@ class ConversationParticipant extends Model
         'is_locked' => 'boolean',
     ];
 
+    protected static function booted(): void
+    {
+        // 4-07: a person who leaves a chat or is removed from it keeps no replies
+        // suggested there (made from its messages). A query-builder delete of
+        // participant rows fires no event: call forgetSuggestedReplies there too.
+        static::deleted(fn (self $row) => self::forgetSuggestedReplies((int) $row->conversation_id, [(int) $row->user_id]));
+    }
+
+    /**
+     * Delete the suggested replies (4-07) of these people in this chat.
+     *
+     * @param  list<int>  $userIds
+     */
+    public static function forgetSuggestedReplies(int $conversationId, array $userIds): void
+    {
+        if ($userIds !== []) {
+            SuggestedReply::query()->where('conversation_id', $conversationId)->whereIn('user_id', $userIds)->delete();
+        }
+    }
+
     public function conversation(): BelongsTo
     {
         return $this->belongsTo(Conversation::class);

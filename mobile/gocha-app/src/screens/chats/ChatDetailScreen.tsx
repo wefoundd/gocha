@@ -33,6 +33,7 @@ import {
   FoundMessageCards,
   type ComposerSendPayload,
   MessageBubble,
+  SuggestedRepliesRow,
   TypingIndicator,
 } from '../../components/chat';
 import { GroupPostComposer, type GroupPostKind } from '../../components/chat/GroupPostComposer';
@@ -58,6 +59,8 @@ import {
 import { formatTypingLabel } from '../../chat/typingLabel';
 import { toUploadFile } from '../../chat/pickMedia';
 import { createJumpHold, JUMP_SETTLE_MS } from '../../chat/jumpHold';
+import { useSuggestedReplies } from '../../chat/useSuggestedReplies';
+import { useAuth } from '../../context/AuthContext';
 import { useLanguage } from '../../i18n/LanguageContext';
 import { GOCHA_AI_SUGGESTIONS } from '../../chat/gochaAiChat';
 import { foundMessageRoute } from '../../chat/findIt';
@@ -225,6 +228,16 @@ export function ChatDetailScreen() {
   const [jumpMissing, setJumpMissing] = useState(false);
   const [loadedChatId, setLoadedChatId] = useState<string | null>(null);
   const visibleMessagesRef = useRef<ChatMessage[]>([]);
+  // Suggested replies (4-07): only for a chat the server flagged; nothing when off.
+  const { user } = useAuth();
+  const suggested = useSuggestedReplies(chat, messages[messages.length - 1], {
+    aiEnabled: user?.aiFeaturesEnabled !== false && user?.aiConsent?.enabled !== false,
+    account: String(user?.id ?? ''),
+    // Not while searching, and not where the composer is closed (a business that takes no messages).
+    paused:
+      searchOpen ||
+      Boolean(chat?.businessRole === 'customer' && chat.business && !chat.business.acceptingMessages),
+  });
 
   useEffect(() => {
     setDraft(chatApi.getChatDraft(chatId));
@@ -1006,6 +1019,20 @@ export function ChatDetailScreen() {
           />
         </View>
       ) : (
+      <>
+      <SuggestedRepliesRow
+        suggestions={suggested.suggestions}
+        onSend={(text) => {
+          // The same path as typed text; the server is told nothing else.
+          suggested.hide();
+          handleSend(text);
+        }}
+        onEdit={(text) => {
+          suggested.hide();
+          setDraft((current) => (current.trim() ? `${current.trimEnd()} ${text}` : text));
+        }}
+        onDismiss={suggested.dismiss}
+      />
       <ChatComposer
         value={draft}
         onChangeText={setDraft}
@@ -1025,6 +1052,7 @@ export function ChatDetailScreen() {
         replySender={replyTo ? (replyTo.isOutgoing ? t('chat.you') : replyTo.senderName ?? chat.name) : undefined}
         onCancelReply={() => setReplyTo(null)}
       />
+      </>
       )}
 
       <ActionSheet

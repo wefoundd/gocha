@@ -16,6 +16,7 @@ import {
 import { dismissTarget, hideDismissed, restoreAfterFailure, restoreItem } from '../../catchup/catchUpDismiss';
 import { catchUpItemRoute, catchUpSections } from '../../catchup/catchUpSections';
 import { emptyCatchUp, mergeCatchUp } from '../../catchup/mergeCatchUp';
+import { noteOpenQuestionsFromCatchUp } from '../../chat/useSuggestedReplies';
 import { ScreenContainer } from '../../components/app/ScreenContainer';
 import { Avatar, Banner, EmptyState, IconButton, ListRow, ScreenHeader, Skeleton, SkeletonRow } from '../../components/ui';
 import { useIsRtl } from '../../components/ui/internal';
@@ -102,6 +103,8 @@ export function CatchUpScreen() {
       const startedAt = Date.now();
       try {
         const next = await fetchCatchUp();
+        // 4-07: a chat with an open question here gets suggested replies when opened from it.
+        noteOpenQuestionsFromCatchUp(String(userId), next);
         let merged = mergeCatchUp(dataRef.current, next);
         restoredRef.current.forEach((entry, id) => {
           if (entry.at > startedAt) {
