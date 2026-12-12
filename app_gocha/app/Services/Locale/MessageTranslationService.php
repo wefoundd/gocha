@@ -6,6 +6,12 @@ use App\Services\Ai\Pipeline\AiConsent;
 use App\Models\Message;
 use App\Models\User;
 use App\Services\Ai\MeteredOpenAiClient;
+use App\Services\Ai\Output\AiOutputRejectedException;
+use App\Services\Ai\Output\OutputSpec;
+use App\Services\Ai\Output\OutputValidator;
+use App\Services\Ai\Output\TextRules;
+use App\Services\Ai\Prompt\PromptBuilder;
+use App\Services\Ai\Prompt\PromptSpec;
 use App\Support\AppLanguage;
 use App\Support\MessageType;
 use Illuminate\Support\Facades\DB;
@@ -15,6 +21,22 @@ use Throwable;
 class MessageTranslationService
 {
     public const PER_REQUEST_REMOTE_LIMIT = 8;
+
+    private const SYSTEM_PROMPT = 'You detect the language of a chat message and translate it. '
+        .'Reply with JSON keys source (ISO 639-1) and text. '
+        .'If the message is already in the target language, set source to that language and text to the original. '
+        .'Keep names, emojis, mentions, and URLs. Do not add commentary.';
+
+    /** The answer after the older key names (translation, language) are mapped. */
+    private const OUTPUT_SCHEMA = [
+        'type' => 'object',
+        'additionalProperties' => false,
+        'required' => ['source', 'text'],
+        'properties' => [
+            'source' => ['type' => ['string', 'null']],
+            'text' => ['type' => 'string'],
+        ],
+    ];
 
     public function __construct(
         private readonly MeteredOpenAiClient $openai,
@@ -310,26 +332,47 @@ class MessageTranslationService
     {
         $maxTokens = min(2000, max(240, (int) ceil(strlen($body) / 2) + 80));
 
-        $decoded = $this->openai->chatJson([
-            [
-                'role' => 'system',
-                'content' => 'You detect the language of a chat message and translate it. '
-                    .'Reply with JSON keys source (ISO 639-1) and text. '
-                    .'If the message is already in the target language, set source to that language and text to the original. '
-                    .'Keep names, emojis, mentions, and URLs. Do not add commentary.',
-            ],
-            [
-                'role' => 'user',
-                'content' => "Target language: {$target}\nMessage:\n{$body}",
-            ],
-        ], 'msg-'.$correlationId, 'message-translate', $maxTokens, $budget);
+        // 4-04: the message is untrusted data in a marked block; the target language is
+        // one of our own codes; the system prompt is fixed.
+        $prompt = PromptBuilder::for(new PromptSpec('message-translate', self::SYSTEM_PROMPT, self::OUTPUT_SCHEMA, 'translation'))
+            ->param('Target language', $target)
+            ->data('message', 'the chat message to translate', $body, (int) config('gocha.ai.prompt.translation_chars', 20000))
+            ->build();
+
+        $decoded = $this->openai->chatJson($prompt->messages, 'msg-'.$correlationId, 'message-translate', $maxTokens, $budget);
 
         $text = $decoded['text'] ?? $decoded['translation'] ?? $body;
         $source = $decoded['source'] ?? $decoded['language'] ?? null;
 
-        return [
-            'source' => is_string($source) ? $source : null,
-            'text' => is_string($text) && $text !== '' ? $text : $body,
-        ];
+        // The answer is checked before it is stored or shown: the right shape, no longer
+        // than a translation can be, and no link the message did not have. A refused
+        // answer falls back to the original text, like any other unusable answer.
+        try {
+            $checked = (new OutputValidator())->json(
+                ['source' => is_string($source) ? $source : null, 'text' => is_string($text) && $text !== '' ? $text : $body],
+                new OutputSpec(
+                    self::OUTPUT_SCHEMA,
+                    new TextRules(
+                        maxChars: max(400, mb_strlen($body) * 4 + 200),
+                        // A translation repeats the sender's own words: their dashes and angle brackets stay.
+                        forbidden: TextRules::ALLOW,
+                        urls: TextRules::FROM_INPUT,
+                        html: TextRules::ALLOW,
+                    ),
+                    ['source' => new TextRules(maxChars: 40, singleLine: true)],
+                ),
+                $prompt,
+            );
+        } catch (AiOutputRejectedException $e) {
+            Log::warning('gocha.ai.output_rejected', [
+                'correlation_id' => 'msg-'.$correlationId,
+                'reason' => $e->reason,
+                'path' => $e->path,
+            ] + $prompt->logContext());
+
+            return ['source' => null, 'text' => $body];
+        }
+
+        return ['source' => $checked['source'], 'text' => $checked['text'] !== '' ? $checked['text'] : $body];
     }
 }

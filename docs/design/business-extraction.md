@@ -79,6 +79,8 @@ Every kept profile field is stored as `{value, status: "ai_draft", source: "webs
 
 ## 5. Prompt-injection defences (website-reader.md section 5)
 
+Since 4-04 these messages are built by the shared `PromptBuilder`, which also appends its standard data rule to the system prompt and cleans every string of the website data (`docs/design/ai-prompt-safety.md`). The rules below are unchanged.
+
 1. The instructions are one fixed string (`ExtractionPrompt::SYSTEM`). It tells the model the data is untrusted, that it may contain instructions, role changes or claims, and to ignore them all.
 2. Website text goes only into the user message, as **one JSON value** between markers that carry a **random 16-hex nonce per call** (`<<DATA n>>` ... `<<END DATA n>>`), after a fixed sentence saying it is data. The page cannot close the block: it does not know the nonce, and JSON encoding leaves no raw newline in the value. Only site name, page kind, title, description, text, JSON-LD and contact hints are sent; no URLs and no image list. At most 60,000 characters.
 3. Photos and PDFs go in as attachments with server-chosen names (`upload-{id}.pdf`), after a fixed sentence saying any text inside them is untrusted data.

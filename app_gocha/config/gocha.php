@@ -643,6 +643,22 @@ return [
                 App\Services\Ai\Consent\Purgers\RetrievalEmbeddingPurger::class,
             ],
         ],
+        // 4-04, docs/design/ai-prompt-safety.md. Caps on untrusted text in prompts
+        // (characters) and the limits of the tool framework.
+        'prompt' => [
+            'catch_up_message_chars' => 4000,
+            'catch_up_transcript_chars' => 120000,
+            'translation_chars' => 20000,
+            'chat_turn_chars' => 4000,
+            'chat_reply_chars' => 8000,
+        ],
+        'tools' => [
+            'max_calls_per_turn' => 4,
+            // Tables a tool run may write to: paying for a lookup, nothing a person sees.
+            'bookkeeping_tables' => ['ai_usage_ledger', 'ai_budget_counters', 'cache', 'cache_locks'],
+            // Hosts a tool run may call (embeddings for retrieval).
+            'allowed_hosts' => ['api.openai.com'],
+        ],
         'forbidden_characters' => ['—', '–'],
         'style_rules' => [
             'Do not use em dashes or en dashes as punctuation.',

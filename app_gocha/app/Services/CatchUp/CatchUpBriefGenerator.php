@@ -17,6 +17,9 @@ use App\Services\Ai\Pipeline\AiFeature;
 use App\Services\Ai\Pipeline\AiGate;
 use App\Services\Ai\Pipeline\AiRefusedException;
 use App\Services\Ai\Pipeline\AiReservation;
+use App\Services\Ai\Prompt\PromptBuilder;
+use App\Services\Ai\Prompt\PromptSpec;
+use App\Services\Ai\Prompt\UntrustedText;
 use App\Services\Alerts\SuperAdminAlerter;
 use App\Support\MessagePreview;
 use App\Support\MessageType;
@@ -229,16 +232,16 @@ class CatchUpBriefGenerator
 
         $transcript = $this->assembleTranscript($messages, $user);
         try {
-            $decoded = $this->summarize($user, (int) $conversation->id, [
-                [
-                    'role' => 'system',
-                    'content' => $this->systemPrompt(),
-                ],
-                [
-                    'role' => 'user',
-                    'content' => $transcript,
-                ],
-            ], $correlationId);
+            // 4-04: the transcript is untrusted data in a marked block; the system prompt is fixed.
+            $prompt = PromptBuilder::for(new PromptSpec('catch-up', $this->systemPrompt()))
+                ->data(
+                    'chat_transcript',
+                    'the chat messages to summarize, one per line as "sender: text"',
+                    $transcript,
+                    (int) config('gocha.ai.prompt.catch_up_transcript_chars', 120000),
+                )
+                ->build();
+            $decoded = $this->summarize($user, (int) $conversation->id, $prompt->messages, $correlationId);
 
             $validated = $this->validator->validate($decoded);
         } catch (AiRefusedException|OpenAiCircuitOpenException|OpenAiBudgetExceededException $e) {
@@ -365,6 +368,7 @@ class CatchUpBriefGenerator
     private function assembleTranscript($messages, User $viewer): string
     {
         $lines = [];
+        $maxChars = (int) config('gocha.ai.prompt.catch_up_message_chars', 4000);
         foreach ($messages as $message) {
             $who = (int) $message->sender_user_id === (int) $viewer->id
                 ? 'You'
@@ -377,7 +381,8 @@ class CatchUpBriefGenerator
                     default => '['.$message->type.']',
                 };
             }
-            $lines[] = $who.': '.$text;
+            // One line per message (4-04): a body cannot start a line of its own and pose as another sender.
+            $lines[] = UntrustedText::line($who, 80).': '.UntrustedText::line($text, $maxChars);
         }
 
         return implode("\n", $lines);
