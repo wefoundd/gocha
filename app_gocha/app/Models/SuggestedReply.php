@@ -20,12 +20,10 @@ class SuggestedReply extends Model
         'language',
         'options',
         'generated_at',
-        'dismissed_at',
     ];
 
     protected $casts = [
         'options' => 'array',
         'generated_at' => 'datetime',
-        'dismissed_at' => 'datetime',
     ];
 }

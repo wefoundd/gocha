@@ -1,11 +1,15 @@
 import {
+  chatMemoryKey,
+  createOpenQuestionHints,
   createUnavailableMemory,
+  openQuestionChatIds,
   shouldAskForSuggestedReplies,
+  suggestedRepliesFailureScope,
   visibleSuggestedReplies,
   type SuggestedRepliesState,
 } from '../src/chat/suggestedReplies';
 
-const chat = { id: '7' };
+const chat = { id: '7', suggestedReplies: true };
 const incoming = { id: '41', isOutgoing: false };
 
 function state(extra: Partial<SuggestedRepliesState> = {}): SuggestedRepliesState {
@@ -28,14 +32,52 @@ describe('suggested replies (4-07)', () => {
     expect(shouldAskForSuggestedReplies(chat, incoming, false)).toBe(false);
     expect(shouldAskForSuggestedReplies(undefined, incoming, true)).toBe(false);
     expect(shouldAskForSuggestedReplies(chat, undefined, true)).toBe(false);
-    expect(shouldAskForSuggestedReplies({ id: 'gocha-ai', isGochaAi: true }, incoming, true)).toBe(false);
-    expect(shouldAskForSuggestedReplies({ id: '7', isBroadcast: true }, incoming, true)).toBe(false);
-    expect(shouldAskForSuggestedReplies({ id: '7', blocked: true }, incoming, true)).toBe(false);
-    expect(shouldAskForSuggestedReplies({ id: '7', isSecret: true }, incoming, true)).toBe(false);
-    expect(shouldAskForSuggestedReplies({ id: 'pending-1' }, incoming, true)).toBe(false);
+    expect(shouldAskForSuggestedReplies({ id: 'gocha-ai', isGochaAi: true, suggestedReplies: true }, incoming, true)).toBe(false);
+    expect(shouldAskForSuggestedReplies({ id: '7', isBroadcast: true, suggestedReplies: true }, incoming, true)).toBe(false);
+    expect(shouldAskForSuggestedReplies({ id: '7', blocked: true, suggestedReplies: true }, incoming, true)).toBe(false);
+    expect(shouldAskForSuggestedReplies({ id: '7', isSecret: true, suggestedReplies: true }, incoming, true)).toBe(false);
+    expect(shouldAskForSuggestedReplies({ id: 'pending-1', suggestedReplies: true }, incoming, true)).toBe(false);
     // The user's own message is the newest, or it has not reached the server yet.
     expect(shouldAskForSuggestedReplies(chat, { id: '42', isOutgoing: true }, true)).toBe(false);
     expect(shouldAskForSuggestedReplies(chat, { id: 'pending-9', isOutgoing: false }, true)).toBe(false);
+  });
+
+  it('asks only for a chat the server flagged, or that Catch Up just showed a question in (PR #125 review)', () => {
+    // The chat list says no open question, or says nothing (the feature is off there).
+    expect(shouldAskForSuggestedReplies({ id: '7', suggestedReplies: false }, incoming, true)).toBe(false);
+    expect(shouldAskForSuggestedReplies({ id: '7' }, incoming, true)).toBe(false);
+    // Catch Up showed an open question in it a moment ago.
+    expect(shouldAskForSuggestedReplies({ id: '7', suggestedReplies: false }, incoming, true, true)).toBe(true);
+    // A hint does not override the other rules.
+    expect(shouldAskForSuggestedReplies({ id: '7', blocked: true }, incoming, true, true)).toBe(false);
+    expect(shouldAskForSuggestedReplies({ id: '7' }, incoming, false, true)).toBe(false);
+  });
+
+  it('reads the open questions out of a Catch Up answer', () => {
+    expect(
+      openQuestionChatIds({
+        needsAttention: [
+          { conversationId: 7, signal: 'question' },
+          { conversationId: 7, signal: 'question' },
+          { conversationId: 8, signal: 'promise' },
+          { conversationId: 9, signal: null },
+          { conversationId: 10 },
+          { conversationId: 0, signal: 'question' },
+          { conversationId: 11, signal: 'question' },
+        ],
+      }),
+    ).toEqual(['7', '11']);
+    expect(openQuestionChatIds({})).toEqual([]);
+    expect(openQuestionChatIds(null)).toEqual([]);
+  });
+
+  it('remembers Catch Up questions per account and chat, for a while', () => {
+    const hints = createOpenQuestionHints(1000);
+    hints.note('5', ['7'], 100);
+    expect(hints.has('5', '7', 500)).toBe(true);
+    expect(hints.has('5', '8', 500)).toBe(false);
+    expect(hints.has('6', '7', 500)).toBe(false);
+    expect(hints.has('5', '7', 1100)).toBe(false);
   });
 
   it('shows what was fetched only while the newest message is the one it was fetched for', () => {
@@ -68,6 +110,24 @@ describe('suggested replies (4-07)', () => {
       ],
     });
     expect(visibleSuggestedReplies(many, '7', incoming, null).map((item) => item.text)).toEqual(['One', 'Two', 'Three']);
+  });
+
+  it('backs off account-wide only when the server says the feature is off', () => {
+    expect(suggestedRepliesFailureScope(404, 'SUGGESTED_REPLIES_OFF')).toBe('account');
+    // No access to that chat, nothing to hide, or an unknown 404: that chat only.
+    expect(suggestedRepliesFailureScope(404, 'NOT_FOUND')).toBe('chat');
+    expect(suggestedRepliesFailureScope(404, undefined)).toBe('chat');
+    // Anything else is asked again next time.
+    expect(suggestedRepliesFailureScope(429, 'RATE_LIMITED')).toBe('none');
+    expect(suggestedRepliesFailureScope(500, 'SUGGESTED_REPLIES_OFF')).toBe('none');
+    expect(suggestedRepliesFailureScope(undefined, undefined)).toBe('none');
+
+    // A chat's 404 is kept apart from the account and from the other chats.
+    const memory = createUnavailableMemory(1000);
+    memory.mark(chatMemoryKey('5', '7'), 0);
+    expect(memory.isUnavailable(chatMemoryKey('5', '7'), 10)).toBe(true);
+    expect(memory.isUnavailable(chatMemoryKey('5', '8'), 10)).toBe(false);
+    expect(memory.isUnavailable('5', 10)).toBe(false);
   });
 
   it('stops asking an account whose server answered 404, for a while', () => {

@@ -1329,6 +1329,8 @@ export type ConversationRecord = {
   hasStatus?: boolean;
   statusUnseen?: boolean;
   isBlocked?: boolean;
+  /** 4-07: true where suggested replies may be asked for. Only sent while the feature is on. */
+  suggestedReplies?: boolean;
 } & Partial<ConversationFlagsRecord>;
 
 export type ConversationBusinessRecord = {

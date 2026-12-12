@@ -126,6 +126,11 @@ class GroupPostService
         $action = (string) $input['action'];
 
         $updated = DB::transaction(function () use ($message, $actor, $action, $input) {
+            // Lock order (docs/design/orders.md section 5): users before the message. A
+            // response row's insert takes a shared lock on the actor's user (foreign key);
+            // taken after the message lock, it deadlocked with a writer holding users and
+            // waiting for the message (4-07 SuggestedReplyService::store).
+            User::query()->whereKey($actor->id)->sharedLock()->first(['id']);
             $locked = Message::query()->whereKey($message->id)->lockForUpdate()->firstOrFail();
             // Checked again under the lock: it may have been deleted a moment ago.
             if ($locked->isDeletedForEveryone()) {

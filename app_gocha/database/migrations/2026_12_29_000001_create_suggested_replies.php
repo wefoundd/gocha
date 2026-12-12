@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\Schema;
 
 /**
  * 4-07: the reply options suggested to one reader for one chat (docs/design/
- * ai-pipeline.md section 16). A cache: one row per reader and chat, written
+ * ai-pipeline.md section 17). A cache: one row per reader and chat, written
  * for the unanswered question `message_id`; `source_hash` covers what the
  * prompt held and the newest message the reader could see. `options` is model output made from other people's messages, so
  * the row is deleted with them (consent withdrawal, account deletion, delete
@@ -26,8 +26,9 @@ return new class extends Migration
             $table->string('language', 8);
             $table->json('options');
             $table->timestamp('generated_at')->nullable();
-            // The reader hid the row of chips for this question.
-            $table->timestamp('dismissed_at')->nullable();
+            // Hiding the chips and the one-call-per-minute brake are cache markers, not
+            // columns: this row is deleted by purges and deletes for everyone, and they
+            // must outlive it (SuggestedReplyService::dismissalKey, lastGenerationKey).
 
             $table->unique(['user_id', 'conversation_id']);
         });

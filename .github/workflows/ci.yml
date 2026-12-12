@@ -122,8 +122,10 @@ jobs:
 
       # Suggested replies 4-07: the upsert on (user, conversation), the store under
       # the conversation, user and message row locks, and the purge subqueries.
+      # SuggestedRepliesConcurrencyTest (PR #125 review) forces the store against a
+      # delete for everyone in two processes and checks InnoDB saw no deadlock.
       - name: Run suggested replies tests on MariaDB
-        run: php artisan test --filter=SuggestedRepliesTest
+        run: php artisan test --filter='SuggestedRepliesTest|SuggestedRepliesConcurrencyTest'
 
       # Retrieval (docs/design/ai-retrieval.md): the migration and the portable blob
       # store on the engine and version CI has (10.11 has no VECTOR type; the

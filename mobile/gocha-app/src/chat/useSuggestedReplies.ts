@@ -3,8 +3,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_PATHS } from '../config/api';
 import { ApiError, apiRequest } from '../api/client';
 import {
+  chatMemoryKey,
+  createOpenQuestionHints,
   createUnavailableMemory,
+  openQuestionChatIds,
   shouldAskForSuggestedReplies,
+  suggestedRepliesFailureScope,
   visibleSuggestedReplies,
   type SuggestedRepliesState,
   type SuggestedReply,
@@ -14,12 +18,33 @@ import {
 const ASK_DELAY_MS = 600;
 
 const unavailable = createUnavailableMemory();
+const openQuestions = createOpenQuestionHints();
+
+/**
+ * Catch Up just showed these items: their chats with an open question count as
+ * flagged before the chat list is loaded again (it carries the flag too).
+ */
+export function noteOpenQuestionsFromCatchUp(
+  account: string,
+  payload: Parameters<typeof openQuestionChatIds>[0],
+): void {
+  if (account) {
+    openQuestions.note(account, openQuestionChatIds(payload), Date.now());
+  }
+}
 
 function path(chatId: string): string {
   return `${API_PATHS.conversations}/${Number(chatId)}/suggested-replies`;
 }
 
-type Chat = { id: string; isGochaAi?: boolean; isBroadcast?: boolean; isSecret?: boolean; blocked?: boolean };
+type Chat = {
+  id: string;
+  isGochaAi?: boolean;
+  isBroadcast?: boolean;
+  isSecret?: boolean;
+  blocked?: boolean;
+  suggestedReplies?: boolean;
+};
 type Message = { id: string; isOutgoing?: boolean };
 
 /**
@@ -41,12 +66,14 @@ export function useSuggestedReplies(
   const [hiddenFor, setHiddenFor] = useState<string | null>(null);
   const chatId = chat?.id ?? '';
   const newestId = newest?.id ?? '';
-  const ask = !paused && shouldAskForSuggestedReplies(chat, newest, aiEnabled);
+  const hinted = Boolean(chatId) && openQuestions.has(account, chatId, Date.now());
+  const ask = !paused && shouldAskForSuggestedReplies(chat, newest, aiEnabled, hinted);
   const stateRef = useRef(state);
   stateRef.current = state;
 
   useEffect(() => {
-    if (!ask || unavailable.isUnavailable(account, Date.now())) {
+    const now = Date.now();
+    if (!ask || unavailable.isUnavailable(account, now) || unavailable.isUnavailable(chatMemoryKey(account, chatId), now)) {
       return;
     }
     let cancelled = false;
@@ -62,9 +89,14 @@ export function useSuggestedReplies(
           }
         })
         .catch((error: unknown) => {
-          if (error instanceof ApiError && error.status === 404) {
-            // Off on this server, or not agreed to: stop asking for a while.
+          const scope =
+            error instanceof ApiError ? suggestedRepliesFailureScope(error.status, error.body?.code) : 'none';
+          if (scope === 'account') {
+            // Off on this server, or not agreed to: stop asking on this account for a while.
             unavailable.mark(account, Date.now());
+          } else if (scope === 'chat') {
+            // Only this chat (no access any more): the others are still asked.
+            unavailable.mark(chatMemoryKey(account, chatId), Date.now());
           }
         });
     }, ASK_DELAY_MS);

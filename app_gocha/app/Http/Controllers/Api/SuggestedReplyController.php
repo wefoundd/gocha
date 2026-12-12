@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Conversation;
 use App\Services\SuggestedReplies\SuggestedReplyService;
 use App\Support\CorrelationId;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -22,8 +23,12 @@ use Illuminate\Http\Request;
  * never sends anything: the app sends the option the reader tapped through
  * POST /api/conversations/{id}/messages, like typed text.
  *
- * The switch off, a reader who has not agreed to the wording the feature
- * needs, and a chat the reader may not open are the same 404.
+ * 404s: the switch off, or a reader who has not agreed to the wording the
+ * feature needs, answer `{"code": "SUGGESTED_REPLIES_OFF"}` (the app stops
+ * asking on this account for a while); a chat the reader may not open, or
+ * nothing to hide, is a plain 404 (the app stops asking for that chat only).
+ * Neither tells anything about the chat: the code depends only on the switch
+ * and the reader's own consent.
  */
 class SuggestedReplyController extends Controller
 {
@@ -54,9 +59,17 @@ class SuggestedReplyController extends Controller
         return response()->json(['dismissed' => true]);
     }
 
+    public const OFF_CODE = 'SUGGESTED_REPLIES_OFF';
+
     private function abortUnlessAvailable(Request $request, Conversation $conversation, SuggestedReplyService $replies): void
     {
+        if (! $replies->availableTo($request->user())) {
+            throw new HttpResponseException(response()->json([
+                'code' => self::OFF_CODE,
+                'message' => 'Suggested replies are not available.',
+            ], 404));
+        }
         // The one access rule: a participant row, and a broadcast list only for its owner.
-        abort_unless($replies->availableTo($request->user()) && $conversation->allowsParticipant($request->user()), 404);
+        abort_unless($conversation->allowsParticipant($request->user()), 404);
     }
 }

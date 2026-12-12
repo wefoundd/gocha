@@ -473,8 +473,15 @@ return [
         'transcript_chars' => 6000,
         // An option longer than this is dropped (the prompt asks for 80).
         'max_chars' => 120,
-        // At most one generation per reader and chat in this many seconds.
+        // At most one generation per reader and chat in this many seconds. Kept in the
+        // cache per reader and chat (not on the row, which a purge or a delete for
+        // everyone removes), so deleting the row does not allow a new paid call.
         'min_refresh_seconds' => 60,
+        // A hidden question stays hidden this long (a cache marker per reader, chat and
+        // question; it holds no text, so purges leave it).
+        'dismissal_ttl_seconds' => 7 * 24 * 3600,
+        // Generations one user may have in flight at once; more get nothing for now.
+        'max_in_flight' => 2,
         // A prompt whose answer was unusable is not paid for again for this long.
         'failure_cooldown_seconds' => 900,
         // GET and DELETE, per user per minute.

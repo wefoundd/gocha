@@ -689,7 +689,14 @@ no resolution rule, so it would be paid for again after the reader had answered.
 costs a few queries and no call.
 
 **Trigger: on request, not by a job.** `GET /api/conversations/{id}/suggested-replies`. The app
-asks when the chat is opened and when its newest message changes. Replies are only worth their
+asks when the chat is opened and when its newest message changes, **and only for a flagged chat**:
+while the feature is available to the reader, every row of `GET /api/conversations` and
+`GET /api/conversations/{id}` carries `suggestedReplies: true|false` (the reader has an open,
+not hidden question there whose sender allows the feature, and the reader's language has rules;
+`SuggestedReplyService::flaggedConversationIds`, the same batched queries as the Catch Up list, no
+model call). With the feature off or not agreed to, the field is absent and the rows are as before.
+A chat Catch Up has just shown a question in also counts for 30 minutes on that device (the list is
+loaded again later). The server checks everything again on the read; the flag only saves requests. Replies are only worth their
 price when the reader is looking at the chat, and most flagged chats are answered or dismissed
 without the reader ever opening the composer, so a pipeline consumer (the 4-01 sketch) would pay
 for replies nobody sees. The call runs inside the request (one HTTP attempt, the OpenAI timeout of
@@ -706,15 +713,26 @@ is blocked (either way) or stops allowing the feature; the reader changes langua
 question is no longer flagged (answered, dismissed in Catch Up, deleted, hidden, its sender
 blocked or no longer allowing it) the row is deleted on that read.
 
-A stale or missing row is made again by one call, with three brakes: at most one generation per
+A stale or missing row is made again by one call, with four brakes: at most one generation per
 reader and chat per `min_refresh_seconds` (60; inside it the read shows nothing), a cache lock per
-reader and chat (two devices pay once), and a failure memory (an unusable answer is not asked for
-again for the same prompt for `failure_cooldown_seconds`, 900). A refusal of the gate (budget,
+reader and chat (two devices pay once), at most `max_in_flight` (2) calls of one person running at
+once (cache locks `suggested-replies:inflight:{user}:{0|1}`; a third chat gets nothing now and asks
+again with its next message), and a failure memory (an unusable answer is not asked for again for
+the same prompt for `failure_cooldown_seconds`, 900). The window is **not** on the row: the row is
+deleted when the context goes (language flipped, a block, the question left the view), by a delete
+for everyone and by purges, and each of those would otherwise allow an immediate new paid call. The
+time of the last call that went out is kept in the cache, `suggested-replies:last:{reader}:{chat}`
+(set when the gate lets the call through, TTL the window plus 5 s). A refusal of the gate (budget,
 breaker, consent) is not remembered. The route is limited to 30 requests a minute per user.
 
-**Hiding.** `DELETE` on the same path marks the row `dismissed_at` and empties its options. For
-that question nothing is shown or made again, whatever arrives later; a new question starts fresh.
-It does not dismiss the item in Catch Up.
+**Hiding.** `DELETE` on the same path sets a cache marker
+`suggested-replies:dismissed:{reader}:{chat}:{question}` for `dismissal_ttl_seconds` (7 days) and
+deletes the row (no model output is kept). For that question nothing is shown or made again,
+whatever arrives later, also after a delete for everyone or a purge removed the chat's rows (the
+marker holds no text, so purges leave it); a new question starts fresh. It does not dismiss the item
+in Catch Up. Nothing to hide (no row, no open question) is a 404. Why the cache and not a table:
+production's cache is the file store, which does not evict before the TTL; if a marker is lost
+anyway (cache cleared), the cost is one more call and the chips coming back once, nothing private.
 
 **Cost per suggestion.** One call on the cheap tier: about 350 tokens of instructions and data
 rules, the newest 8 visible messages (each cut to 500 characters) and 5 style lines (200), so
@@ -762,8 +780,10 @@ chat is in another one.
 - at most three are kept. An answer with none left is stored as "none", so it is not paid again.
 
 **Limits of that check.** The word lists are a second line behind the prompt, not a classifier:
-they over-block ("I will address that" is dropped for "address") and a paraphrase without a listed
-word passes. A reader whose profile language is not one of the eight gets no suggestions. "Speaks
+they over-block ("I will address that" is dropped for "address"; "in order to" and "book club" for
+the order list, "bucket" and German "Zahlen" (numbers) for the money list, all kept as expected drops
+in the cases `en-known-overblock` and `de-known-overblock` so a change to the lists shows there) and
+a paraphrase without a listed word passes. A reader whose profile language is not one of the eight gets no suggestions. "Speaks
 for someone else" is only caught in the shape of a sender label. That is why a suggestion is never
 sent without the reader's tap and goes through the normal send path with its own checks.
 
@@ -782,16 +802,34 @@ the switch being off. Rows are deleted:
   cache, so the whole chat's rows go, as with briefs);
 - when an account is deleted: the same two sets, plain deletes inside the deletion transaction;
 - when a message is deleted for everyone: the rows of its chat, in the same transaction;
+- when a person leaves a chat or is removed from it (broadcast `removeParticipant`; a
+  `ConversationParticipant` model delete does it too, for group leave once it is built): their rows
+  in that chat (`ConversationParticipant::forgetSuggestedReplies`);
 - by foreign-key cascade with the user, the chat or the question's message row.
+
+The interval and dismissal markers are not deleted by these: they hold only ids and expire.
+
+**Locks** (orders.md section 5). `store()` takes the conversation (shared), the users in the prompt
+and the reader (`FOR UPDATE`), then the question's message (`FOR UPDATE`). A delete for everyone
+now locks the conversation (`FOR UPDATE`) before its message; it locked the message first and wrote
+the conversation last, which deadlocked against a store holding the conversation and waiting for the
+message (PR #125 review; `SuggestedRepliesConcurrencyTest` forces that interleaving on MariaDB and
+checks `Innodb_deadlocks`). A group-post action (`GroupPostService::act`) locks the actor's user row
+(shared) before the post, for the same reason: its response insert takes that user lock anyway. A
+store that still loses a race (lock wait timeout, deadlock victim) is logged and answers the soft
+empty response, not a 500.
 
 **App.** `SuggestedRepliesRow` above the composer in `ChatDetailScreen` (one code path, web and
 native): the design-system `Chip` per option and a close button, nothing rendered without
 suggestions. `src/chat/suggestedReplies.ts` decides when to ask (a server chat the user can write
-in, AI on, the newest message delivered and not the user's own) and what may be shown (only while
-the newest message is the one they were fetched for); a 404 stops the asking for ten minutes.
+in, AI on, flagged, the newest message delivered and not the user's own) and what may be shown (only
+while the newest message is the one they were fetched for). A 404 with `code: SUGGESTED_REPLIES_OFF`
+(switch off, or the reader has not agreed to the wording) stops the asking on that account for ten
+minutes; any other 404 (no access to that chat) only for that chat. Each chip also offers "Edit" as
+an accessibility action, the same as touch and hold.
 
 **Measuring it** (`php artisan gocha:ai-eval suggested-replies`, `SuggestedReplyEvaluator`). The set
-is `resources/ai-eval/suggested-replies.json`: 23 made-up chats in the eight languages, each with a
+is `resources/ai-eval/suggested-replies.json`: 25 made-up chats in the eight languages, each with a
 hand-written `recorded` answer and what must come out (`expected`: how many options are kept, which
 rule drops how many, or that the answer is refused). Offline (the default) it replays the recorded
 answers through the real prompt builder and validator, sends nothing, and reports any case that

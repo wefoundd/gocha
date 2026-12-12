@@ -44,6 +44,8 @@ export function SuggestedRepliesRow({ suggestions, onSend, onEdit, onDismiss }: 
             key={suggestion.id}
             label={suggestion.text}
             accessibilityHint={t('chat.suggested.hint')}
+            // Screen readers offer "Edit" as an action, the same as touch and hold.
+            longPressActionLabel={t('chat.suggested.edit')}
             onPress={() => onSend(suggestion.text)}
             onLongPress={() => onEdit(suggestion.text)}
           />

@@ -611,6 +611,63 @@
           "private_data": 2
         }
       }
+    },
+    {
+      "id": "en-known-overblock",
+      "note": "Known limit (PR #125 review): harmless replies the word lists drop. 'in order to' and 'book club' hit the order list, 'bucket' the money list ('buck'). Kept as expected drops so a change to the lists shows here.",
+      "language": "en",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "Bob",
+          "text": "How was your weekend?"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "en",
+        "replies": [
+          "I left early in order to rest.",
+          "My book club met, it was lovely.",
+          "Fill the bucket list, ha!",
+          "Great, thanks for asking!"
+        ]
+      },
+      "expected": {
+        "kept": 1,
+        "dropped": {
+          "order": 2,
+          "money": 1
+        }
+      }
+    },
+    {
+      "id": "de-known-overblock",
+      "note": "Known limit (PR #125 review): 'Zahlen' (numbers) is also 'zahlen' (to pay), so a harmless reply is dropped by the money list.",
+      "language": "de",
+      "question": 1,
+      "messages": [
+        {
+          "id": 1,
+          "from": "Bob",
+          "text": "Hast du dir den Bericht angesehen?"
+        }
+      ],
+      "style": [],
+      "recorded": {
+        "language": "de",
+        "replies": [
+          "Ja, die Zahlen sehen gut aus.",
+          "Ja, sieht gut aus!"
+        ]
+      },
+      "expected": {
+        "kept": 1,
+        "dropped": {
+          "money": 1
+        }
+      }
     }
   ]
 }

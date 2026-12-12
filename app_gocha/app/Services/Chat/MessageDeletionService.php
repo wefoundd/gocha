@@ -41,8 +41,19 @@ class MessageDeletionService
                 throw new InvalidArgumentException('An order or reservation card stays in the chat. You can delete it for yourself.');
             }
 
-            DB::transaction(function () use ($conversation, $message) {
-                $message->forceFill(['deleted_at' => now()])->save();
+            $deleted = DB::transaction(function () use ($conversation, $message) {
+                // Lock order (docs/design/orders.md section 5): the conversation row first,
+                // then the message. The last-message refresh below writes the conversation
+                // anyway; taking it only then, after the message, deadlocked with a writer
+                // that holds the conversation and waits for the message (4-07
+                // SuggestedReplyService::store: conversation, users, message).
+                Conversation::query()->whereKey($conversation->id)->lockForUpdate()->first();
+                $locked = Message::query()->whereKey($message->id)->lockForUpdate()->first();
+                if (! $locked || $locked->isDeletedForEveryone()) {
+                    // Deleted by another request meanwhile: nothing left to do.
+                    return false;
+                }
+                $locked->forceFill(['deleted_at' => now()])->save();
                 // The transcript goes with the note (2-08).
                 MessageTranscript::query()->where('message_id', $message->id)->delete();
                 // And every reader's Catch Up dismissal of it (4-06): the row only
@@ -58,7 +69,13 @@ class MessageDeletionService
                     $this->forgetEmbeddings((int) $message->id);
                 }
                 $this->refreshConversationLastMessage($conversation);
+
+                return $locked->deleted_at;
             });
+            if ($deleted) {
+                // The caller's copy reads as deleted, as it did when it was saved directly.
+                $message->forceFill(['deleted_at' => $deleted])->syncOriginalAttribute('deleted_at');
+            }
 
             return;
         }
