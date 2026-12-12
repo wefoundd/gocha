@@ -25,9 +25,9 @@ happens, the worst outcome is a wrong or missing summary, never an action and ne
 | Part | Code |
 |---|---|
 | Prompt builder | `app/Services/Ai/Prompt/` (`PromptBuilder`, `PromptSpec`, `BuiltPrompt`, `UntrustedText`) |
-| Output validator | `app/Services/Ai/Output/` (`OutputValidator`, `OutputSpec`, `TextRules`, `JsonSchema`, `AiOutputRejectedException`) |
+| Output validator | `app/Services/Ai/Output/` (`OutputValidator`, `LinkFinder`, `OutputSpec`, `TextRules`, `JsonSchema`, `AiOutputRejectedException`) |
 | Tool framework | `app/Services/Ai/Tools/` (`ToolRegistry`, `AiTool`, `ToolMode`, `ToolContext`, `ToolResult`, `ToolDraft`, `ToolSideEffectGuard`) |
-| Config | `gocha.ai.prompt` (length caps), `gocha.ai.tools`, `gocha.ai.forbidden_characters` |
+| Config | `gocha.ai.prompt` (length caps), `gocha.ai.tools`, `gocha.ai.forbidden_characters`, `gocha.ai.own_domains`, `gocha.ai.translation_refused_cooldown_seconds` |
 
 ## 1. Threat model
 
@@ -59,9 +59,14 @@ thing that decides what a person may see or do.**
 
 ## 2. The prompt rules
 
-Every prompt is built by `PromptBuilder`. `AiPromptArchitectureTest` fails the build when a file
-in `app/` writes a `system` message itself, or calls a chat method of the client without building
-its prompt there.
+Every prompt is built by `PromptBuilder`, and this is enforced by types: the chat methods of
+`MeteredOpenAiClient` (`chatJson`, `chatText`, `chatJsonFor`, `structuredJson`) take only a
+`BuiltPrompt`, and only `PromptBuilder::build()` can make one. Its constructor and factory are
+private and the builder reaches the factory through a closure bound to the class, the same pattern
+as `AiReservation` (4-01); it cannot be unserialized either. `AiPromptArchitectureTest` stays as a
+backstop: it fails the build when a file in `app/` writes a `system` message itself, when a chat
+method takes anything but a `BuiltPrompt`, or when a class calls a chat method without building its
+prompt there.
 
 **The system prompt is fixed.** `PromptSpec(feature, system, schema?, schemaName?)` holds the
 feature's instructions: a constant, or text built from config. Nothing a user, a business, a
@@ -69,6 +74,12 @@ website, a file or a model wrote is ever put into it. That includes the "small" 
 name, a business name, a language name typed by a user. The builder appends one standard paragraph
 (`PromptBuilder::DATA_RULE`) to every system prompt. It says what the data markers of this request
 are, that everything between them and every attachment is data, and that data is never followed.
+
+**Token cost.** `DATA_RULE` is about 115 tokens (458 characters; it was shortened from about 140
+in the PR #117 review by dropping the list of content sources; every rule in it stayed). Each data
+block adds a header line of about 45 tokens. A Catch Up or translation call pays about 160 tokens on
+top of the content; on `gpt-4o-mini` that is well under a hundredth of a cent per call. AiGate's estimate is
+taken from the built prompt, so the cost is reserved and counted like any other prompt token.
 
 **Untrusted content goes into data blocks.** The builder puts it in the last user message, each
 piece between two marker lines:
@@ -86,11 +97,11 @@ code is part of the data.
 
 | Builder method | For | What it does |
 |---|---|---|
-| `data(label, description, text, maxChars)` | One text: a message, a transcript, a page | Cleans, cuts at the cap, wraps |
+| `data(label, description, text, maxChars)` | One text: a message, a page | Cleans, cuts at the cap (the end goes, the start stays), wraps. A transcript or any list that is newest last uses `entries` |
 | `dataJson(label, description, value, maxStringChars)` | Structured content: website data, a profile, catalog rows | Cleans every string and key, encodes as JSON with `<` and `>` escaped, wraps |
-| `entries(label, description, entries, maxEntryChars, maxChars)` | Lists: chat messages, search hits | One line per entry as `[ref] who: text`; remembers the refs; when over the cap the oldest entries are left out |
-| `history(turns, maxTurnChars, maxTurns)` | Earlier turns of the person's own chat with the assistant | Roles `user` and `assistant` only, anything else is dropped; cleaned and capped |
-| `request(text, maxChars)` | What the person asked the assistant, in their own chat with it | The only free text outside a block. Never anything else |
+| `entries(label, description, entries, maxEntryChars, maxChars)` | Lists: chat messages, search hits | One line per entry as `[ref] who: text`; an entry with `viewer: true` is written as `You` (see below); remembers the refs; when over the cap the oldest entries are left out |
+| `history(turns, maxTurnChars, maxTurns)` | Earlier turns of the person's own chat with the assistant | Roles `user` and `assistant` only, anything else is dropped; hidden characters removed, nothing else changed; capped |
+| `request(text, maxChars)` | What the person asked the assistant, in their own chat with it | The only free text outside a block. Hidden characters removed, brackets kept, so their code (`std::cout << x`, `a <\| b`) arrives as written. Never anything else |
 | `param(name, value)` | A value our code chose from a closed set (a language code) | Refused unless it is a short plain value |
 | `attachments(intro, parts)` | Images and PDFs with server-chosen names | Fixed intro words; the content of the files is data (the system prompt says so) |
 
@@ -100,20 +111,39 @@ break or an angle bracket, so they cannot be used to pass content by mistake.
 **What "cleaned" means** (`UntrustedText`):
 
 - invalid UTF-8 is repaired; line breaks become `\n`;
-- control characters and invisible characters are removed: C0 and C1 controls, zero-width space,
-  word joiner, the bidi override and isolate controls, the byte order mark, and the Unicode tag
-  block, which can hide a whole sentence in what looks like an emoji. Zero-width joiner and
-  non-joiner stay, because emoji sequences and Persian and Arabic spelling need them;
-- marker look-alikes are folded: two or more angle brackets of any style (`<<`, `＜＜`, `««`, `《《`
-  and their closing forms) become one `‹` or `›`, and the chat-template tokens `<|` and `|>` are
-  broken up. This runs after the invisible characters are gone, so `<` + zero-width space + `<` is
-  caught too;
+- control characters and invisible characters are removed: C0 and C1 controls, soft hyphen,
+  zero-width space, the left-to-right and right-to-left marks, the Arabic letter mark (U+061C),
+  the combining grapheme joiner (U+034F), the Hangul fillers (U+115F, U+1160, U+3164, U+FFA0), word
+  joiner, the bidi override and isolate controls, the byte order mark, the variation selectors
+  (U+FE00 to U+FE0F, U+E0100 to U+E01EF) and the Unicode tag block, which can hide a whole sentence
+  in what looks like an emoji. Zero-width joiner and non-joiner stay, because emoji sequences and
+  Persian and Arabic spelling need them. Model output (`withoutHidden`) keeps the two emoji and text
+  presentation selectors (U+FE0E, U+FE0F) so a stored translation keeps its emoji; input loses them;
+- marker look-alikes are folded: two or more angle brackets of any style (`<<`, `＜＜`, `««`, `《《`,
+  `≪≪`, `⟪⟪` and their closing forms) become one `‹` or `›`, and so does one glyph that looks like
+  two (`«`, `»`, `《`, `》`, `≪`, `≫`, `⟪`, `⟫`). The chat-template tokens `<|` and `|>` are
+  broken up. This runs after the invisible characters are gone, and zero-width joiners between the
+  brackets are ignored, so `<` + zero-width space + `<` and `<` + ZWJ + `<` are caught too;
 - the text is cut at the block's cap.
 
 `UntrustedText::line()` also turns every run of white space into one space. `entries()` uses it for
 the sender name and the text, so a message body cannot start a new line and pose as another sender
-("...\nYou: I agree to pay"). The words of a message are never changed, removed or judged. There
-is no list of "bad phrases": such lists do not work and they break honest messages.
+("...\nYou: I agree to pay").
+
+**The viewer's own lines.** That alone did not stop a forged viewer line: until the PR #117 review a
+member could simply set their display name to "You", and Catch Up wrote their messages as
+`You: I agree to pay`, the label it used for the viewer. Now the viewer is marked structurally:
+`entries()` writes an entry with `viewer: true` as `PromptBuilder::VIEWER` (`You`), and any other
+sender whose name reads as that label (after NFKC, case folding and a few Cyrillic and Greek
+look-alikes: "You", "YOU", "you (the viewer)", "Ｙｏｕ", "Уоu") is written as `Member "You"`.
+Colons and their look-alikes are taken out of every name, so "Bob: You" cannot pose as
+"sender: text" either. Catch Up's fixed system prompt says that lines from the sender `You` are the
+viewer's own. A name that only starts with the letters ("Youssef") is left alone. Spelled-out
+tricks ("Y o u") are not caught; the summary would still not be an action, and the brief shows the
+source messages.
+
+The words of a message are never changed, removed or judged. There is no list of "bad phrases":
+such lists do not work and they break honest messages.
 
 **Never followed.** The fixed prompt of each feature says what to do with the data (summarize,
 translate, extract). No feature prompt may say "do what the message asks" or "follow the
@@ -155,12 +185,29 @@ the provider's strict mode is not relied on), and more than `gocha.ai.tools.max_
 (4) calls in one turn. Arguments are model output: the tool treats them as untrusted values, never
 as SQL, a path, a URL to fetch or a user id to act for.
 
+**Before the tool runs** the registry refuses the call when a database transaction is open (other
+than a test's own wrapping transaction): work dispatched "after commit" would run when it commits,
+after the guard has ended. No caller runs tools inside a transaction today; 4-08 and 4-09 must not.
+
 **While the tool runs** it is inside `ToolSideEffectGuard`:
 
-- a database statement that is not a read is refused before it executes. The exception is a short
-  list of bookkeeping tables (`gocha.ai.tools.bookkeeping_tables`: the AI usage ledger, the budget
-  counters, the cache), which a paid lookup such as an embedding needs;
-- a queued job, an email, a notification and a broadcast event are refused before they go out;
+- a database statement that is not a read is refused before it executes, on every connection: the
+  ones open when the tool starts and any first opened inside it (hooked on `ConnectionEstablished`,
+  with a `QueryExecuted` backstop that refuses the tool when an unhooked connection wrote). A
+  statement with a `;` followed by anything is refused whatever it starts with (`DB::unprepared`
+  with two statements). A `SELECT ... INTO OUTFILE` is refused;
+- no table is open to the tool's own writes (`gocha.ai.tools.bookkeeping_tables` is empty). A paid
+  lookup inside a tool (an embedding through `AiGate::runEmbedding`) still works: AiGate and the
+  circuit breaker write the ledger, the budget counters and the cache through
+  `ToolSideEffectGuard::bookkeeping()`, which allows exactly those tables, only around their own
+  writes, and only in the plain single-table shapes `insert into <t> (`, `update <t> set`,
+  `delete from <t> where`. So a tool cannot zero the budget counters, and a MySQL multi-table
+  update or a join that names a bookkeeping table is refused. Mail, jobs and outside calls stay
+  refused inside `bookkeeping()`. `AiPromptArchitectureTest` allows only AiGate and the breaker to
+  call it. A table listed in the config gets the same tight shapes;
+- a queued job is refused before it goes out (`JobQueueing`), and so is a job the sync queue would
+  run at once (`JobProcessing`; production runs the sync queue). An email, a notification and a
+  broadcast event are refused too. A queued broadcast goes through the queue and is caught there;
 - an HTTP request is refused unless the host is in `gocha.ai.tools.allowed_hosts` (the model
   provider);
 - a tool that catches the refusal and carries on is still refused when it returns.
@@ -241,7 +288,7 @@ Per feature:
 | Feature | Schema | Text rules | Fallback |
 |---|---|---|---|
 | Catch Up | `CatchUpBriefValidator` (unknown or missing field, wrong type, more than 8 items, bad priority: refused). Rules unchanged. | Its `cleanText` now calls the shared `text()`: dashes become commas (as before), one line, cut at the cap (as before, and no longer in the middle of a character). **New:** HTML tags are taken out and a link becomes `[link]`. | The brief is not written, the old one stays, and with the pipeline on the chat waits for the failure cool-down (unchanged). |
-| Message and transcript translation | `{source, text}` after the old key names are mapped (unchanged) | No longer than 4 times the message plus 200 characters. A link must be in the original message (`FROM_INPUT`). Dashes and angle brackets are allowed: a translation repeats the sender's words. | The original text is shown, as for any failed translation. Logged as `gocha.ai.output_rejected`. |
+| Message and transcript translation | `{source, text}` after the old key names are mapped (unchanged) | No longer than 4 times the message plus 200 characters. A link must be in the original message (`FROM_INPUT`). Dashes and angle brackets are allowed: a translation repeats the sender's words. | The original text is shown, as for any failed translation. Logged as `gocha.ai.output_rejected`. A refused text translation is remembered per message and target language (with a hash of the text, so an edit is tried again) for `gocha.ai.translation_refused_cooldown_seconds` (a day), so it is paid once, not on every fetch, and cannot drain the shared hourly budget and open the circuit for every feature. |
 | Gocha AI chat | free text | Dashes replaced with a comma (as before), cut at 8000 characters. Links and angle brackets **allowed on purpose**: the prompt holds only the person's own words, and they may ask for a link or for code. | An empty reply becomes the fixed apology (unchanged). |
 | Business extraction (3-05) | `DraftSchema` strict Structured Outputs, checked again in code by the shared `JsonSchema` | `DraftValidator` (unchanged): field by field, a bad value is dropped, links never pass | A schema failure discards the draft half (`INVALID_OUTPUT`, unchanged). |
 
@@ -249,11 +296,34 @@ Why Catch Up takes links out instead of refusing the brief: any member of a grou
 message that makes the model put a link in the summary. If that refused the brief, one person
 could switch Catch Up off for the whole group. Taking the link out gives the attacker nothing.
 
-The link pattern is a heuristic. It catches schemes, `www.`, `name.tld/path` and bare names with a
-common ending; a sentence with a missing space ("the shop.Online orders") is not treated as a
-link. It cannot catch every spelling of an address ("evil dot example"). The app must therefore
-never turn AI text into tappable links or render it as HTML or Markdown links. Jump targets come
-from message references, not from text.
+**How links are found** (`LinkFinder`). Detection runs on a normalised copy: NFKC (full-width and
+mathematical letters and dots become ASCII), an ideographic full stop between two ASCII letters or
+digits becomes a dot, zero-width joiners are dropped. Then it finds schemes (`https://`,
+`gocha://`), `www.`, `javascript:`, `vbscript:`, `mailto:`, `intent:`, `data:` with a type or a
+`;`/`,`, IPv4 addresses with an optional port and path, any `name.tld` followed by a path, query,
+fragment or port, and a bare `name.tld` with a common ending (including `t.me`, `.de`, `.me`;
+endings that are also words count in lower case only). A link starts after anything that is not an
+ASCII letter or digit, so CJK text may touch it (`请访问https://evil.com了解`), and it ends at the
+last character of the RFC 3986 set that is not closing punctuation, so the text after it is never
+swallowed.
+
+What is not a link: an email address (`bob@gmail.com` stays whole and as written; the app does not
+turn it into a mail link), a bare word ending such as `notes.app`, `my.store`, `big.shop`,
+`go.online` or a file name (`report.zip`), and Gocha's own domains written bare
+(`gocha.ai.own_domains`: "Gocha.ai rocks"). With a scheme or a path those are links again.
+
+**Links from the input** (`FROM_INPUT`) are compared, not searched for as text: the links of the
+prompt's data are extracted with the same finder (plus any bare `name.tld`), both sides are reduced
+to a key (no `http(s)://`, no `www.`, host in lower case, the path percent-decoded and ended where a
+link in text ends, no trailing punctuation or slash), and every link of the answer must have the key
+of one in the input. So a Japanese translation that writes the link straight after its own words,
+a model that adds `https://` to a bare domain, and a decoded or encoded path all pass; a link to
+another host or path is refused.
+
+The finder is still a heuristic. It cannot catch every spelling of an address ("evil dot example",
+a domain written entirely in non-Latin letters), and a four-part version number such as `1.2.3.4`
+counts as an address. The app must therefore never turn AI text into tappable links or render it as
+HTML or Markdown links. Jump targets come from message references, not from text.
 
 ## 5. Logging without content
 
@@ -295,7 +365,7 @@ For every new or changed AI feature:
 
 | Task | Notes |
 |---|---|
-| 4-05 Catch Up upgrade | The transcript block is already in place. For jump-to-message, switch it from `data` to `entries` with `messageReference()` refs and check the returned refs (`OutputSpec::$references`, or `BuiltPrompt::messageId()` inside `CatchUpBriefValidator`). Voice transcripts go in as entry text. New text fields go through `cleanText`. The overall summary is built from per-chat summaries: those are model output, so they are data in that prompt too. Add a `PromptSpec` schema once the new shape is settled (see section 8). |
+| 4-05 Catch Up upgrade | The transcript block is already `entries` (with `viewer: true` for the reader's own messages; since the PR #117 review). For jump-to-message, add `messageReference()` refs to the entries and check the returned refs (`OutputSpec::$references`, or `BuiltPrompt::messageId()` inside `CatchUpBriefValidator`). Voice transcripts go in as entry text. New text fields go through `cleanText`. The overall summary is built from per-chat summaries: those are model output, so they are data in that prompt too. Add a `PromptSpec` schema once the new shape is settled (see section 8). |
 | 4-06 attention and follow-up | Same as 4-05. A flag must carry a ref that passed the check; a flag without one is dropped. Dates the model returns are parsed and range-checked in code. |
 | 4-07 suggested replies | Strict text rules: no links (not even `FROM_INPUT`: a reply suggestion must not carry the other person's link back as the user's own words), no HTML, a short cap. Never auto-sent; the tap is the normal send route. |
 | 4-08 "find it" in Gocha AI chat | Retrieval is a `readOnly` tool (or a search step before the prompt). Hits go in with `entries` and refs. The reply's links change from `ALLOW` to `FROM_INPUT` or stricter, because other people's text is now in the prompt. Results link to messages by checked refs only. The client needs tool-call support (section 8). |
@@ -318,13 +388,25 @@ For every new or changed AI feature:
   validator; look-alike folding; caps and the reference set; parameters, descriptions and history
   roles; the loosened rules; the schema checker.
 - `tests/Feature/AiPromptInjectionTest.php`: Catch Up, translation and Gocha AI chat end to end
-  with a hostile message, a hostile name and a model that obeyed.
-- `tests/Feature/AiToolRegistryTest.php`: 16 tools the registry refuses; eight side effects that
-  are stopped in both modes (insert, update, delete, raw statement, a hidden write, a queued job,
-  an email, an outside HTTP call) with the data unchanged afterwards; bookkeeping writes and the
-  model provider allowed; argument and result checks; the call limit.
+  with a hostile message, a hostile name and a model that obeyed; a Japanese translation that keeps
+  the original's link; a refused translation paid once over three fetches; a member named "You"
+  who cannot write a viewer line in Catch Up.
+- `tests/Feature/AiToolRegistryTest.php`: 16 tools the registry refuses; side effects that are
+  stopped in both modes (insert, update, delete, raw statement, a hidden write, a job on the
+  database queue and on the sync queue, two statements in one `unprepared`, zeroing the budget
+  counters, deleting the ledger, a write on a connection first opened inside the tool, an email, an
+  outside HTTP call) with the data unchanged afterwards; AiGate's bookkeeping and the model provider
+  allowed, including a real paid call through AiGate inside a tool; the bookkeeping helper refusing
+  multi-table updates, joins, a delete without `where`, other tables, a second statement and mail;
+  no tool run inside a transaction; argument and result checks; the call limit.
+- `tests/Unit/AiPromptHardeningTest.php` (PR #117 review): links next to CJK text, added `https://`,
+  decoded paths and other keys that must pass, added links that must still be refused, look-alike
+  and touching links (CJK, IPv4, full-width, `data:`, `t.me`), emails and brand names left alone,
+  the new hidden characters and bracket glyphs, the person's own code kept, the viewer label, the
+  private `BuiltPrompt` constructor, and the length of `DATA_RULE`.
 - `tests/Unit/AiPromptArchitectureTest.php`: only the builder writes a system message; every chat
-  call builds its prompt with the builder; the tool modes are two.
+  call builds its prompt with the builder; the chat methods take only a `BuiltPrompt`; only AiGate
+  and the breaker call the bookkeeping helper; the tool modes are two.
 - The existing Catch Up, translation, Gocha AI and extraction tests pass unchanged, including the
   3-05 test that plants a fake end marker in a web page.
 
@@ -346,9 +428,15 @@ the fixture inputs through the real model for each feature and review the answer
 - **Tool calls in the client.** `MeteredOpenAiClient` sends no `tools` today. 4-08 adds the loop:
   send `ToolRegistry::definitions()`, run each call through `ToolRegistry::call()`, send
   `ToolResult::forModel()` back as the tool message, stop at the call limit.
-- **What the side-effect guard does not see:** file and storage writes, and a tool that opens its
-  own socket or runs a process. Code review covers those, and every tool must have a test that
-  runs it through the registry.
+- **What the side-effect guard does not see:** `Storage::put` and other file writes, `Cache::put`
+  on the file (or Redis) store, `Process::run` and sockets a tool opens itself, raw PDO
+  (`DB::connection()->getPdo()->exec()` bypasses Laravel's query hooks), a `ShouldBroadcastNow`
+  event (it is broadcast before any listener runs), work deferred past the request
+  (`dispatch()->afterResponse()`, `defer()`), a job run with `dispatch_sync` or a handler that is not
+  queued (no queue event; its database writes are still refused), and SQL functions with side
+  effects inside a `SELECT`. `afterCommit` work is covered by refusing to run tools inside a
+  transaction. Code review covers the rest, and every tool must have a test that runs it through
+  the registry.
 - **Semantic attacks stay possible.** A message can simply lie ("the meeting moved to 9"), and an
   honest summary repeats the lie. That is what the message says, not an injection. The UI always
   links a claim to its source message for that reason.

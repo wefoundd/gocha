@@ -43,6 +43,7 @@ use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Schema;
 use ReflectionProperty;
 use Tests\Support\InteractsWithAiPipeline;
+use Tests\Support\TestPrompt;
 use Tests\TestCase;
 
 /**
@@ -659,7 +660,7 @@ class AiRetrievalTest extends TestCase
             app(AiGate::class)->runEmbedding(
                 AiFeature::RETRIEVAL_INDEX,
                 $alice,
-                fn ($reservation) => $client->chatJsonFor($reservation, [['role' => 'user', 'content' => 'hi']], 'test'),
+                fn ($reservation) => $client->chatJsonFor($reservation, TestPrompt::make('hi'), 'test'),
                 null,
                 'test',
                 100,

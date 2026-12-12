@@ -17,6 +17,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Tests\Support\InteractsWithAiPipeline;
+use Tests\Support\TestPrompt;
 use Tests\TestCase;
 
 /**
@@ -266,12 +267,12 @@ class AiPipelineTest extends TestCase
         $this->fakeOpenAiBrief(10, 10);
         $user = User::factory()->aiEnabled()->create();
 
-        $prompt = [['role' => 'user', 'content' => 'x']];
+        $prompt = TestPrompt::make('x');
         $result = app(AiGate::class)->run(
             AiFeature::CATCH_UP,
             $user,
             fn ($reservation) => app(MeteredOpenAiClient::class)->chatJsonFor($reservation, $prompt, 'test'),
-            promptBytes: AiGate::promptBytes($prompt),
+            promptBytes: AiGate::promptBytes($prompt->messages),
         );
 
         $this->assertSame('gpt-test-standard', $result->model);

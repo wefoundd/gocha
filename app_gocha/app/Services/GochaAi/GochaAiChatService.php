@@ -48,13 +48,13 @@ class GochaAiChatService
         if ($name !== '') {
             $builder->dataJson('user_profile', 'the profile of the user you are talking to', ['displayName' => $name], 80);
         }
-        $messages = $builder->build()->messages;
+        $prompt = $builder->build();
 
         $correlationId = 'gocha-ai-'.Str::uuid()->toString();
 
         try {
             $reply = $this->openAi->chatText(
-                $messages,
+                $prompt,
                 $correlationId,
                 'gocha-ai-chat',
                 (int) config('gocha.gocha_ai.max_tokens', 600),

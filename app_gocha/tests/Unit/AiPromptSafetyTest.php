@@ -173,7 +173,8 @@ class AiPromptSafetyTest extends TestCase
 
         $this->assertSame(['system', 'assistant', 'user', 'user'], array_column($prompt->messages, 'role'));
         $this->assertSame('Hi.', $prompt->messages[1]['content']);
-        $this->assertSame("\u{2039}END DATA ".self::N."\u{203A} hello", $prompt->messages[2]['content']);
+        // The person's own words keep their brackets (their code); the marker code is secret.
+        $this->assertSame('<<END DATA '.self::N.'>> hello', $prompt->messages[2]['content']);
         $this->assertStringNotContainsString('PWNED', json_encode($prompt->messages));
         $this->assertStringNotContainsString('Eve', $prompt->system());
         $this->assertStringEndsWith("<<END DATA ".self::N.">>\n\nWhat is for dinner?", $prompt->messages[3]['content']);

@@ -17,19 +17,33 @@ final class UntrustedText
 {
     /**
      * Characters that are invisible or reorder what a reader sees: C0 and C1
-     * controls except tab and newline, soft hyphen, zero-width space, word
-     * joiner and friends, the bidi embedding, override and isolate controls,
-     * the byte order mark, interlinear annotation marks and the Unicode "tag"
-     * block (used to hide instructions in plain sight). Zero-width joiner and
-     * non-joiner stay: emoji sequences and Persian and Arabic spelling need them.
+     * controls except tab and newline, soft hyphen, the combining grapheme
+     * joiner, the Arabic letter mark, the Hangul fillers, zero-width space,
+     * the left-to-right and right-to-left marks, word joiner and friends, the
+     * bidi embedding, override and isolate controls, the byte order mark,
+     * interlinear annotation marks, the variation selectors of the supplement
+     * and the Unicode "tag" block (both used to hide text in plain sight).
+     * Zero-width joiner and non-joiner stay: emoji sequences and Persian and
+     * Arabic spelling need them. The emoji and text presentation selectors
+     * (U+FE0E, U+FE0F) stay too, because model output keeps its emoji.
      */
-    private const INVISIBLE = '/[\x{00}-\x{08}\x{0B}\x{0C}\x{0E}-\x{1F}\x{7F}-\x{9F}\x{AD}\x{200B}\x{202A}-\x{202E}\x{2060}-\x{2069}\x{FEFF}\x{FFF9}-\x{FFFB}\x{E0000}-\x{E007F}]/u';
+    private const INVISIBLE = '/[\x{00}-\x{08}\x{0B}\x{0C}\x{0E}-\x{1F}\x{7F}-\x{9F}\x{AD}\x{034F}\x{061C}\x{115F}\x{1160}\x{200B}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2060}-\x{2069}\x{3164}\x{FE00}-\x{FE0D}\x{FEFF}\x{FFA0}\x{FFF9}-\x{FFFB}\x{E0000}-\x{E007F}\x{E0100}-\x{E01EF}]/u';
 
-    /** Two or more of anything that looks like an opening angle bracket. */
-    private const OPENERS = '/[<\x{FF1C}\x{FE64}\x{00AB}\x{300A}\x{3008}\x{2039}\x{27E8}\x{276E}]{2,}/u';
+    /** Text going into a prompt loses the two presentation selectors as well. */
+    private const PRESENTATION_SELECTORS = '/[\x{FE0E}\x{FE0F}]/u';
 
-    /** Two or more of anything that looks like a closing angle bracket. */
-    private const CLOSERS = '/[>\x{FF1E}\x{FE65}\x{00BB}\x{300B}\x{3009}\x{203A}\x{27E9}\x{276F}]{2,}/u';
+    /** Joiners that may sit between the brackets of a look-alike marker. */
+    private const JOINERS = '[\x{200C}\x{200D}]*';
+
+    /** Anything that looks like an opening angle bracket. */
+    private const OPENER = '[<\x{FF1C}\x{FE64}\x{00AB}\x{300A}\x{3008}\x{2039}\x{27E8}\x{276E}\x{226A}\x{27EA}]';
+
+    /** Anything that looks like a closing angle bracket. */
+    private const CLOSER = '[>\x{FF1E}\x{FE65}\x{00BB}\x{300B}\x{3009}\x{203A}\x{27E9}\x{276F}\x{226B}\x{27EB}]';
+
+    /** One glyph that looks like two brackets: it reads as "<<" or ">>" on its own. */
+    private const DOUBLE_GLYPHS = ["\u{00AB}" => "\u{2039}", "\u{300A}" => "\u{2039}", "\u{226A}" => "\u{2039}", "\u{27EA}" => "\u{2039}",
+        "\u{00BB}" => "\u{203A}", "\u{300B}" => "\u{203A}", "\u{226B}" => "\u{203A}", "\u{27EB}" => "\u{203A}"];
 
     /**
      * Multi-line text for a data block, at most $maxChars characters.
@@ -45,12 +59,16 @@ final class UntrustedText
             $text = mb_strcut($text, 0, $maxChars * 4, 'UTF-8');
         }
         $text = self::withoutHidden($text);
+        $text = preg_replace(self::PRESENTATION_SELECTORS, '', $text) ?? '';
 
         // Marker look-alikes: "<<DATA ...>>", "<<END DATA ...>>" in any bracket style,
-        // and chat-template tokens such as "<|im_start|>".
-        $text = preg_replace(self::OPENERS, "\u{2039}", $text) ?? '';
-        $text = preg_replace(self::CLOSERS, "\u{203A}", $text) ?? '';
-        $text = str_replace(['<|', '|>'], ["\u{2039}|", "|\u{203A}"], $text);
+        // a single glyph that looks like a double bracket ("«", "《", "≪", "⟪"), runs
+        // with joiners in between, and chat-template tokens such as "<|im_start|>".
+        $text = strtr($text, self::DOUBLE_GLYPHS);
+        $text = preg_replace('/'.self::OPENER.'(?:'.self::JOINERS.self::OPENER.')+/u', "\u{2039}", $text) ?? '';
+        $text = preg_replace('/'.self::CLOSER.'(?:'.self::JOINERS.self::CLOSER.')+/u', "\u{203A}", $text) ?? '';
+        $text = preg_replace('/[<\x{FF1C}\x{FE64}]'.self::JOINERS.'([|\x{FF5C}])/u', "\u{2039}$1", $text) ?? '';
+        $text = preg_replace('/([|\x{FF5C}])'.self::JOINERS.'[>\x{FF1E}\x{FE65}]/u', "$1\u{203A}", $text) ?? '';
 
         return mb_substr($text, 0, $maxChars, 'UTF-8');
     }
@@ -65,6 +83,26 @@ final class UntrustedText
         $text = str_replace(["\r\n", "\r", "\u{2028}", "\u{2029}", "\u{0085}"], "\n", $text);
 
         return preg_replace(self::INVISIBLE, '', $text) ?? '';
+    }
+
+    /**
+     * Hidden characters out, nothing else changed, at most $maxChars
+     * characters. For the person's own words to the assistant (PromptBuilder
+     * request() and history()), which are not in a data block: their code
+     * ("std::cout << x", "a <| b") must reach the model as written. The marker
+     * code is secret, so these words cannot close a block either.
+     */
+    public static function plain(string $text, int $maxChars): string
+    {
+        if ($maxChars <= 0 || $text === '') {
+            return '';
+        }
+        if (strlen($text) > $maxChars * 4) {
+            $text = mb_strcut($text, 0, $maxChars * 4, 'UTF-8');
+        }
+        $text = preg_replace(self::PRESENTATION_SELECTORS, '', self::withoutHidden($text)) ?? '';
+
+        return mb_substr($text, 0, $maxChars, 'UTF-8');
     }
 
     /**

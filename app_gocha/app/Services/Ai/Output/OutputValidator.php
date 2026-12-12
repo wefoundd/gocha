@@ -19,16 +19,6 @@ use App\Services\Ai\Prompt\UntrustedText;
  */
 final class OutputValidator
 {
-    /** Schemes and "www." links. */
-    private const URL_WITH_SCHEME = '~(?:\b[a-z][a-z0-9+.-]{1,15}://|\bwww\.)[^\s<>"\'\]\)]+|\b(?:javascript|vbscript|mailto|intent)\s*:\S+|\bdata:[a-z]+/\S+~iu';
-
-    /**
-     * Bare domains: "name.tld/path", or "name.tld" with a common ending. The
-     * endings that are also words count in lower case only, so a sentence
-     * with a missing space ("the shop.Online orders") is not a link.
-     */
-    private const URL_BARE = '~\b(?:[A-Za-z0-9-]+\.)+(?:[A-Za-z]{2,24}/[^\s<>"\'\]\)]*|(?:(?i:com|net|org|io|ai|co|ly|xyz|biz|gg|tv|ru|cn|uk)|app|info|dev|link|site|online|shop|store|page|click|top)\b(?![.-]?[A-Za-z0-9]))~u';
-
     private const HTML_TAG = '~</?[a-zA-Z!?][^<>]*>|<!--|&#x?[0-9a-f]{1,7};~i';
 
     /**
@@ -65,6 +55,7 @@ final class OutputValidator
 
     /**
      * @param  string  $input  the prompt's data (BuiltPrompt::$dataText), for FROM_INPUT links
+     *                          (the links in it are extracted with the same LinkFinder and compared)
      *
      * @throws AiOutputRejectedException
      */
@@ -118,34 +109,56 @@ final class OutputValidator
     }
 
     /**
-     * Whether text holds something a client could turn into a link.
+     * Whether text holds something a client could turn into a link (LinkFinder).
      */
     public static function containsUrl(string $value): bool
     {
-        return preg_match(self::URL_WITH_SCHEME, $value) === 1 || preg_match(self::URL_BARE, $value) === 1;
+        return LinkFinder::has(LinkFinder::normalise($value));
     }
 
     private function applyUrlRule(string $value, TextRules $rules, string $input, string $path): string
     {
-        $input = mb_strtolower($input, 'UTF-8');
-        $handle = function (array $match) use ($rules, $input, $path): string {
-            $url = $match[0];
-            if ($rules->urls === TextRules::FROM_INPUT) {
-                $bare = mb_strtolower(rtrim($url, ".,;:!?)]}'\"\u{3002}"), 'UTF-8');
-                if ($bare !== '' && str_contains($input, $bare)) {
-                    return $url;
+        $normalised = LinkFinder::normalise($value);
+
+        if ($rules->urls === TextRules::FROM_INPUT) {
+            // Links are compared, not searched for as text: each link of the answer must
+            // be one the prompt's data had, after both are normalised (LinkFinder::key).
+            $links = LinkFinder::find($normalised);
+            if ($links === []) {
+                return $value;
+            }
+            $allowed = [];
+            foreach (LinkFinder::find(LinkFinder::normalise($input), true) as $link) {
+                $allowed[LinkFinder::key($link)] = true;
+            }
+            foreach ($links as $link) {
+                $key = LinkFinder::key($link);
+                if ($key === '' || ! isset($allowed[$key])) {
+                    throw new AiOutputRejectedException(AiOutputRejectedException::URL, $path);
                 }
             }
-            if ($rules->urls === TextRules::NEUTRALISE) {
-                return '[link]';
+
+            return $value;
+        }
+
+        if ($rules->urls === TextRules::NEUTRALISE) {
+            $link = fn (): string => '[link]';
+            if ($normalised === $value) {
+                return LinkFinder::replace($value, $link);
             }
+            // Look-alike letters (full-width, ligatures): the link is only visible in the
+            // normalised text, so that is the text that is kept.
+            $replaced = LinkFinder::replace($value, $link);
+            $again = LinkFinder::normalise($replaced);
 
+            return LinkFinder::has($again) ? LinkFinder::replace($again, $link) : $replaced;
+        }
+
+        if (LinkFinder::has($normalised)) {
             throw new AiOutputRejectedException(AiOutputRejectedException::URL, $path);
-        };
+        }
 
-        $value = preg_replace_callback(self::URL_WITH_SCHEME, $handle, $value) ?? '';
-
-        return preg_replace_callback(self::URL_BARE, $handle, $value) ?? '';
+        return $value;
     }
 
     private function walk(mixed $value, string $path, OutputSpec $spec, ?BuiltPrompt $prompt): mixed

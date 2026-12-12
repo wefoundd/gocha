@@ -14,6 +14,7 @@ use App\Services\Ai\Prompt\PromptBuilder;
 use App\Services\Ai\Prompt\PromptSpec;
 use App\Support\AppLanguage;
 use App\Support\MessageType;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -111,6 +112,13 @@ class MessageTranslationService
             return $original;
         }
 
+        // 4-04: the output check refused this translation a moment ago. Asking again on
+        // every view would pay again each time and drain the shared hourly budget.
+        $refusedKey = $this->refusedKey($message, $target);
+        if (Cache::get($refusedKey) === sha1($body)) {
+            return $original;
+        }
+
         if ($budget !== null && ! $budget->consume()) {
             return $original;
         }
@@ -125,6 +133,11 @@ class MessageTranslationService
             ]);
 
             return $original;
+        }
+
+        if ($remote['refused']) {
+            // Remembered with the text it was for: an edited message is tried again.
+            Cache::put($refusedKey, sha1($body), max(60, (int) config('gocha.ai.translation_refused_cooldown_seconds', 86400)));
         }
 
         $source = AppLanguage::normalize($remote['source']) ?? $heuristic;
@@ -325,8 +338,13 @@ class MessageTranslationService
         return true;
     }
 
+    private function refusedKey(Message $message, string $target): string
+    {
+        return 'ai:translate:refused:'.$message->id.':'.$target;
+    }
+
     /**
-     * @return array{source: string|null, text: string}
+     * @return array{source: string|null, text: string, refused: bool}
      */
     private function translateRemote(string $body, string $target, string $correlationId, ?string $budget = null): array
     {
@@ -339,7 +357,7 @@ class MessageTranslationService
             ->data('message', 'the chat message to translate', $body, (int) config('gocha.ai.prompt.translation_chars', 20000))
             ->build();
 
-        $decoded = $this->openai->chatJson($prompt->messages, 'msg-'.$correlationId, 'message-translate', $maxTokens, $budget);
+        $decoded = $this->openai->chatJson($prompt, 'msg-'.$correlationId, 'message-translate', $maxTokens, $budget);
 
         $text = $decoded['text'] ?? $decoded['translation'] ?? $body;
         $source = $decoded['source'] ?? $decoded['language'] ?? null;
@@ -370,9 +388,9 @@ class MessageTranslationService
                 'path' => $e->path,
             ] + $prompt->logContext());
 
-            return ['source' => null, 'text' => $body];
+            return ['source' => null, 'text' => $body, 'refused' => true];
         }
 
-        return ['source' => $checked['source'], 'text' => $checked['text'] !== '' ? $checked['text'] : $body];
+        return ['source' => $checked['source'], 'text' => $checked['text'] !== '' ? $checked['text'] : $body, 'refused' => false];
     }
 }

@@ -155,6 +155,12 @@ final class ToolRegistry
             throw new ToolRejectedException(ToolRejectedException::INVALID_ARGUMENTS, $name);
         }
 
+        // Inside an open transaction, work queued "after commit" (events, jobs, mail) would
+        // run when it commits, after the guard has ended. Tools run outside transactions.
+        if (ToolSideEffectGuard::insideTransaction()) {
+            throw new ToolRejectedException(ToolRejectedException::SIDE_EFFECT, $name, 'a tool does not run inside a transaction');
+        }
+
         $result = ToolSideEffectGuard::run(fn () => $tool->run($arguments, $context));
 
         if (! $result instanceof ToolResult) {

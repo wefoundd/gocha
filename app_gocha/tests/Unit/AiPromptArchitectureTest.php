@@ -45,6 +45,33 @@ class AiPromptArchitectureTest extends TestCase
         $this->assertSame([], $offenders, 'A class that calls the model builds its prompt with PromptBuilder.');
     }
 
+    public function test_the_chat_methods_of_the_client_take_only_a_built_prompt(): void
+    {
+        // The type rule behind the text check above: a BuiltPrompt only comes from PromptBuilder.
+        $client = new \ReflectionClass(\App\Services\Ai\MeteredOpenAiClient::class);
+        foreach (['chatJson' => 0, 'chatText' => 0, 'chatJsonFor' => 1, 'structuredJson' => 0] as $method => $position) {
+            $type = $client->getMethod($method)->getParameters()[$position]->getType();
+            $this->assertSame(\App\Services\Ai\Prompt\BuiltPrompt::class, (string) $type, $method);
+        }
+        foreach ($client->getMethods(\ReflectionMethod::IS_PUBLIC) as $method) {
+            foreach ($method->getParameters() as $parameter) {
+                $this->assertNotSame('messages', $parameter->getName(), $method->getName().' takes raw messages.');
+            }
+        }
+    }
+
+    public function test_only_aigate_and_the_breaker_pause_the_tool_guard_for_bookkeeping(): void
+    {
+        $callers = [];
+        foreach ($this->appFiles() as $path => $source) {
+            if (str_contains($source, 'ToolSideEffectGuard::bookkeeping(')) {
+                $callers[] = $path;
+            }
+        }
+
+        $this->assertSame(['Services/Ai/AiCircuitBreaker.php', 'Services/Ai/Pipeline/AiGate.php'], $callers);
+    }
+
     public function test_the_tool_framework_holds_no_action(): void
     {
         // The modes are a closed list of two. A third one is a design change, not an edit.

@@ -481,13 +481,11 @@ class BusinessDraftService
         }
 
         $config = (array) config('gocha.business_extraction');
-        $messages = ExtractionPrompt::websiteMessages(
+        $prompt = ExtractionPrompt::websitePrompt(
             ExtractionPrompt::websiteData($read->result, (int) $config['max_input_chars'])
         );
         $output = $this->openAi->structuredJson(
-            $messages,
-            DraftSchema::schema(),
-            DraftSchema::NAME,
+            $prompt,
             (string) $config['text_model'],
             'business-draft-'.$draft->id,
             'business-extract-website',
@@ -521,9 +519,7 @@ class BusinessDraftService
 
         $config = (array) config('gocha.business_extraction');
         $output = $this->openAi->structuredJson(
-            ExtractionPrompt::uploadMessages($files, (string) $config['image_detail']),
-            DraftSchema::schema(),
-            DraftSchema::NAME,
+            ExtractionPrompt::uploadPrompt($files, (string) $config['image_detail']),
             (string) $config['vision_model'],
             'business-draft-'.$draft->id,
             'business-extract-uploads',
