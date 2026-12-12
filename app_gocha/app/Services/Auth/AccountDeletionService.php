@@ -47,9 +47,10 @@ class AccountDeletionService
 
     /**
      * How long one lock wait of the deletion may take, in seconds (MySQL and
-     * MariaDB; the server default is 50). The worst case is then about
-     * ATTEMPTS x this, 30 s, under nginx's 60 s default fastcgi_read_timeout
-     * (deploy/nginx has no override), so the app gets an answer and not a 504.
+     * MariaDB; the server default is 50). This caps each wait, not the
+     * request: one attempt can meet several waits, so it is not a hard bound,
+     * but a deletion normally answers well within nginx's 60 s default
+     * fastcgi_read_timeout (deploy/nginx has no override) instead of 3 x 50 s.
      */
     public const LOCK_WAIT_SECONDS = 10;
 

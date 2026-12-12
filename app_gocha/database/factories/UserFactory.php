@@ -25,7 +25,10 @@ class UserFactory extends Factory
     {
         return [
             'name' => fake()->name(),
-            'email' => fake()->unique()->safeEmail(),
+            // fake()->unique() only holds within one PHP process; the MariaDB
+            // concurrency tests create users from several worker processes in
+            // one database, so a random suffix keeps the address unique there too.
+            'email' => Str::before(fake()->unique()->safeEmail(), '@').'.'.Str::lower(Str::random(10)).'@example.com',
             'email_verified_at' => now(),
             'primary_login_channel' => 'email',
             'language' => 'en',
