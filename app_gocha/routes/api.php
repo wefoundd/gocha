@@ -25,6 +25,7 @@ use App\Http\Controllers\Api\ReservationController;
 use App\Http\Controllers\Api\CallController;
 use App\Http\Controllers\Api\CallWebhookController;
 use App\Http\Controllers\Api\CatchUpController;
+use App\Http\Controllers\Api\CatchUpDismissalController;
 use App\Http\Controllers\Api\AiRetrievalController;
 use App\Http\Controllers\Api\GochaAiController;
 use App\Http\Controllers\Api\CommunityGroupController;
@@ -259,6 +260,11 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/statuses/{statusItem}', [StatusController::class, 'update']);
     Route::delete('/statuses/{statusItem}', [StatusController::class, 'destroy']);
     Route::get('/catch-up', [CatchUpController::class, 'show']);
+    // 4-06: dismiss a Catch Up item and undo. 404 while GOCHA_ATTENTION_ENABLED is off.
+    Route::post('/catch-up/dismissals', [CatchUpDismissalController::class, 'store'])
+        ->middleware('throttle:catch-up-dismiss');
+    Route::delete('/catch-up/dismissals/{messageId}/{signal}', [CatchUpDismissalController::class, 'destroy'])
+        ->middleware('throttle:catch-up-dismiss');
     Route::post('/gocha-ai/chat', [GochaAiController::class, 'chat'])
         ->middleware('throttle:30,1');
     // Retrieval (4-03): internal for 4-08, 404 while GOCHA_AI_RETRIEVAL_ENABLED is off.

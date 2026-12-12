@@ -318,7 +318,7 @@ through `AiGate::run`; ask `$run->canCall()` before each call; safe to run twice
 | 4-02 consent | Done: `docs/design/ai-consent.md`. Versions per feature, re-ask, withdrawal purgers. |
 | 4-03 retrieval | Done, off (`GOCHA_AI_RETRIEVAL_ENABLED`): `docs/design/ai-retrieval.md`. Consumer `retrieval_index` (listed only while its flag is on; `dm` and `group`) embeds consented messages (`filterMessages(…, RETRIEVAL_INDEX)`, consent version 2) through `AiGate::runEmbedding` and `MeteredOpenAiClient::embeddingsFor`; purger `RetrievalEmbeddingPurger`. A search question is embedded as `assistant_chat`, from the request, through the same gate. |
 | 4-05 Catch Up upgrade | Done. Same consumer and generator; the brief now carries `items` (needs attention / follow up, each citing a message ref of its `BuiltPrompt`, checked by the shared 4-04 `OutputValidator`) and voice-note transcripts. A transcript that arrives re-arms the conversation (`ChatRealtime`, reason `transcript`) and makes the brief stale. The overall summary is `CatchUpOverviewGenerator`, feature `catch_up_overview`, run by the sweep after the briefs (section 12). |
-| 4-06 attention | Consumer `attention`, priority normal: runs in the same job after Catch Up, on the same batch. |
+| 4-06 attention | Done, off (`GOCHA_ATTENTION_ENABLED`): section 15. No consumer and no call of its own: the Catch Up brief call also names each item's signal. The `attention` feature row stays reserved (its budget is unused); its consent version (2) is what detection asks for. |
 | 4-07 suggested replies | Consumer `suggested_replies`, priority low: only for conversations 4-06 flagged; first to be dropped under load or near the budget. |
 
 Consumers run in the order of the config list. Put the cheap, high-priority ones first.
@@ -424,3 +424,123 @@ bounds the extra queries of a broadcast send at 3 whatever its size.
 - No pruning of `ai_usage_ledger` / `ai_budget_counters` (small rows; add a yearly prune with 4-11).
 - The provisioning script changes (`gocha-ai`, `gocha-staging-ai`) are not run on any server.
 - Thresholds (windows, depths, breaker numbers, budgets) are untested against real traffic.
+
+## 15. Attention and follow-up detection (4-06)
+
+Off by default: `GOCHA_ATTENTION_ENABLED=false`, and it only works with the pipeline flag on
+(`AttentionSignal::enabled()`). With either off, the prompt, the stored briefs, `GET /api/catch-up`
+and the routes are exactly as 4-05 left them. The same holds per reader for a reader below consent
+version 2 (`AttentionItemSource::activeFor`): exactly the 4-05 response (no `signal`, `dueOn` or
+`dismissKey`, no resolution rules, no dismissals) and both dismissal routes are a 404.
+
+**Three signals**, per reader: `question` (someone asked the reader something, unanswered),
+`promise` (the reader said they would do something, still open), `deadline` (a date the reader has
+to meet). They map onto the two kinds the tab has: question is `needs_attention`, promise and
+deadline are `follow_up`.
+
+**Where it runs, and what it costs.** In the per-chat brief call that already exists (one call per
+chat per reader, `CatchUpBriefGenerator`, feature `catch_up`), not in a call per message. With
+detection on, `CatchUpBriefPrompt` writes the day of every line next to its reference and "Today"
+above the data, and the answer's items are `{signal, reason, messageId, dueOn}` instead of `{kind, ...}`.
+Extra cost per brief: about 250 input tokens (the longer instructions and the days) and about 15
+output tokens per item, inside the `catch_up` estimate and its 600 output tokens. No new model
+call, no new budget. The brief's source hash does not know about detection, so turning the switch
+on or off rewrites nothing: a chat gets signals with its next brief.
+
+**The day stamp is ours.** The day sits in the structured part of the line with the `m<id>`
+reference, before the sender: `[m12] (Thu 2026-03-12) Bob: text` (`PromptBuilder::entries`, entry
+`day`, which only takes a plain "Thu 2026-03-12" written by our code). A date a member types stays
+inside the untrusted text, after the real stamp, so a sender cannot forge the day of their own
+message. With detection off the day is dropped and the lines are byte for byte the 4-05 ones.
+
+**Consent.** `attention` needs consent version 2 (`feature_versions`). The detection prompt asks the
+model to classify every line, so a reader's brief uses it only when the reader
+`canTrigger(attention)` **and every other sender whose content is in that prompt**
+`canProcessContentOf(attention)` (`CatchUpBriefGenerator::attentionContext`, PR #122 review).
+Otherwise that brief uses the plain 4-05 prompt (no days, no "Today", no signals in the shape) and
+gets no signals; one version-1 member in a group turns detection off for the briefs whose prompt
+shows their messages. On top of that a signal is only kept when the sender of its message `canProcessContentOf(attention)`
+(checked when validated, again under the row locks before the brief is stored, and again at read
+time), and only shown to a reader who `canShowOutputTo(attention)`. Where that fails the item
+stays what it would have been in 4-05: a plain item without a signal. Until the lawyer approves
+the version 2 wording nobody holds version 2, so the switch alone shows no signal to anyone.
+
+**Checked against our rows, not the model's word** (`CatchUpBriefValidator` with an
+`AttentionContext`): the message reference must be one the prompt showed (4-04, unchanged); a
+question must cite a message of someone else and a promise one of the reader's own, otherwise the
+item is dropped; `dueOn` must be a real date from the day before its message to 366 days after it,
+otherwise it is no date. Without the context (detection off) `signal` and `dueOn` are unknown
+fields and the answer is refused.
+
+**Resolution** (`AttentionResolution`, plain rules at read time, no call):
+
+- question, private chat: gone as soon as the reader has written a later message in that chat, and
+  it stays gone even if a later brief names it again. Only messages the reader wrote count: a call
+  log (`call`) and an order or reservation card are written by the server with the reader as
+  sender and answer nothing.
+- question, group: a later message of the reader hides it only until the brief has been written
+  again with that message in it (the message changes the prompt, so the pipeline or the next sweep
+  does that); after that the model's answer stands, because in a group the reader may have written
+  about something else.
+- deadline: gone after its date plus `deadline_grace_days` (1; dates are UTC, the reader's time
+  zone is unknown). A deadline without a date has no rule.
+- promise: no rule. It goes when a later brief no longer names it (the prompt says to leave out
+  what was done), or when the reader dismisses it. Replies are not stored on the server, so
+  "replied to that message" cannot be a rule.
+
+**Dismissals.** Table `catch_up_item_dismissals` (reader, conversation, message, `signal`; unique
+on reader + message + signal; ids only, no text). `signal` is the item's `dismissKey`: the signal,
+or the kind for an item without one. `AttentionItemSource` (the configured
+`gocha.catch_up.item_source`) drops a dismissed item whenever a brief names it again, also when
+the later brief names it without a signal or with one (`AttentionSignal::equivalentKeys`); another
+signal on the same message stays. `POST /api/catch-up/dismissals {messageId, signal}` and
+`DELETE /api/catch-up/dismissals/{messageId}/{signal}` (undo), 60 per minute per user. A reader
+can only dismiss an item that is in their own Catch Up now (from their briefs, unresolved, passing
+`CatchUpItemVisibility`); anything else, including another reader's item, a message that does not
+exist, the switch being off and a reader below consent version 2, is the same 404. The write asks
+consent again from the database with the reader's and the sender's user rows locked
+(`stillAllowsContentOf(..., lock: true)`, the 4-02 pattern), so a dismiss racing a withdrawal is
+either refused or written before the withdrawal's time and deleted by its purge. It is an
+`insertOrIgnore`: two at once (double tap, two devices) are one row and two successes. Undo
+deletes only the reader's own row.
+
+Rows are deleted (PR #122 review: a row exists because the model classified a message, so it goes
+with the message's sender as well as with its reader):
+- when a person withdraws AI consent (`CatchUpDismissalPurger`, up to the withdrawal time): their
+  own rows, and every reader's rows on messages they sent;
+- when an account is deleted: the same two sets, inside the deletion transaction;
+- when a message is deleted for everyone: every reader's rows on it, in the same transaction as
+  its transcript (the message row stays with `deleted_at`, so the foreign key does not cascade);
+- by foreign-key cascade when a message, chat or user row is really deleted (account deletion
+  deletes the person's messages). There is no endpoint that deletes a whole chat today.
+
+**Response** (`schemaVersion` stays 2; fields are only added, and only while detection is on for
+the reader, consent version 2 included): each
+item of `needsAttention` / `followUp` also has `signal` (`question|promise|deadline|null`), `dueOn`
+(`YYYY-MM-DD|null`) and `dismissKey` (`null` when the item has no message). Resolved and dismissed
+items are also left out of the shipped `attention` list, the per-chat counts and the overall
+summary's input.
+
+**Measuring it** (`php artisan gocha:ai-eval attention`, `AttentionEvaluator`). The labelled set is
+`app_gocha/resources/ai-eval/attention.json`: made-up conversations in English, Spanish, Arabic and
+Hebrew, each with the signals a person marked as open (`expected`). A case goes through the same
+prompt, validator and resolution rules as production; a finding counts when signal and message
+both match. The command prints true and false positives, misses, precision and recall per signal
+and per language. Default is offline: it replays the hand-written `recorded` answer of each case,
+sends nothing, and so checks the harness and the rules, not the model (two recorded answers are
+wrong on purpose so the numbers are not all 1.00). Only `--live` calls the provider (paid, the
+fixture text only); it has **not** been run. `AttentionEvaluator` is exempt from the consent
+architecture test because it only sends made-up text, so that is pinned at the callers too: only
+`AiEvalCommand` may reference it (`AiConsentArchitectureTest`), and the command refuses `--live`
+in production and for a `--fixture` whose real path is not under `resources/ai-eval/`. `--enforce` fails the command below
+`gocha.attention.eval.thresholds`, which are placeholders (precision 0.80, recall 0.70) until agreed
+with the client. Before release: grow the set (20 cases today), run `--live` with the owner's key,
+agree the thresholds, then turn the switch on.
+
+**Known limits:** the overall summary (4-05) can still mention an item the reader dismissed (or
+that a rule resolved) until one of its source briefs changes and it is written again; it is not
+rewritten on a dismissal (L9 of the PR #122 review, deferred).
+
+**Not built:** a deterministic rule for promises, the reader's time zone for deadlines, signals on
+briefs written before the switch was turned on (they come with the next brief), and suggested
+replies for flagged chats (4-07).

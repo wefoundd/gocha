@@ -5,6 +5,7 @@ namespace App\Services\Auth;
 use App\Models\BusinessDraftUpload;
 use App\Models\BusinessListing;
 use App\Models\CatchUpBrief;
+use App\Models\CatchUpItemDismissal;
 use App\Models\CatchUpOverview;
 use App\Models\CommunityGroup;
 use App\Models\CommunityGroupMembership;
@@ -18,6 +19,7 @@ use App\Models\Reservation;
 use App\Models\StatusItem;
 use App\Models\User;
 use App\Models\VerificationSubmission;
+use App\Services\Ai\Consent\Purgers\CatchUpDismissalPurger;
 use App\Services\Business\BusinessPhotoService;
 use App\Services\Business\CatalogService;
 use App\Services\Chat\ChatMediaStorage;
@@ -113,6 +115,12 @@ class AccountDeletionService
                     CatchUpOverview::query()->whereIn('user_id', $readers)->delete();
                 }
             }
+
+            // 4-06: the Catch Up items the user dismissed, and every reader's
+            // dismissals of items on the user's messages (also gone by cascade
+            // with the messages below; deleted here so it does not depend on it).
+            CatchUpItemDismissal::query()->where('user_id', $user->id)->delete();
+            CatchUpDismissalPurger::onMessagesOf((int) $user->id)->delete();
 
             // Orders and reservations stay as records of a sale (their user
             // link becomes NULL); what the customer typed does not. A paid
