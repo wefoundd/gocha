@@ -221,7 +221,7 @@ Server-rendered staff admin at `/admin` on the same Laravel app: plain Blade and
     - Capability header: an encrypted call refuses start, accept and token without `X-Gocha-Call-E2EE: 1` (`426 CALL_UPDATE_REQUIRED`), before any state change. An encrypted call without its key gives no token (`409 CALL_ENCRYPTION_UNAVAILABLE`).
     - Wording limit: the server holds the key during the call, so never claim "only the participants can read it".
   - **Built, not live:** off by default (`GOCHA_CALLS_ENABLED=false`), no LiveKit project, no ringing push. The 1:1 client (1B-05) ran web ↔ web against a local LiveKit server only.
-- **Deleting** (`MessageDeletionService`): `scope=me` hides the message for the viewer; `scope=everyone` is allowed for the sender only and also deletes the voice-note transcript.
+- **Deleting** (`MessageDeletionService`): `scope=me` hides the message for the viewer; `scope=everyone` is allowed for the sender only and also deletes the voice-note transcript. The body stays on the row, so every read path filters `deleted_at` and the viewer's `message_hides` (message list, global search).
 - **Typing:** a cache key with a 6-second TTL. The app polls it only while its socket is down; otherwise `typing` events carry it.
 - **Translation** (`Locale/MessageTranslationService`):
   - Runs inside `toMessagePayload` for each viewer, through OpenAI.
@@ -639,6 +639,7 @@ The web admin is server-side at `/admin` (3-16, section 2 "Web admin"); it is no
   - `/auth/switch` needs the target account's device token (1A-18) unless the `GOCHA_SWITCH_REQUIRES_DEVICE_TOKEN` kill switch is off. `GET /auth/clear-session` still exists for shipped builds; cross-site browser requests are ignored.
   - Rolling the API code back past 1A-17 stops the token slide and signs new-build users out 180 days later: use the kill switch instead (`docs/design/auth-tokens.md` section 3).
   - Media files are stored in plain form on disk; signed URLs control access only. Database and backup encryption (1A-19) are prepared, not applied.
+  - `GET /api/search` returned messages deleted for everyone (the body stays on the row) and ignored `message_hides` (found in 4-03). **Fixed:** `GlobalSearchController::searchMessages` skips `deleted_at` rows and the searcher's hides; tests in `GlobalSearchTest`. Checked with it: the message list already filters both, in-chat search and starred are client-side over that list, and there is no server pinned-message or media/links list. Still open: the chat list preview (`toConversationPayload`) ignores the viewer's own hides.
   - Deleting one business listing (`BusinessListingService::delete`) cascades its `verification_submissions` row but used to leave the document file on the private disk. **Fixed:** `delete` now removes those files (private disk and old public location) after the commit, like account deletion; test `BusinessListingDeleteFilesTest`.
 - **Operations:**
   - The Phase 1A migrations have not run on production MariaDB; rehearse on staging with a production copy. The same holds for the Phase 3 migrations (order and rollback notes: `docs/ops/release-3-18.md` section 2; rolling back orders or payments after real use deletes sale and ledger records). The production database engine and version, Rydit's Reverb port and the PHP upload limits are not verified.
