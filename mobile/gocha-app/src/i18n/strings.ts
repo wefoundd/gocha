@@ -12,6 +12,7 @@ import { paymentString, type PaymentStringKey } from './paymentStrings';
 import { aiConsentString, type AiConsentStringKey } from './aiConsentStrings';
 import { catchUpString, type CatchUpStringKey } from './catchUpStrings';
 import { suggestedReplyString, type SuggestedReplyStringKey } from './suggestedReplyStrings';
+import { findItString, type FindItStringKey } from './findItStrings';
 
 /**
  * Every key `t()` accepts: this file's keys, the settings keys in
@@ -23,7 +24,8 @@ import { suggestedReplyString, type SuggestedReplyStringKey } from './suggestedR
  * booking keys in commerceStrings.ts (3-11) and the "Set up with AI" keys in
  * aiSetupStrings.ts (3-06) and the payment keys in paymentStrings.ts (3-15)
  * and the AI consent update keys in aiConsentStrings.ts (4-02)
- * and the Catch Up upgrade keys in catchUpStrings.ts (4-05).
+ * and the Catch Up upgrade keys in catchUpStrings.ts (4-05)
+ * and the Find it keys in findItStrings.ts (4-08).
  */
 export type StringKey =
   | CoreStringKey
@@ -39,6 +41,7 @@ export type StringKey =
   | AiConsentStringKey
   | CatchUpStringKey
   | SuggestedReplyStringKey
+  | FindItStringKey
   | PaymentStringKey;
 
 type CoreStringKey =
@@ -1382,6 +1385,10 @@ export function translate(language: string, key: StringKey): string {
   const suggestedReply = suggestedReplyString(language, key);
   if (suggestedReply !== null) {
     return suggestedReply;
+  }
+  const findIt = findItString(language, key);
+  if (findIt !== null) {
+    return findIt;
   }
   const coreKey = key as CoreStringKey;
   const dict = DICTIONARIES[language as AppLanguageCode] ?? en;

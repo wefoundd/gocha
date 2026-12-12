@@ -10,7 +10,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 /**
- * 4-07 suggested replies (docs/design/ai-pipeline.md section 16).
+ * 4-07 suggested replies (docs/design/ai-pipeline.md section 17).
  *
  * GET    /api/conversations/{conversation}/suggested-replies
  *        {suggestions: [{id, text}], messageId} for the reader's newest open

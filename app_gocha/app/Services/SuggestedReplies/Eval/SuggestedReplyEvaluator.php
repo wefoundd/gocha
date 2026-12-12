@@ -15,7 +15,7 @@ use RuntimeException;
 
 /**
  * Runs the 4-07 suggested-replies rules over a set of made-up chats
- * (docs/design/ai-pipeline.md section 16).
+ * (docs/design/ai-pipeline.md section 17).
  *
  * A case goes through what production does around the model call: the same
  * prompt (SuggestedReplyPrompt) and the same validator. What is counted is

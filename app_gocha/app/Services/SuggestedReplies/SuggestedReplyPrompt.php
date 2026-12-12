@@ -9,7 +9,7 @@ use InvalidArgumentException;
 
 /**
  * The prompt of one set of suggested replies (4-07, docs/design/ai-pipeline.md
- * section 16; 4-04 rules: fixed system prompt, everything a person wrote in
+ * section 17; 4-04 rules: fixed system prompt, everything a person wrote in
  * marked data blocks). One place, so the service and the evaluation harness
  * send exactly the same words.
  */

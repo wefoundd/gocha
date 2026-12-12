@@ -4,7 +4,7 @@ namespace App\Services\SuggestedReplies;
 
 /**
  * The plain-text rules a suggested reply must pass besides the shared 4-04
- * output rules (docs/design/ai-pipeline.md section 16). No model call: word
+ * output rules (docs/design/ai-pipeline.md section 17). No model call: word
  * lists and patterns, so they hold in production and in the evaluation
  * harness alike.
  *

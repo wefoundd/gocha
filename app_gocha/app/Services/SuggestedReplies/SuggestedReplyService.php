@@ -29,7 +29,7 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * 4-07 suggested replies (docs/design/ai-pipeline.md section 16): up to three
+ * 4-07 suggested replies (docs/design/ai-pipeline.md section 17): up to three
  * short replies the reader could send to a question that is still open in a
  * chat.
  *

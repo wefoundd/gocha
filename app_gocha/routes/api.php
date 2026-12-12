@@ -104,7 +104,12 @@ Route::get('/meta', function (FirebasePhoneAuthService $firebasePhone, ReviewLog
         ],
         'languages' => AppLanguage::options(),
         'defaultLanguage' => AppLanguage::DEFAULT,
-    ]);
+    ] + (\App\Services\GochaAi\FindIt\FindIt::enabled()
+        // 4-08: "Find it" in search and Gocha AI chat, only while it is on, so the off
+        // response is exactly the shipped one (the app reads a missing key as off). The
+        // person also needs the retrieval consent (aiConsent.version 2 in /api/me).
+        ? ['findIt' => ['enabled' => true]]
+        : []));
 });
 
 Route::get('/groups/discover', [CommunityGroupController::class, 'discover']);
@@ -275,6 +280,9 @@ Route::middleware('auth:sanctum')->group(function () {
         ->middleware('throttle:30,1');
     // Retrieval (4-03): internal for 4-08, 404 while GOCHA_AI_RETRIEVAL_ENABLED is off.
     Route::post('/ai/retrieval/search', [AiRetrievalController::class, 'search'])
+        ->middleware('throttle:20,1');
+    // 4-08 "Find it" section of search: 404 while GOCHA_AI_FIND_IT_ENABLED (or the pipeline or retrieval) is off.
+    Route::post('/ai/find', [\App\Http\Controllers\Api\FindItController::class, 'search'])
         ->middleware('throttle:20,1');
 
     Route::get('/profile-cards', [ProfileCardController::class, 'index']);

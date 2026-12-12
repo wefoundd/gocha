@@ -10,7 +10,7 @@ use Throwable;
 /**
  * 4-06: measures attention detection on the labelled set
  * (docs/design/ai-pipeline.md section 15). 4-07: runs the suggested-replies
- * rules over their set (section 16).
+ * rules over their set (section 17).
  *
  * Without `--live` nothing is sent anywhere: the answers recorded in the
  * fixture are replayed, which checks the harness and the rules, not the

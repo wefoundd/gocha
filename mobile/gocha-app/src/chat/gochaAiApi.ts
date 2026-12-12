@@ -1,4 +1,5 @@
-import { postGochaAiChat, type GochaAiHistoryItem } from '../api/client';
+import { postGochaAiChat, type FoundMessage, type GochaAiHistoryItem } from '../api/client';
+import { normalizeFoundMessages } from './findIt';
 import type { ChatMessage } from './types';
 
 const MAX_HISTORY = 20;
@@ -13,8 +14,17 @@ export function buildGochaAiHistory(messages: ChatMessage[]): GochaAiHistoryItem
     }));
 }
 
-export async function sendGochaAiMessage(message: string, messages: ChatMessage[]): Promise<string> {
+export type GochaAiAnswer = {
+  reply: string;
+  /** 4-08 Find it: the messages the reply points to; empty when Find it is off. */
+  foundMessages: FoundMessage[];
+};
+
+export async function sendGochaAiMessage(message: string, messages: ChatMessage[]): Promise<GochaAiAnswer> {
   const history = buildGochaAiHistory(messages);
   const payload = await postGochaAiChat(message, history);
-  return payload.reply.trim();
+  return {
+    reply: payload.reply.trim(),
+    foundMessages: normalizeFoundMessages(payload.findIt?.messages),
+  };
 }

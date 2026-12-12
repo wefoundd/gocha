@@ -33,7 +33,7 @@ class AiPromptArchitectureTest extends TestCase
     {
         $offenders = [];
         foreach ($this->appFiles() as $path => $source) {
-            if ($path === self::CLIENT || preg_match('/->(chatJson|chatText|chatJsonFor|structuredJson)\s*\(/', $source) !== 1) {
+            if ($path === self::CLIENT || preg_match('/->(chatJson|chatText|chatJsonFor|chatToolsFor|structuredJson)\s*\(/', $source) !== 1) {
                 continue;
             }
             // ExtractionPrompt is the builder's wrapper for business extraction.
@@ -49,7 +49,7 @@ class AiPromptArchitectureTest extends TestCase
     {
         // The type rule behind the text check above: a BuiltPrompt only comes from PromptBuilder.
         $client = new \ReflectionClass(\App\Services\Ai\MeteredOpenAiClient::class);
-        foreach (['chatJson' => 0, 'chatText' => 0, 'chatJsonFor' => 1, 'structuredJson' => 0] as $method => $position) {
+        foreach (['chatJson' => 0, 'chatText' => 0, 'chatJsonFor' => 1, 'chatToolsFor' => 1, 'structuredJson' => 0] as $method => $position) {
             $type = $client->getMethod($method)->getParameters()[$position]->getType();
             $this->assertSame(\App\Services\Ai\Prompt\BuiltPrompt::class, (string) $type, $method);
         }

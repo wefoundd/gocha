@@ -52,11 +52,13 @@ class CatchUpItemVisibility
      * Of these message ids, the ones the reader can see now and whose sender
      * still allows Catch Up, mapped to their conversation id. Also used for
      * the messages a brief was written from (the overall summary's check).
+     * 4-08 "Find it" asks the same question for its feature (the sender must
+     * allow retrieval instead of Catch Up).
      *
      * @param  array<int, int|null>  $ids
      * @return array<int, int> message id => conversation id
      */
-    public function visibleMessageIds(User $reader, array $ids): array
+    public function visibleMessageIds(User $reader, array $ids, string $feature = AiConsent::CATCH_UP): array
     {
         $ids = array_values(array_unique(array_filter(array_map(fn ($id) => (int) $id, $ids), fn (int $id) => $id > 0)));
         if ($ids === []) {
@@ -76,7 +78,7 @@ class CatchUpItemVisibility
                 ->get(['id', 'conversation_id', 'sender_user_id']);
 
             foreach ($messages as $message) {
-                if ($this->consent->canProcessMessage($message, AiConsent::CATCH_UP)) {
+                if ($this->consent->canProcessMessage($message, $feature)) {
                     $visible[(int) $message->id] = (int) $message->conversation_id;
                 }
             }

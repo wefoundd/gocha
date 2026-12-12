@@ -85,6 +85,10 @@ final class ToolRegistry
     /**
      * The `tools` array of a chat request (strict function calling).
      *
+     * The parameters sent are wireSchema() of the tool's schema: only the
+     * keywords strict mode accepts. The full schema (maxLength and the rest)
+     * stays on our side: call() checks every argument against it.
+     *
      * @return list<array<string, mixed>>
      */
     public function definitions(): array
@@ -97,12 +101,84 @@ final class ToolRegistry
                     'name' => $tool->name(),
                     'description' => $tool->description(),
                     'strict' => true,
-                    'parameters' => $tool->parameters(),
+                    'parameters' => self::wireSchema($tool->parameters()),
                 ],
             ];
         }
 
         return $out;
+    }
+
+    /**
+     * A schema as OpenAI strict mode takes it (4-08 review, H1). Kept, at every
+     * depth: type, properties, items, enum, description, anyOf, required,
+     * additionalProperties. Dropped: every other keyword (maxLength,
+     * minLength, pattern, format, minimum, maximum, maxItems, ...), which
+     * strict mode may refuse with a 400. Every object lists all its properties
+     * in `required` and allows no others; a property that was optional
+     * becomes nullable instead. Limits are enforced by call() on the full
+     * schema, never by the model.
+     *
+     * @param  array<string, mixed>  $schema
+     * @return array<string, mixed>
+     */
+    public static function wireSchema(array $schema): array
+    {
+        $out = [];
+        foreach (['type', 'description', 'enum'] as $key) {
+            if (array_key_exists($key, $schema)) {
+                $out[$key] = $schema[$key];
+            }
+        }
+        if (isset($schema['anyOf']) && is_array($schema['anyOf'])) {
+            $out['anyOf'] = array_values(array_map(
+                fn ($option) => is_array($option) ? self::wireSchema($option) : $option,
+                $schema['anyOf'],
+            ));
+        }
+
+        $types = (array) ($schema['type'] ?? []);
+        if (in_array('object', $types, true) || isset($schema['properties'])) {
+            $required = (array) ($schema['required'] ?? []);
+            $properties = [];
+            foreach ((array) ($schema['properties'] ?? []) as $key => $child) {
+                $child = is_array($child) ? self::wireSchema($child) : $child;
+                if (is_array($child) && ! in_array($key, $required, true)) {
+                    $child = self::nullable($child);
+                }
+                $properties[$key] = $child;
+            }
+            $out['properties'] = $properties === [] ? new \stdClass() : $properties;
+            $out['required'] = array_keys($properties);
+            $out['additionalProperties'] = false;
+        }
+        if (isset($schema['items']) && is_array($schema['items'])) {
+            $out['items'] = self::wireSchema($schema['items']);
+        }
+
+        return $out;
+    }
+
+    /**
+     * @param  array<string, mixed>  $schema
+     * @return array<string, mixed>
+     */
+    private static function nullable(array $schema): array
+    {
+        if (isset($schema['type'])) {
+            $types = (array) $schema['type'];
+            if (! in_array('null', $types, true)) {
+                $types[] = 'null';
+            }
+            $schema['type'] = $types;
+        } elseif (isset($schema['anyOf'])) {
+            $schema['anyOf'][] = ['type' => 'null'];
+        }
+        if (isset($schema['enum']) && is_array($schema['enum']) && ! in_array(null, $schema['enum'], true)) {
+            $schema['enum'][] = null;
+        }
+
+        return $schema;
     }
 
     /**

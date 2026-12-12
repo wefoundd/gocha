@@ -23,7 +23,7 @@ use Tests\Support\InteractsWithAiPipeline;
 use Tests\TestCase;
 
 /**
- * 4-07 suggested replies (docs/design/ai-pipeline.md section 16): made only
+ * 4-07 suggested replies (docs/design/ai-pipeline.md section 17): made only
  * for a chat 4-06 flagged, once, cached and invalidated; consent of the
  * reader and of every sender in the prompt; what the validator drops; who may
  * see them; purges; and that reading them never sends a message. Core rules
