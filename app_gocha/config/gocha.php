@@ -442,6 +442,34 @@ return [
         ],
     ],
 
+    // 4-07 suggested replies (docs/design/ai-pipeline.md section 16). Off unless
+    // turned on, and only with the AI pipeline flag on as well. They exist only
+    // for chats 4-06 flagged, so GOCHA_ATTENTION_ENABLED must be on too. Paid
+    // through AiGate as feature `suggested_replies` (budget and tier below).
+    'suggested_replies' => [
+        'enabled' => (bool) env('GOCHA_SUGGESTED_REPLIES_ENABLED', false),
+        // The newest this many visible messages of the chat go into the prompt.
+        'context_messages' => 8,
+        // And this many of the reader's own earlier typed messages, for tone only.
+        'style_messages' => 5,
+        // Caps on untrusted text in the prompt (characters).
+        'message_chars' => 500,
+        'style_chars' => 200,
+        'transcript_chars' => 6000,
+        // An option longer than this is dropped (the prompt asks for 80).
+        'max_chars' => 120,
+        // At most one generation per reader and chat in this many seconds.
+        'min_refresh_seconds' => 60,
+        // A prompt whose answer was unusable is not paid for again for this long.
+        'failure_cooldown_seconds' => 900,
+        // GET and DELETE, per user per minute.
+        'per_minute' => 30,
+        'eval' => [
+            // The set `gocha:ai-eval suggested-replies` runs.
+            'fixture' => resource_path('ai-eval/suggested-replies.json'),
+        ],
+    ],
+
     // AI pipeline (4-01, docs/design/ai-pipeline.md). Off unless turned on.
     // New message -> one debounced job per conversation on the `ai` queue ->
     // AiGate (consent, circuit breaker, budgets) -> consumers. Money is in
@@ -489,6 +517,7 @@ return [
         // priority: low < normal < high < interactive (degrade order, lowest first).
         // ceiling_percent: the share of the global budgets this feature may spend into.
         // estimate_micros: taken before a call, corrected to the real cost after it.
+        // suggested_replies (4-07) has no consumer: it is made on request, through the gate.
         // Only catch_up has a consumer today; the others are reserved for 4-03..4-07.
         'features' => [
             'catch_up' => [
@@ -533,7 +562,9 @@ return [
                 'ceiling_percent' => 80,
                 'daily_micros' => (int) env('GOCHA_AI_BUDGET_REPLIES_DAILY_MICROS', 500_000),
                 'estimate_micros' => 500,
-                'max_output_tokens' => 200,
+                // 4-07: three options of up to 120 characters; Hebrew, Arabic and
+                // Russian take about one token per two characters.
+                'max_output_tokens' => 300,
             ],
             'assistant_chat' => [
                 'priority' => 'interactive',
@@ -705,6 +736,8 @@ return [
                 App\Services\Ai\Consent\Purgers\CatchUpBriefPurger::class,
                 // 4-06: the person's dismissed Catch Up items.
                 App\Services\Ai\Consent\Purgers\CatchUpDismissalPurger::class,
+                // 4-07: replies suggested to the person, and in chats they wrote in.
+                App\Services\Ai\Consent\Purgers\SuggestedReplyPurger::class,
                 App\Services\Ai\Consent\Purgers\TranscriptPurger::class,
                 App\Services\Ai\Consent\Purgers\MessageTranslationPurger::class,
                 App\Services\Ai\Consent\Purgers\BusinessDraftPurger::class,

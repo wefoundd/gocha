@@ -250,6 +250,12 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/conversations/{conversation}/preferences', [ConversationPreferenceController::class, 'update']);
     Route::post('/conversations/{conversation}/participants', [ConversationController::class, 'addParticipant']);
     Route::delete('/conversations/{conversation}/participants/{user}', [ConversationController::class, 'removeParticipant']);
+    // 4-07: suggested replies for a chat Catch Up flagged, and hiding them. 404 while
+    // GOCHA_SUGGESTED_REPLIES_ENABLED is off. Reading never sends a message.
+    Route::get('/conversations/{conversation}/suggested-replies', [\App\Http\Controllers\Api\SuggestedReplyController::class, 'show'])
+        ->middleware('throttle:suggested-replies');
+    Route::delete('/conversations/{conversation}/suggested-replies', [\App\Http\Controllers\Api\SuggestedReplyController::class, 'destroy'])
+        ->middleware('throttle:suggested-replies');
     Route::get('/statuses', [StatusController::class, 'index']);
     Route::post('/statuses', [StatusController::class, 'store']);
     Route::post('/statuses/media', [StatusController::class, 'storeMedia']);

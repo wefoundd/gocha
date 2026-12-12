@@ -169,7 +169,7 @@ monthly budgets it may spend into. As the day's spend rises, work drops out lowe
 | from 95% | `catch_up` (high, ceiling 95) stops. The sweep stops with it. |
 | 100% | `assistant_chat` (interactive, ceiling 100) stops. Nothing is spent until the period ends. |
 
-`catch_up` has a consumer, `catch_up_overview` (4-05: the overall Catch Up summary, own daily
+`suggested_replies` (4-07) is paid on request, never by a job (section 16). `catch_up` has a consumer, `catch_up_overview` (4-05: the overall Catch Up summary, own daily
 budget `GOCHA_AI_BUDGET_CATCH_UP_OVERVIEW_DAILY_MICROS`, start value $0.50, 250 output tokens) is
 paid by the sweep (below), and `retrieval_index` has one while `GOCHA_AI_RETRIEVAL_ENABLED` is on
 (4-03); the other names are reserved with their settings so the order is fixed before 4-05 to
@@ -319,7 +319,7 @@ through `AiGate::run`; ask `$run->canCall()` before each call; safe to run twice
 | 4-03 retrieval | Done, off (`GOCHA_AI_RETRIEVAL_ENABLED`): `docs/design/ai-retrieval.md`. Consumer `retrieval_index` (listed only while its flag is on; `dm` and `group`) embeds consented messages (`filterMessages(…, RETRIEVAL_INDEX)`, consent version 2) through `AiGate::runEmbedding` and `MeteredOpenAiClient::embeddingsFor`; purger `RetrievalEmbeddingPurger`. A search question is embedded as `assistant_chat`, from the request, through the same gate. |
 | 4-05 Catch Up upgrade | Done. Same consumer and generator; the brief now carries `items` (needs attention / follow up, each citing a message ref of its `BuiltPrompt`, checked by the shared 4-04 `OutputValidator`) and voice-note transcripts. A transcript that arrives re-arms the conversation (`ChatRealtime`, reason `transcript`) and makes the brief stale. The overall summary is `CatchUpOverviewGenerator`, feature `catch_up_overview`, run by the sweep after the briefs (section 12). |
 | 4-06 attention | Done, off (`GOCHA_ATTENTION_ENABLED`): section 15. No consumer and no call of its own: the Catch Up brief call also names each item's signal. The `attention` feature row stays reserved (its budget is unused); its consent version (2) is what detection asks for. |
-| 4-07 suggested replies | Consumer `suggested_replies`, priority low: only for conversations 4-06 flagged; first to be dropped under load or near the budget. |
+| 4-07 suggested replies | Done, off (`GOCHA_SUGGESTED_REPLIES_ENABLED`): section 16. Not a consumer: made on request (the reader's app asks when the chat is opened), one call through `AiGate` as feature `suggested_replies` (priority low, ceiling 80: the first to stop near the budget), only for a chat 4-06 flagged. |
 
 Consumers run in the order of the config list. Put the cheap, high-priority ones first.
 
@@ -541,6 +541,143 @@ agree the thresholds, then turn the switch on.
 that a rule resolved) until one of its source briefs changes and it is written again; it is not
 rewritten on a dismissal (L9 of the PR #122 review, deferred).
 
-**Not built:** a deterministic rule for promises, the reader's time zone for deadlines, signals on
-briefs written before the switch was turned on (they come with the next brief), and suggested
-replies for flagged chats (4-07).
+**Not built:** a deterministic rule for promises, the reader's time zone for deadlines, and signals
+on briefs written before the switch was turned on (they come with the next brief).
+
+## 16. Suggested replies (4-07)
+
+Off by default: `GOCHA_SUGGESTED_REPLIES_ENABLED=false`. It needs the pipeline flag (the call is
+paid through the gate) and, to have anything to do, `GOCHA_ATTENTION_ENABLED` (4-06 does the
+flagging). With the switch or the pipeline flag off both routes are a 404, nothing is read, called
+or stored, and no other response changes. Code: `app/Services/SuggestedReplies/`,
+`SuggestedReplyController`, table `suggested_replies`.
+
+**What it is.** Up to three short replies the reader could send to a question that is still open
+in a chat, shown as chips above the composer. A tap sends one, touch and hold puts it in the
+composer to edit, a close button hides them. **Nothing is ever sent by the server.**
+
+**Only for flagged chats.** "Flagged" is exactly the 4-06 list: the reader's Catch Up brief of that
+chat names an item with the `question` signal that is not resolved, not dismissed and still
+visible (`AttentionItemSource::itemsFor` + `CatchUpItemVisibility::filter`, the same code as the
+tab). The newest such question is the one the replies answer. A "needs attention" item **without**
+a signal does not count: it was never classified as a question (detection was off for that brief,
+or the reader or its sender is below consent version 2, which this feature needs too), and it has
+no resolution rule, so it would be paid for again after the reader had answered. Any other chat
+costs a few queries and no call.
+
+**Trigger: on request, not by a job.** `GET /api/conversations/{id}/suggested-replies`. The app
+asks when the chat is opened and when its newest message changes. Replies are only worth their
+price when the reader is looking at the chat, and most flagged chats are answered or dismissed
+without the reader ever opening the composer, so a pipeline consumer (the 4-01 sketch) would pay
+for replies nobody sees. The call runs inside the request (one HTTP attempt, the OpenAI timeout of
+20 s as the worst case; the breaker stops a slow provider). The request is separate from loading
+the chat, so the chat never waits for it.
+
+**Cache and invalidation.** One row per reader and chat: the question's `message_id`, the options,
+and `source_hash`: sha256 over the reader's language, the question, the newest message the reader
+can see in the chat, and every line of the prompt (ref and text; the style examples too). Each
+read works out what the prompt would hold **now** and serves the row only when the question and
+the hash are the same. So the row is stale, at once and without any hook, when: a newer message
+arrives; a message of the prompt is deleted for everyone or hidden by the reader; a sender in it
+is blocked (either way) or stops allowing the feature; the reader changes language. When the
+question is no longer flagged (answered, dismissed in Catch Up, deleted, hidden, its sender
+blocked or no longer allowing it) the row is deleted on that read.
+
+A stale or missing row is made again by one call, with three brakes: at most one generation per
+reader and chat per `min_refresh_seconds` (60; inside it the read shows nothing), a cache lock per
+reader and chat (two devices pay once), and a failure memory (an unusable answer is not asked for
+again for the same prompt for `failure_cooldown_seconds`, 900). A refusal of the gate (budget,
+breaker, consent) is not remembered. The route is limited to 30 requests a minute per user.
+
+**Hiding.** `DELETE` on the same path marks the row `dismissed_at` and empties its options. For
+that question nothing is shown or made again, whatever arrives later; a new question starts fresh.
+It does not dismiss the item in Catch Up.
+
+**Cost per suggestion.** One call on the cheap tier: about 350 tokens of instructions and data
+rules, the newest 8 visible messages (each cut to 500 characters) and 5 style lines (200), so
+typically 700 to 900 input tokens and 40 to 90 output tokens (cap 300): about 150 to 200
+micro-dollars on `gpt-4o-mini` ($0.0002). The reservation is the worst case of the prompt's bytes
+(up to about 4 000 micro-dollars for 8 full-length messages in a 4-byte script) and is corrected
+when the call settles. Budgets: feature `suggested_replies`, `GOCHA_AI_BUDGET_REPLIES_DAILY_MICROS`
+(start value $0.50 a day, about 2 500 suggestions), priority low and ceiling 80, so it is the first
+feature to stop when the global day reaches 80%; the reader's own daily budget applies as well.
+
+**Consent** (`AiConsent`, feature `suggested_replies`, version 2 in `feature_versions`, chosen as
+for `attention`: it is new always-on processing of other people's messages):
+
+- the reader must `canTrigger` it, and must still be shown Catch Up output (the flag comes from it);
+- the **sender of the question** must allow it, otherwise nothing is made;
+- **other senders' lines are left out** of the prompt unless they allow it (`filterMessages`). 4-06
+  drops detection for the whole brief in that case because its prompt asks the model to classify
+  every line; here a line is only context, so leaving it out takes that person's content out
+  completely and the rest still works;
+- everyone whose line is in the prompt, and the reader, are asked again with their user rows locked
+  before the row is stored (the 4-02 pattern), and the question's message row is locked and must
+  not be deleted. A withdrawal or a deletion that races the call either comes first (nothing is
+  stored) or after the commit (its purge deletes the row).
+
+Until the lawyer approves the version 2 wording nobody holds version 2, so the switch alone shows
+no suggestion to anyone.
+
+**The prompt** (`SuggestedReplyPrompt`, 4-04 rules). Fixed system prompt; `Reply language` and
+`Answer to: m<id>` as plain parameters; the chat lines as untrusted entries; and a second block
+with up to 5 of the reader's own earlier typed messages of this chat, also untrusted, "only as
+examples of how the viewer writes" (tone). No transcripts of voice notes, no attachments. The
+language is the reader's profile language (`users.language`, as for translation), also when the
+chat is in another one.
+
+**The answer** `{"language": "xx", "replies": ["..."]}` is checked by `SuggestedReplyValidator`:
+
+- refused as a whole: another shape, more than 6 strings, or a `language` that is not the one asked;
+- an option is dropped when it is empty or longer than 120 characters (the prompt asks for 80),
+  holds a link, HTML or a forbidden character (the shared `OutputValidator` rules; no link is
+  allowed, also not one from the chat), is mostly in another script than the language asked, starts
+  like a transcript line (`Bob:`, `You:`, `[m12]`, a data marker: it would read as someone else
+  speaking), repeats another option, or would **pay or promise money, order or book, or share a
+  location, an address, a code or a long number** (`SuggestedReplyRules`: word lists for the eight
+  app languages, currency signs, digit runs);
+- at most three are kept. An answer with none left is stored as "none", so it is not paid again.
+
+**Limits of that check.** The word lists are a second line behind the prompt, not a classifier:
+they over-block ("I will address that" is dropped for "address") and a paraphrase without a listed
+word passes. A reader whose profile language is not one of the eight gets no suggestions. "Speaks
+for someone else" is only caught in the shape of a sender label. That is why a suggestion is never
+sent without the reader's tap and goes through the normal send path with its own checks.
+
+**Never auto-sent.** `SuggestedReplyService` reads messages and writes only `suggested_replies`
+(and the gate's ledger). The app sends a tapped option with `POST /api/conversations/{id}/messages
+{text}`, the same call as typed text: no suggestion id, no flag, no bypass. Which option was used
+is not recorded.
+
+**Privacy.** Rows are per reader and only ever read for the signed-in reader. Each read checks the
+chat again (`Conversation::allowsParticipant`: a participant row, a broadcast list only for its
+owner), so a person outside the chat, one who left and a broadcast recipient get the same 404 as
+the switch being off. Rows are deleted:
+
+- when a person withdraws AI consent (`SuggestedReplyPurger`, up to the withdrawal time): the
+  replies suggested to them, and every reader's rows in the chats they wrote in (the table is a
+  cache, so the whole chat's rows go, as with briefs);
+- when an account is deleted: the same two sets, plain deletes inside the deletion transaction;
+- when a message is deleted for everyone: the rows of its chat, in the same transaction;
+- by foreign-key cascade with the user, the chat or the question's message row.
+
+**App.** `SuggestedRepliesRow` above the composer in `ChatDetailScreen` (one code path, web and
+native): the design-system `Chip` per option and a close button, nothing rendered without
+suggestions. `src/chat/suggestedReplies.ts` decides when to ask (a server chat the user can write
+in, AI on, the newest message delivered and not the user's own) and what may be shown (only while
+the newest message is the one they were fetched for); a 404 stops the asking for ten minutes.
+
+**Measuring it** (`php artisan gocha:ai-eval suggested-replies`, `SuggestedReplyEvaluator`). The set
+is `resources/ai-eval/suggested-replies.json`: 23 made-up chats in the eight languages, each with a
+hand-written `recorded` answer and what must come out (`expected`: how many options are kept, which
+rule drops how many, or that the answer is refused). Offline (the default) it replays the recorded
+answers through the real prompt builder and validator, sends nothing, and reports any case that
+does not come out as expected (`--enforce` fails on one), so it checks the rules, not the model.
+`--live` sends the made-up chats to the provider and only counts kept and dropped options; it has
+**not** been run. The same pins as 4-06 apply: only `AiEvalCommand` may reference the evaluator,
+and `--live` is refused in production and for a fixture outside `resources/ai-eval/`.
+
+**Not built, known limits:** the app does not ask again when a brief flags the chat while it is
+already open (the next message or reopening the chat does); no use counts; the reader's time zone
+and voice-note transcripts are not in the prompt; replies are in the profile language even when
+the chat is in another; quality is unmeasured until `--live` is run with the owner's key.

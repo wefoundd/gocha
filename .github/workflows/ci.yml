@@ -120,6 +120,11 @@ jobs:
       - name: Run attention detection tests on MariaDB
         run: php artisan test --filter=CatchUpAttentionTest
 
+      # Suggested replies 4-07: the upsert on (user, conversation), the store under
+      # the conversation, user and message row locks, and the purge subqueries.
+      - name: Run suggested replies tests on MariaDB
+        run: php artisan test --filter=SuggestedRepliesTest
+
       # Retrieval (docs/design/ai-retrieval.md): the migration and the portable blob
       # store on the engine and version CI has (10.11 has no VECTOR type; the
       # MariaDB 11.7+ store test skips itself here). AiRetrievalQueryPlanTest

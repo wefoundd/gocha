@@ -48,6 +48,10 @@ class AiConsentArchitectureTest extends TestCase
         'Services/Ai/Retrieval/RetrievalIndexer.php' => ['filterMessages', 'filterMessagesSentSinceAgreement', 'stillAllowsContentOf', 'contentCoveredSince'],
         // 4-03 search: the asker may trigger; sender consent in SQL and again for every result, at query time.
         'Services/Ai/Retrieval/RetrievalSearch.php' => ['canTrigger', 'whereSenderAllows', 'canProcessMessage'],
+        // 4-07 suggested replies: the reader may trigger and may see Catch Up output (the flag comes from it);
+        // the question's sender must allow it; other lines only of senders who allow it; reader and every
+        // sender in the prompt asked again (rows locked) before storing.
+        'Services/SuggestedReplies/SuggestedReplyService.php' => ['canTrigger', 'canShowOutputTo', 'canProcessContentOf', 'filterMessages', 'stillAllowsContentOf'],
     ];
 
     /**
@@ -58,6 +62,8 @@ class AiConsentArchitectureTest extends TestCase
     private const SYNTHETIC_DATA_CALLERS = [
         // 4-06 `gocha:ai-eval attention --live`: the labelled fixture's invented conversations.
         'Services/CatchUp/Attention/Eval/AttentionEvaluator.php',
+        // 4-07 `gocha:ai-eval suggested-replies --live`: the fixture's invented chats.
+        'Services/SuggestedReplies/Eval/SuggestedReplyEvaluator.php',
     ];
 
     /**
@@ -68,6 +74,7 @@ class AiConsentArchitectureTest extends TestCase
      */
     private const SYNTHETIC_DATA_CALLER_USERS = [
         'Services/CatchUp/Attention/Eval/AttentionEvaluator.php' => ['Console/Commands/AiEvalCommand.php'],
+        'Services/SuggestedReplies/Eval/SuggestedReplyEvaluator.php' => ['Console/Commands/AiEvalCommand.php'],
     ];
 
     /** The client itself and files that only name it in a comment. */

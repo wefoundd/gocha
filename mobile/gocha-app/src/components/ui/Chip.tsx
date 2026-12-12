@@ -12,6 +12,8 @@ export type ChipProps = {
   onPress?: () => void;
   /** Secondary action, e.g. manage the list a filter chip stands for. Needs `onPress`. */
   onLongPress?: () => void;
+  /** Spoken after the label, e.g. what a long press does. Pass it through `t()`. */
+  accessibilityHint?: string;
   /** Leading Ionicon (outline). */
   icon?: IconName;
   /** Adds a trailing remove button (input chips, e.g. a picked contact). */
@@ -33,6 +35,7 @@ export function Chip({
   selected = false,
   onPress,
   onLongPress,
+  accessibilityHint,
   icon,
   onRemove,
   removeLabel,
@@ -95,6 +98,7 @@ export function Chip({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
+      accessibilityHint={accessibilityHint}
       accessibilityState={{ selected, disabled }}
       disabled={disabled}
       hitSlop={slop}

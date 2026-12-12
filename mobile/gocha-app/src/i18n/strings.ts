@@ -11,6 +11,7 @@ import { aiSetupString, type AiSetupStringKey } from './aiSetupStrings';
 import { paymentString, type PaymentStringKey } from './paymentStrings';
 import { aiConsentString, type AiConsentStringKey } from './aiConsentStrings';
 import { catchUpString, type CatchUpStringKey } from './catchUpStrings';
+import { suggestedReplyString, type SuggestedReplyStringKey } from './suggestedReplyStrings';
 
 /**
  * Every key `t()` accepts: this file's keys, the settings keys in
@@ -37,6 +38,7 @@ export type StringKey =
   | AiSetupStringKey
   | AiConsentStringKey
   | CatchUpStringKey
+  | SuggestedReplyStringKey
   | PaymentStringKey;
 
 type CoreStringKey =
@@ -1376,6 +1378,10 @@ export function translate(language: string, key: StringKey): string {
   const catchUp = catchUpString(language, key);
   if (catchUp !== null) {
     return catchUp;
+  }
+  const suggestedReply = suggestedReplyString(language, key);
+  if (suggestedReply !== null) {
+    return suggestedReply;
   }
   const coreKey = key as CoreStringKey;
   const dict = DICTIONARIES[language as AppLanguageCode] ?? en;

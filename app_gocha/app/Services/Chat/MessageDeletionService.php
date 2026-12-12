@@ -7,6 +7,7 @@ use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\MessageHide;
 use App\Models\MessageTranscript;
+use App\Models\SuggestedReply;
 use App\Models\User;
 use App\Services\Ai\Retrieval\RetrievalIndexer;
 use App\Support\MessagePreview;
@@ -48,6 +49,9 @@ class MessageDeletionService
                 // exists because the model classified this message. The message row
                 // stays (deleted_at), so its foreign key does not cascade.
                 CatchUpItemDismissal::query()->where('message_id', $message->id)->delete();
+                // And the replies suggested in this chat (4-07): they answer this message
+                // or were written with it in the prompt. A cache; made again without it.
+                SuggestedReply::query()->where('conversation_id', $conversation->id)->delete();
                 // So do its embeddings (4-03). Only while retrieval is on: with it off the
                 // tables may not exist yet, and a search never returns a deleted message anyway.
                 if (config('gocha.ai_retrieval.enabled')) {
