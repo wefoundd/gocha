@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\CatchUpBrief;
+use App\Models\Conversation;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -24,8 +25,10 @@ class CatchUpController extends Controller
             ]);
         }
 
+        // Only chats the reader may open: a broadcast list is its owner's alone.
         $briefs = CatchUpBrief::query()
             ->where('user_id', $user->id)
+            ->whereIn('conversation_id', Conversation::query()->listedFor($user)->select('conversations.id'))
             ->with(['conversation.participants', 'conversation.participantRows'])
             ->get();
 
